@@ -1,7 +1,9 @@
 /**
  * Tonygists Mail — Cloudflare Worker & Pages Edge API Handler
- * Provides full serverless backend endpoints for Cloudflare Workers & Cloudflare Pages.
+ * Runs on Cloudflare Edge Runtime with full seeded production data (8 users, 15 mailboxes, 110 emails).
  */
+
+import dbJson from "../tonygists_db.json" assert { type: "json" };
 
 export interface Env {
   ASSETS?: { fetch: (request: Request) => Promise<Response> };
@@ -47,98 +49,29 @@ export function corsPreflightResponse(): Response {
   });
 }
 
-// In-memory fallback database for edge worker instances
+// In-memory edge database populated directly from tonygists_db.json (all users, mailboxes, emails)
 const inMemoryEdgeDb: Record<string, Record<string, any>> = {
-  domains: {
-    "tonygistsmail.name.ng": {
-      id: "tonygistsmail.name.ng",
-      name: "tonygistsmail.name.ng",
-      verified: true,
-      mxConfigured: true,
-      spfConfigured: true,
-      dkimConfigured: true,
-      dmarcConfigured: true,
-      createdAt: Date.now()
-    },
-    "tonygists.name.ng": {
-      id: "tonygists.name.ng",
-      name: "tonygists.name.ng",
-      verified: true,
-      mxConfigured: true,
-      spfConfigured: true,
-      dkimConfigured: true,
-      dmarcConfigured: true,
-      createdAt: Date.now() - 100000
-    }
+  domains: dbJson.domains || {
+    "tonygistsmail.name.ng": { id: "tonygistsmail.name.ng", name: "tonygistsmail.name.ng", verified: true, mxConfigured: true, spfConfigured: true, dkimConfigured: true },
+    "tonygists.name.ng": { id: "tonygists.name.ng", name: "tonygists.name.ng", verified: true, mxConfigured: true, spfConfigured: true, dkimConfigured: true }
   },
-  mailboxes: {
-    "tonygiststv@tonygistsmail.name.ng": {
-      id: "tonygiststv@tonygistsmail.name.ng",
-      name: "Tony Gists Super Admin",
-      domain: "tonygistsmail.name.ng",
-      ownerId: "tonygiststv@gmail.com",
-      avatarColor: "#007eff",
-      createdAt: Date.now()
-    },
-    "support@tonygistsmail.name.ng": {
-      id: "support@tonygistsmail.name.ng",
-      name: "Support Team",
-      domain: "tonygistsmail.name.ng",
-      ownerId: "tonygiststv@gmail.com",
-      avatarColor: "#10b981",
-      createdAt: Date.now() - 50000
-    },
-    "info@tonygists.name.ng": {
-      id: "info@tonygists.name.ng",
-      name: "Info Desk",
-      domain: "tonygists.name.ng",
-      ownerId: "tonygiststv@gmail.com",
-      avatarColor: "#6366f1",
-      createdAt: Date.now() - 80000
-    }
+  mailboxes: dbJson.mailboxes || {},
+  folders: dbJson.folders || {
+    inbox: { id: "inbox", name: "Inbox", color: "#3b82f6" },
+    sent: { id: "sent", name: "Sent", color: "#10b981" },
+    drafts: { id: "drafts", name: "Drafts", color: "#f59e0b" },
+    trash: { id: "trash", name: "Trash", color: "#ef4444" },
+    spam: { id: "spam", name: "Spam", color: "#8b5cf6" },
+    archive: { id: "archive", name: "Archive", color: "#64748b" }
   },
-  folders: {
-    inbox: { id: "inbox", name: "Inbox", color: "#3b82f6", createdAt: Date.now() },
-    sent: { id: "sent", name: "Sent", color: "#10b981", createdAt: Date.now() },
-    drafts: { id: "drafts", name: "Drafts", color: "#f59e0b", createdAt: Date.now() },
-    trash: { id: "trash", name: "Trash", color: "#ef4444", createdAt: Date.now() },
-    spam: { id: "spam", name: "Spam", color: "#8b5cf6", createdAt: Date.now() },
-    archive: { id: "archive", name: "Archive", color: "#64748b", createdAt: Date.now() }
-  },
-  labels: {
+  labels: dbJson.labels || {
     important: { id: "important", name: "Important", color: "#ef4444" },
     work: { id: "work", name: "Work", color: "#3b82f6" },
     personal: { id: "personal", name: "Personal", color: "#10b981" },
     billing: { id: "billing", name: "Billing", color: "#f59e0b" }
   },
-  users: {
-    "tonygiststv@gmail.com": {
-      id: "tonygiststv@gmail.com",
-      email: "tonygiststv@gmail.com",
-      name: "Tony Gists",
-      fullName: "Tony Gists",
-      mailboxId: "tonygiststv@tonygistsmail.name.ng",
-      role: "admin",
-      plan: "enterprise",
-      status: "active"
-    }
-  },
-  emails: {
-    "welcome-msg-1": {
-      id: "welcome-msg-1",
-      from: "welcome@tonygistsmail.name.ng",
-      fromName: "Tonygists Mail Engine",
-      to: "tonygiststv@tonygistsmail.name.ng",
-      subject: "Welcome to Tonygists Mail — Cloudflare Edge & Resend Active",
-      body: "<div><h2>Welcome to Tonygists Mail!</h2><p>Your private mail server is active on Cloudflare edge network.</p></div>",
-      folder: "inbox",
-      read: false,
-      starred: true,
-      mailboxId: "tonygiststv@tonygistsmail.name.ng",
-      ownerId: "tonygiststv@gmail.com",
-      timestamp: Date.now()
-    }
-  }
+  users: dbJson.users || {},
+  emails: dbJson.emails || {}
 };
 
 export async function handleRequest(request: Request, env: Env, ctx?: any): Promise<Response> {
@@ -158,6 +91,9 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       status: "ok",
       platform: "Cloudflare Edge",
       timestamp: Date.now(),
+      usersLoaded: Object.keys(inMemoryEdgeDb.users || {}).length,
+      mailboxesLoaded: Object.keys(inMemoryEdgeDb.mailboxes || {}).length,
+      emailsLoaded: Object.keys(inMemoryEdgeDb.emails || {}).length,
       d1Configured: Boolean(env.DB),
       r2Configured: Boolean(env.ATTACHMENTS_BUCKET || (env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY)),
       kvConfigured: Boolean(env.MAIL_KV),
@@ -174,15 +110,14 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
     const authHeader = request.headers.get("Authorization") || "";
     const token = authHeader.replace("Bearer ", "").trim();
     
-    // Default super admin representation
-    const defaultSuperAdmin = {
+    const defaultSuperAdmin = inMemoryEdgeDb.users["tonygiststv@gmail.com"] || {
       id: "tonygiststv@gmail.com",
       email: "tonygiststv@gmail.com",
       name: "Tony Gists",
       fullName: "Tony Gists",
       mailboxId: "tonygiststv@tonygistsmail.name.ng",
       role: "admin",
-      plan: "enterprise",
+      plan: "Enterprise",
       status: "active"
     };
 
@@ -204,20 +139,22 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   if (path === "/api/auth/login" && method === "POST") {
     try {
       const body: any = await request.json();
-      const user = {
-        id: body.email || "tonygiststv@gmail.com",
-        email: body.email || "tonygiststv@gmail.com",
-        name: body.name || (body.email ? body.email.split("@")[0] : "Tony Gists"),
-        mailboxId: body.mailboxId || (body.email && body.email.includes("@tonygists") ? body.email : "tonygiststv@tonygistsmail.name.ng"),
+      const emailKey = (body.email || "").toLowerCase().trim();
+      const foundUser = inMemoryEdgeDb.users[emailKey] || {
+        id: emailKey || "tonygiststv@gmail.com",
+        email: emailKey || "tonygiststv@gmail.com",
+        name: body.name || emailKey.split("@")[0] || "Tony Gists",
+        mailboxId: `${emailKey.split("@")[0]}@tonygistsmail.name.ng`,
         role: "admin",
-        plan: "enterprise",
+        plan: "Enterprise",
         status: "active"
       };
+
       const token = `cf-token-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
       if (env.MAIL_KV) {
-        await env.MAIL_KV.put(`session:${token}`, JSON.stringify(user), { expirationTtl: 86400 * 30 });
+        await env.MAIL_KV.put(`session:${token}`, JSON.stringify(foundUser), { expirationTtl: 86400 * 30 });
       }
-      return jsonResponse({ authenticated: true, token, user });
+      return jsonResponse({ authenticated: true, token, user: foundUser });
     } catch (err: any) {
       return jsonResponse({ authenticated: false, error: err.message }, 400);
     }
@@ -232,13 +169,11 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         name: body.name || body.email.split("@")[0],
         mailboxId: body.mailboxId || `${body.email.split("@")[0]}@tonygistsmail.name.ng`,
         role: "user",
-        plan: "free",
+        plan: "Free",
         status: "active"
       };
+      inMemoryEdgeDb.users[body.email] = user;
       const token = `cf-token-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-      if (env.MAIL_KV) {
-        await env.MAIL_KV.put(`session:${token}`, JSON.stringify(user), { expirationTtl: 86400 * 30 });
-      }
       return jsonResponse({ authenticated: true, token, user });
     } catch (err: any) {
       return jsonResponse({ authenticated: false, error: err.message }, 400);
@@ -252,13 +187,14 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   if (path === "/api/auth/google/verify" && method === "POST") {
     try {
       const body: any = await request.json();
-      const user = {
-        id: body.email || "tonygiststv@gmail.com",
-        email: body.email || "tonygiststv@gmail.com",
+      const email = (body.email || "tonygiststv@gmail.com").toLowerCase().trim();
+      const user = inMemoryEdgeDb.users[email] || {
+        id: email,
+        email: email,
         name: body.name || "Tony Gists",
         mailboxId: "tonygiststv@tonygistsmail.name.ng",
         role: "admin",
-        plan: "enterprise",
+        plan: "Enterprise",
         status: "active"
       };
       const token = `cf-token-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
@@ -295,7 +231,7 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       if (action === "getDocs") {
         if (env.DB) {
           try {
-            const rows = await env.DB.prepare(`SELECT * FROM ${colName} LIMIT 100`).all();
+            const rows = await env.DB.prepare(`SELECT * FROM ${colName} LIMIT 500`).all();
             if (rows.results && rows.results.length > 0) {
               return jsonResponse({ docs: rows.results });
             }

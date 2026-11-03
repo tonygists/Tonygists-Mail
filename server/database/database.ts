@@ -1,0 +1,442 @@
+import { DatabaseSync } from "node:sqlite";
+import fs from "node:fs";
+import path from "node:path";
+
+// Support DATABASE_URL, TONYGISTS_DB_PATH, or local SQLite file
+function resolveDbPath(): string {
+  if (process.env.TONYGISTS_DB_PATH) {
+    return process.env.TONYGISTS_DB_PATH;
+  }
+  if (process.env.DATABASE_URL) {
+    const raw = process.env.DATABASE_URL.trim();
+    if (raw.startsWith("sqlite://")) {
+      return raw.replace("sqlite://", "");
+    }
+    if (raw.startsWith("sqlite:")) {
+      return raw.replace("sqlite:", "");
+    }
+    if (!raw.includes("://")) {
+      return raw;
+    }
+  }
+  return path.join(process.cwd(), "tonygists_mail.sqlite");
+}
+
+const dbPath = resolveDbPath();
+console.log(`[SQLITE DATABASE] Initializing persistent server database at: ${dbPath}`);
+
+export const sqlite = new DatabaseSync(dbPath);
+
+// Enable WAL mode for high concurrency
+try {
+  sqlite.exec("PRAGMA journal_mode = WAL;");
+  sqlite.exec("PRAGMA synchronous = NORMAL;");
+} catch (e) {
+  // Pragma failure is non-fatal
+}
+
+// Initialize tables
+sqlite.exec(`
+  CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    email TEXT UNIQUE NOT NULL,
+    password_hash TEXT,
+    full_name TEXT,
+    name TEXT,
+    phone TEXT,
+    mailbox_id TEXT,
+    plan TEXT DEFAULT 'free',
+    storage_limit INTEGER DEFAULT 4294967296,
+    storage_used INTEGER DEFAULT 0,
+    role TEXT DEFAULT 'user',
+    status TEXT DEFAULT 'active',
+    disabled INTEGER DEFAULT 0,
+    email_verified INTEGER DEFAULT 1,
+    last_login INTEGER,
+    created_at INTEGER,
+    updated_at INTEGER,
+    profile_data TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS mailboxes (
+    id TEXT PRIMARY KEY,
+    name TEXT,
+    domain TEXT,
+    avatar_color TEXT,
+    created_at INTEGER,
+    owner_id TEXT,
+    signature TEXT,
+    auto_reply TEXT,
+    filters TEXT,
+    smtp_settings TEXT,
+    imap_settings TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS emails (
+    id TEXT PRIMARY KEY,
+    from_addr TEXT,
+    from_name TEXT,
+    to_addr TEXT,
+    subject TEXT,
+    body TEXT,
+    timestamp INTEGER,
+    read INTEGER DEFAULT 0,
+    starred INTEGER DEFAULT 0,
+    flagged INTEGER DEFAULT 0,
+    folder TEXT DEFAULT 'inbox',
+    labels TEXT,
+    owner_id TEXT,
+    mailbox_id TEXT,
+    attachments TEXT,
+    raw_headers TEXT,
+    message_id TEXT,
+    resend_message_id TEXT,
+    deleted INTEGER DEFAULT 0,
+    trashed_at INTEGER,
+    updated_at INTEGER
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_emails_owner ON emails(owner_id);
+  CREATE INDEX IF NOT EXISTS idx_emails_mailbox ON emails(mailbox_id);
+  CREATE INDEX IF NOT EXISTS idx_emails_folder ON emails(folder);
+  CREATE INDEX IF NOT EXISTS idx_emails_timestamp ON emails(timestamp DESC);
+
+  CREATE TABLE IF NOT EXISTS deleted_emails (
+    id TEXT PRIMARY KEY,
+    message_id TEXT,
+    resend_message_id TEXT,
+    resend_email_id TEXT,
+    mailbox_id TEXT,
+    owner_id TEXT,
+    subject TEXT,
+    deleted_at INTEGER
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_deleted_emails_msg ON deleted_emails(message_id);
+  CREATE INDEX IF NOT EXISTS idx_deleted_emails_resend ON deleted_emails(resend_message_id);
+  CREATE INDEX IF NOT EXISTS idx_deleted_emails_mb ON deleted_emails(mailbox_id);
+
+  CREATE TABLE IF NOT EXISTS domains (
+    id TEXT PRIMARY KEY,
+    verified INTEGER DEFAULT 1,
+    mx_configured INTEGER DEFAULT 1,
+    spf_configured INTEGER DEFAULT 1,
+    dkim_configured INTEGER DEFAULT 1,
+    dmarc_configured INTEGER DEFAULT 1,
+    created_at INTEGER,
+    provider TEXT,
+    dkim_selector TEXT,
+    dkim_private_key TEXT,
+    dkim_public_key TEXT,
+    dkim_status TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS folders (
+    id TEXT PRIMARY KEY,
+    name TEXT,
+    mailbox_id TEXT,
+    owner_id TEXT,
+    color TEXT,
+    created_at INTEGER
+  );
+
+  CREATE TABLE IF NOT EXISTS labels (
+    id TEXT PRIMARY KEY,
+    name TEXT,
+    color TEXT,
+    owner_id TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS aliases (
+    id TEXT PRIMARY KEY,
+    target_mailbox_id TEXT,
+    domain TEXT,
+    created_at INTEGER
+  );
+
+  CREATE TABLE IF NOT EXISTS mailing_lists (
+    id TEXT PRIMARY KEY,
+    name TEXT,
+    domain TEXT,
+    members TEXT,
+    created_at INTEGER
+  );
+
+  CREATE TABLE IF NOT EXISTS contacts (
+    id TEXT PRIMARY KEY,
+    owner_email TEXT NOT NULL,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    phone TEXT,
+    company TEXT,
+    notes TEXT,
+    created_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_contacts_owner ON contacts(owner_email);
+
+  CREATE TABLE IF NOT EXISTS audit_logs (
+    id TEXT PRIMARY KEY,
+    admin_name TEXT,
+    admin_email TEXT,
+    admin_uid TEXT,
+    action_performed TEXT,
+    target_user TEXT,
+    timestamp INTEGER,
+    device TEXT,
+    ip_address TEXT,
+    details TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS admin_notifications (
+    id TEXT PRIMARY KEY,
+    title TEXT,
+    message TEXT,
+    type TEXT,
+    timestamp INTEGER,
+    read INTEGER DEFAULT 0,
+    target_email TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS activities (
+    id TEXT PRIMARY KEY,
+    user_email TEXT,
+    action TEXT,
+    details TEXT,
+    timestamp INTEGER
+  );
+
+  CREATE TABLE IF NOT EXISTS custom_domain_requests (
+    id TEXT PRIMARY KEY,
+    data TEXT,
+    created_at INTEGER
+  );
+
+  CREATE TABLE IF NOT EXISTS custom_domain_audit_logs (
+    id TEXT PRIMARY KEY,
+    data TEXT,
+    created_at INTEGER
+  );
+
+  CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT,
+    user_email TEXT,
+    created_at INTEGER,
+    expires_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_sessions_user_email ON sessions(user_email);
+
+  CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT
+  );
+`);
+
+// Safe column migrations for existing SQLite databases
+const emailColumns = [
+  "ALTER TABLE emails ADD COLUMN message_id TEXT;",
+  "ALTER TABLE emails ADD COLUMN resend_message_id TEXT;",
+  "ALTER TABLE emails ADD COLUMN deleted INTEGER DEFAULT 0;",
+  "ALTER TABLE emails ADD COLUMN trashed_at INTEGER;",
+  "ALTER TABLE emails ADD COLUMN updated_at INTEGER;"
+];
+for (const alter of emailColumns) {
+  try {
+    sqlite.exec(alter);
+  } catch (e) {
+    // Column already exists
+  }
+}
+
+try {
+  sqlite.exec("CREATE INDEX IF NOT EXISTS idx_emails_msg_id ON emails(message_id);");
+  sqlite.exec("CREATE INDEX IF NOT EXISTS idx_emails_resend_id ON emails(resend_message_id);");
+} catch (e) {
+  // Safe ignore
+}
+
+// Seed or migrate from existing tonygists_db.json if available and users table is empty
+export function seedInitialDataIfNeeded() {
+  const countRow = sqlite.prepare("SELECT COUNT(*) as count FROM users").get() as { count: number };
+  if (countRow && countRow.count > 0) {
+    return; // Already initialized
+  }
+
+  console.log("[SQLITE DATABASE] Seeding database with initial users and records...");
+
+  const jsonDbPath = path.join(process.cwd(), "tonygists_db.json");
+  if (fs.existsSync(jsonDbPath)) {
+    try {
+      const raw = fs.readFileSync(jsonDbPath, "utf8");
+      const data = JSON.parse(raw);
+
+      // Seed users
+      if (data.users && typeof data.users === "object") {
+        const insertUser = sqlite.prepare(`
+          INSERT OR REPLACE INTO users (
+            id, email, password_hash, full_name, name, phone, mailbox_id,
+            plan, storage_limit, storage_used, role, status, disabled,
+            email_verified, last_login, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+
+        for (const [id, u] of Object.entries(data.users) as [string, any][]) {
+          const email = (u.email || id).toLowerCase();
+          const isSuperAdmin = email === "tonygiststv@gmail.com" || email === "tonygiststv@tonygistsmail.name.ng";
+          insertUser.run(
+            u.id || email,
+            email,
+            u.passwordHash || u.password_hash || null,
+            u.fullName || u.name || "User",
+            u.name || u.fullName || "User",
+            u.phone || "+2348030000001",
+            u.mailboxId || (isSuperAdmin ? "tonygists@tonygists.name.ng" : `${email.split("@")[0]}@tonygistsmail.name.ng`),
+            u.plan || (isSuperAdmin ? "Enterprise" : "free"),
+            typeof u.storageLimit === "number" ? u.storageLimit : (isSuperAdmin ? 50 * 1024 * 1024 * 1024 : 4 * 1024 * 1024 * 1024),
+            u.storageUsed || 0,
+            u.role || (isSuperAdmin ? "super_admin" : "user"),
+            u.status || "active",
+            u.disabled ? 1 : 0,
+            u.emailVerified !== false ? 1 : 0,
+            u.lastLogin || Date.now(),
+            u.createdAt || Date.now()
+          );
+        }
+      }
+
+      // Seed domains
+      if (data.domains && typeof data.domains === "object") {
+        const insertDomain = sqlite.prepare(`
+          INSERT OR REPLACE INTO domains (id, verified, mx_configured, spf_configured, dkim_configured, dmarc_configured, created_at, provider)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        for (const [id, d] of Object.entries(data.domains) as [string, any][]) {
+          insertDomain.run(
+            d.id || id,
+            d.verified ? 1 : 0,
+            d.mxConfigured ? 1 : 0,
+            d.spfConfigured ? 1 : 0,
+            d.dkimConfigured ? 1 : 0,
+            d.dmarcConfigured ? 1 : 0,
+            d.createdAt || Date.now(),
+            d.provider || "resend"
+          );
+        }
+      }
+
+      // Seed mailboxes
+      if (data.mailboxes && typeof data.mailboxes === "object") {
+        const insertMb = sqlite.prepare(`
+          INSERT OR REPLACE INTO mailboxes (id, name, domain, avatar_color, created_at, owner_id)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `);
+        for (const [id, m] of Object.entries(data.mailboxes) as [string, any][]) {
+          insertMb.run(
+            m.id || id,
+            m.name || "Mailbox",
+            m.domain || "tonygists.name.ng",
+            m.avatarColor || "#007eff",
+            m.createdAt || Date.now(),
+            m.ownerId || m.id
+          );
+        }
+      }
+
+      // Seed emails
+      if (data.emails && typeof data.emails === "object") {
+        const insertEmail = sqlite.prepare(`
+          INSERT OR REPLACE INTO emails (id, from_addr, from_name, to_addr, subject, body, timestamp, read, starred, flagged, folder, labels, owner_id, mailbox_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        for (const [id, em] of Object.entries(data.emails) as [string, any][]) {
+          insertEmail.run(
+            em.id || id,
+            em.from || "system@tonygistsmail.name.ng",
+            em.fromName || "System",
+            em.to || "",
+            em.subject || "",
+            em.body || "",
+            em.timestamp || Date.now(),
+            em.read ? 1 : 0,
+            em.starred ? 1 : 0,
+            em.flagged ? 1 : 0,
+            em.folder || "inbox",
+            JSON.stringify(em.labels || []),
+            em.ownerId || "",
+            em.mailboxId || em.ownerId || ""
+          );
+        }
+      }
+
+      console.log("[SQLITE DATABASE] Seeded successfully from existing database records.");
+      return;
+    } catch (err) {
+      console.warn("[SQLITE DATABASE] Error migrating JSON records, will apply standard defaults:", err);
+    }
+  }
+
+  // Ensure all standard default user accounts exist
+  const insertUser = sqlite.prepare(`
+    INSERT OR REPLACE INTO users (
+      id, email, password_hash, full_name, name, phone, mailbox_id,
+      plan, storage_limit, storage_used, role, status, disabled,
+      email_verified, last_login, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const defaultUsers = [
+    { email: "tonygiststv@gmail.com", name: "Tony Gists", role: "super_admin", plan: "Enterprise", mb: "tonygists@tonygists.name.ng" },
+    { email: "tonygists@gmail.com", name: "Tony Gists", role: "super_admin", plan: "Enterprise", mb: "tonygists@tonygistsmail.name.ng" },
+    { email: "tonygists2@gmail.com", name: "TONY", role: "super_admin", plan: "Enterprise", mb: "tony@tonygists.name.ng" },
+    { email: "adedapoabdazeez@gmail.com", name: "Adedapo Abd Azeez", role: "user", plan: "Free", mb: "adedapoabdazeez@tonygistsmail.name.ng" },
+    { email: "edemjoy497@gmail.com", name: "Joy Edem", role: "user", plan: "Free", mb: "edemjoy497@tonygistsmail.name.ng" },
+    { email: "keithkabayo1@gmail.com", name: "purity", role: "user", plan: "Free", mb: "purity@tonygistsmail.name.ng" },
+    { email: "tonygiststv@tonygistsmail.name.ng", name: "Tony GISTS Tv", role: "user", plan: "Free", mb: "tonygiststv@tonygistsmail.name.ng" }
+  ];
+
+  for (const u of defaultUsers) {
+    insertUser.run(
+      u.email,
+      u.email,
+      null,
+      u.name,
+      u.name,
+      u.email === "tonygiststv@gmail.com" ? "+2348030000001" : "",
+      u.mb,
+      u.plan,
+      u.role === "super_admin" ? 50 * 1024 * 1024 * 1024 : 4 * 1024 * 1024 * 1024,
+      0,
+      u.role,
+      "active",
+      0,
+      1,
+      Date.now(),
+      Date.now()
+    );
+  }
+
+  // Default domains
+  const insertDomain = sqlite.prepare(`
+    INSERT OR REPLACE INTO domains (id, verified, mx_configured, spf_configured, dkim_configured, dmarc_configured, created_at, provider)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  insertDomain.run("tonygists.name.ng", 1, 1, 1, 1, 1, Date.now(), "resend");
+  insertDomain.run("tonygistsmail.name.ng", 1, 1, 1, 1, 1, Date.now(), "resend");
+
+  // Default mailboxes
+  const insertMb = sqlite.prepare(`
+    INSERT OR REPLACE INTO mailboxes (id, name, domain, avatar_color, created_at, owner_id)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+  insertMb.run("tonygists@tonygists.name.ng", "Tony Gists", "tonygists.name.ng", "#007eff", Date.now(), "tonygists@tonygists.name.ng");
+  insertMb.run("tonygists@tonygistsmail.name.ng", "Tony Gists", "tonygistsmail.name.ng", "#007eff", Date.now(), "tonygists@tonygistsmail.name.ng");
+
+  console.log("[SQLITE DATABASE] Standard baseline records created.");
+}
+
+// Automatically seed on import
+seedInitialDataIfNeeded();
+
+export function initDatabase() {
+  return sqlite;
+}

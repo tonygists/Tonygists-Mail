@@ -1,0 +1,330 @@
+import { sqlite } from "./database.js";
+import { executeSetDoc, executeUpdateDoc, executeDeleteDoc } from "../../src/lib/localDbEngine.js";
+
+export interface DbUser {
+  id: string;
+  email: string;
+  password_hash?: string | null;
+  full_name?: string | null;
+  name?: string | null;
+  phone?: string | null;
+  mailbox_id?: string | null;
+  plan?: string | null;
+  storage_limit?: number | null;
+  storage_used?: number | null;
+  role?: string | null;
+  status?: string | null;
+  disabled?: number | null;
+  email_verified?: number | null;
+  last_login?: number | null;
+  created_at?: number | null;
+  updated_at?: number | null;
+  profile_data?: string | null;
+}
+
+export function sanitizeUser(user: any) {
+  if (!user) return null;
+  const { password_hash, ...rest } = user;
+  return {
+    ...rest,
+    // Convert snake_case db columns to existing camelCase frontend format
+    fullName: rest.full_name || rest.fullName || rest.name || "User",
+    name: rest.name || rest.full_name || rest.fullName || "User",
+    mailboxId: rest.mailbox_id || rest.mailboxId || `${rest.email?.split("@")[0]}@tonygistsmail.name.ng`,
+    storageLimit: rest.storage_limit ?? rest.storageLimit ?? 4 * 1024 * 1024 * 1024,
+    storageUsed: rest.storage_used ?? rest.storageUsed ?? 0,
+    emailVerified: rest.email_verified === 1 || rest.emailVerified === true,
+    lastLogin: rest.last_login ?? rest.lastLogin ?? rest.created_at ?? rest.createdAt ?? Date.now(),
+    createdAt: rest.created_at ?? rest.createdAt ?? Date.now(),
+    disabled: rest.disabled === 1 || rest.disabled === true || rest.status === "suspended",
+    status: rest.status || (rest.disabled ? "suspended" : "active"),
+    role: rest.role || "user",
+    plan: rest.plan || "free"
+  };
+}
+
+export function findUserByEmail(email: string): DbUser | null {
+  if (!email) return null;
+  const clean = email.trim().toLowerCase();
+  const row = sqlite.prepare("SELECT * FROM users WHERE email = ?").get(clean) as unknown as DbUser | undefined;
+  return row || null;
+}
+
+export function findUserById(id: string): DbUser | null {
+  if (!id) return null;
+  const row = sqlite.prepare("SELECT * FROM users WHERE id = ?").get(id) as unknown as DbUser | undefined;
+  return row || null;
+}
+
+export function createUser(data: {
+  id?: string;
+  email: string;
+  password_hash?: string | null;
+  full_name?: string;
+  name?: string;
+  phone?: string;
+  mailbox_id?: string;
+  plan?: string;
+  storage_limit?: number;
+  role?: string;
+  status?: string;
+  email_verified?: boolean;
+}): DbUser {
+  const cleanEmail = data.email.trim().toLowerCase();
+  const id = data.id || cleanEmail;
+  const isSuperAdmin = cleanEmail === "tonygiststv@gmail.com" || cleanEmail === "tonygiststv@tonygistsmail.name.ng";
+  const role = isSuperAdmin ? "super_admin" : (data.role || "user");
+  const plan = isSuperAdmin ? "Enterprise" : (data.plan || "free");
+  const storageLimit = isSuperAdmin ? 50 * 1024 * 1024 * 1024 : (data.storage_limit || 4 * 1024 * 1024 * 1024);
+  const now = Date.now();
+
+  const insert = sqlite.prepare(`
+    INSERT INTO users (
+      id, email, password_hash, full_name, name, phone, mailbox_id,
+      plan, storage_limit, storage_used, role, status, disabled,
+      email_verified, last_login, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, ?, ?, ?, ?)
+  `);
+
+  insert.run(
+    id,
+    cleanEmail,
+    data.password_hash || null,
+    data.full_name || data.name || cleanEmail.split("@")[0],
+    data.name || data.full_name || cleanEmail.split("@")[0],
+    data.phone || "",
+    data.mailbox_id || `${cleanEmail.split("@")[0]}@tonygistsmail.name.ng`,
+    plan,
+    storageLimit,
+    role,
+    data.status || "active",
+    data.email_verified === false ? 0 : 1,
+    now,
+    now,
+    now
+  );
+
+  // Synchronize with localDbEngine (tonygists_db.json)
+  try {
+    executeSetDoc("users", cleanEmail, {
+      id: cleanEmail,
+      uid: cleanEmail,
+      email: cleanEmail,
+      name: data.name || data.full_name || cleanEmail.split("@")[0],
+      fullName: data.full_name || data.name || cleanEmail.split("@")[0],
+      username: cleanEmail.split("@")[0],
+      phone: data.phone || "",
+      mailboxId: data.mailbox_id || `${cleanEmail.split("@")[0]}@tonygistsmail.name.ng`,
+      customEmail: data.mailbox_id || `${cleanEmail.split("@")[0]}@tonygistsmail.name.ng`,
+      domain: cleanEmail.includes("@") ? cleanEmail.split("@")[1] : "tonygistsmail.name.ng",
+      plan,
+      storageLimit,
+      storageUsed: 0,
+      createdAt: now,
+      lastLogin: now,
+      status: data.status || "active",
+      disabled: false,
+      role,
+      emailVerified: data.email_verified !== false,
+      avatar: "",
+      provider: "password"
+    }, { merge: true });
+  } catch (syncErr) {
+    console.warn("[USERS SYNC] Failed to mirror user creation to localDbEngine:", syncErr);
+  }
+
+  return findUserByEmail(cleanEmail)!;
+}
+
+export function updateUser(emailOrId: string, updates: Partial<DbUser>): DbUser | null {
+  const existing = findUserByEmail(emailOrId) || findUserById(emailOrId);
+  if (!existing) return null;
+
+  const fields: string[] = [];
+  const values: any[] = [];
+
+  const map: Record<string, string> = {
+    password_hash: "password_hash",
+    full_name: "full_name",
+    fullName: "full_name",
+    name: "name",
+    phone: "phone",
+    mailbox_id: "mailbox_id",
+    mailboxId: "mailbox_id",
+    plan: "plan",
+    storage_limit: "storage_limit",
+    storageLimit: "storage_limit",
+    storage_used: "storage_used",
+    storageUsed: "storage_used",
+    role: "role",
+    status: "status",
+    disabled: "disabled",
+    email_verified: "email_verified",
+    emailVerified: "email_verified",
+    last_login: "last_login",
+    lastLogin: "last_login"
+  };
+
+  for (const [k, v] of Object.entries(updates)) {
+    const col = map[k];
+    if (col && v !== undefined) {
+      fields.push(`${col} = ?`);
+      if (col === "disabled" || col === "email_verified") {
+        values.push((v as unknown) === true || (v as unknown) === 1 ? 1 : 0);
+      } else {
+        values.push(v);
+      }
+    }
+  }
+
+  fields.push("updated_at = ?");
+  values.push(Date.now());
+
+  values.push(existing.id);
+
+  const query = `UPDATE users SET ${fields.join(", ")} WHERE id = ?`;
+  sqlite.prepare(query).run(...values);
+
+  // Synchronize updates with localDbEngine (tonygists_db.json)
+  try {
+    const cleanEmail = existing.email.toLowerCase().trim();
+    const jsonUpdates: Record<string, any> = {};
+    if (updates.full_name || (updates as any).fullName) jsonUpdates.fullName = updates.full_name || (updates as any).fullName;
+    if (updates.name) jsonUpdates.name = updates.name;
+    if (updates.phone) jsonUpdates.phone = updates.phone;
+    if (updates.mailbox_id || (updates as any).mailboxId) jsonUpdates.mailboxId = updates.mailbox_id || (updates as any).mailboxId;
+    if (updates.role) jsonUpdates.role = updates.role;
+    if (updates.status) jsonUpdates.status = updates.status;
+    if (updates.plan) jsonUpdates.plan = updates.plan;
+    if (updates.storage_limit !== undefined) jsonUpdates.storageLimit = updates.storage_limit;
+    if (updates.storage_used !== undefined) jsonUpdates.storageUsed = updates.storage_used;
+    if (updates.email_verified !== undefined || (updates as any).emailVerified !== undefined) {
+      jsonUpdates.emailVerified = (updates as any).emailVerified !== undefined ? !!(updates as any).emailVerified : updates.email_verified === 1;
+    }
+    if (updates.disabled !== undefined) {
+      jsonUpdates.disabled = updates.disabled === 1;
+      if (updates.disabled === 1) jsonUpdates.status = "suspended";
+    }
+    if (updates.last_login || (updates as any).lastLogin) jsonUpdates.lastLogin = updates.last_login || (updates as any).lastLogin;
+
+    const updated = executeUpdateDoc("users", cleanEmail, jsonUpdates);
+    if (!updated) {
+      executeSetDoc("users", cleanEmail, jsonUpdates, { merge: true });
+    }
+  } catch (syncErr) {
+    console.warn("[USERS SYNC] Error triggering localDbEngine update:", syncErr);
+  }
+
+  return findUserById(existing.id);
+}
+
+export function deleteUser(emailOrId: string): boolean {
+  const existing = findUserByEmail(emailOrId) || findUserById(emailOrId);
+  if (!existing) return false;
+
+  sqlite.prepare("DELETE FROM users WHERE id = ?").run(existing.id);
+  sqlite.prepare("DELETE FROM mailboxes WHERE owner_id = ? OR id = ?").run(existing.id, existing.mailbox_id || "");
+  sqlite.prepare("DELETE FROM sessions WHERE user_email = ? OR user_id = ?").run(existing.email, existing.id);
+
+  // Synchronize deletion with localDbEngine (tonygists_db.json)
+  try {
+    executeDeleteDoc("users", existing.email.toLowerCase().trim());
+    executeDeleteDoc("users", existing.id);
+    if (existing.mailbox_id) {
+      executeDeleteDoc("mailboxes", existing.mailbox_id.toLowerCase().trim());
+    }
+  } catch (syncErr) {
+    console.warn("[USERS SYNC] Error triggering localDbEngine delete:", syncErr);
+  }
+
+  return true;
+}
+
+export function getAllUsers(options: {
+  search?: string;
+  role?: string;
+  status?: string;
+  verified?: boolean;
+  page?: number;
+  pageSize?: number;
+} = {}): { users: any[]; total: number } {
+  let where = "WHERE 1=1";
+  const params: any[] = [];
+
+  if (options.search) {
+    where += " AND (email LIKE ? OR name LIKE ? OR full_name LIKE ? OR phone LIKE ?)";
+    const term = `%${options.search.toLowerCase()}%`;
+    params.push(term, term, term, term);
+  }
+
+  if (options.role) {
+    where += " AND role = ?";
+    params.push(options.role);
+  }
+
+  if (options.status) {
+    if (options.status === "suspended") {
+      where += " AND (status = 'suspended' OR disabled = 1)";
+    } else if (options.status === "active") {
+      where += " AND (status = 'active' AND (disabled IS NULL OR disabled = 0))";
+    }
+  }
+
+  if (options.verified !== undefined) {
+    where += " AND email_verified = ?";
+    params.push(options.verified ? 1 : 0);
+  }
+
+  const countRow = sqlite.prepare(`SELECT COUNT(*) as count FROM users ${where}`).get(...params) as { count: number };
+  const total = countRow ? countRow.count : 0;
+
+  let query = `SELECT * FROM users ${where} ORDER BY created_at DESC`;
+
+  if (options.page && options.pageSize) {
+    const offset = (options.page - 1) * options.pageSize;
+    query += ` LIMIT ${options.pageSize} OFFSET ${offset}`;
+  }
+
+  const rows = sqlite.prepare(query).all(...params) as unknown as DbUser[];
+  return {
+    users: rows.map(sanitizeUser),
+    total
+  };
+}
+
+export function getUserStats() {
+  const now = Date.now();
+  const fifteenMinsAgo = now - 15 * 60 * 1000;
+  const startOfToday = new Date().setHours(0, 0, 0, 0);
+  const startOfWeek = now - 7 * 24 * 60 * 60 * 1000;
+
+  const totalUsersRow = sqlite.prepare("SELECT COUNT(*) as count FROM users").get() as { count: number };
+  const activeUsersRow = sqlite.prepare("SELECT COUNT(*) as count FROM users WHERE (disabled IS NULL OR disabled = 0) AND status != 'suspended'").get() as { count: number };
+  const suspendedUsersRow = sqlite.prepare("SELECT COUNT(*) as count FROM users WHERE disabled = 1 OR status = 'suspended'").get() as { count: number };
+  const verifiedUsersRow = sqlite.prepare("SELECT COUNT(*) as count FROM users WHERE email_verified = 1").get() as { count: number };
+  const unverifiedUsersRow = sqlite.prepare("SELECT COUNT(*) as count FROM users WHERE email_verified = 0").get() as { count: number };
+  const onlineUsersRow = sqlite.prepare("SELECT COUNT(*) as count FROM users WHERE last_login >= ?").get(fifteenMinsAgo) as { count: number };
+  const newUsersTodayRow = sqlite.prepare("SELECT COUNT(*) as count FROM users WHERE created_at >= ?").get(startOfToday) as { count: number };
+  const newUsersThisWeekRow = sqlite.prepare("SELECT COUNT(*) as count FROM users WHERE created_at >= ?").get(startOfWeek) as { count: number };
+  
+  const storageRow = sqlite.prepare("SELECT SUM(storage_used) as total_storage FROM users").get() as { total_storage: number | null };
+  const totalEmailsRow = sqlite.prepare("SELECT COUNT(*) as count FROM emails").get() as { count: number };
+  const domainsCountRow = sqlite.prepare("SELECT COUNT(*) as count FROM domains").get() as { count: number };
+  const aliasesCountRow = sqlite.prepare("SELECT COUNT(*) as count FROM aliases").get() as { count: number };
+
+  return {
+    totalUsers: totalUsersRow?.count || 0,
+    activeUsers: activeUsersRow?.count || 0,
+    suspendedUsers: suspendedUsersRow?.count || 0,
+    verifiedUsers: verifiedUsersRow?.count || 0,
+    unverifiedUsers: unverifiedUsersRow?.count || 0,
+    onlineUsers: onlineUsersRow?.count || 0,
+    newUsersToday: newUsersTodayRow?.count || 0,
+    newUsersThisWeek: newUsersThisWeekRow?.count || 0,
+    storageUsedBytes: storageRow?.total_storage || 0,
+    storageUsedFormatted: `${((storageRow?.total_storage || 0) / (1024 * 1024)).toFixed(1)} MB`,
+    totalEmails: totalEmailsRow?.count || 0,
+    totalDomains: domainsCountRow?.count || 0,
+    totalAliases: aliasesCountRow?.count || 0
+  };
+}

@@ -1,0 +1,179 @@
+{
+  "entities": {
+    "Domain": {
+      "title": "Domain",
+      "description": "Custom enterprise domains managed by the workplace.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "verified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name"]
+    },
+    "User": {
+      "title": "User",
+      "description": "User account settings and workplace access details.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "role": { "type": "string" },
+        "mailboxId": { "type": "string" },
+        "plan": { "type": "string" },
+        "storageUsed": { "type": "number" },
+        "storageLimit": { "type": "number" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["email", "name"]
+    },
+    "Email": {
+      "title": "Email",
+      "description": "An email sent or received within the system.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "from": { "type": "string" },
+        "fromName": { "type": "string" },
+        "to": { "type": "string" },
+        "subject": { "type": "string" },
+        "body": { "type": "string" },
+        "textBody": { "type": "string" },
+        "htmlBody": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "receivedTimestamp": { "type": "number" },
+        "read": { "type": "boolean" },
+        "starred": { "type": "boolean" },
+        "flagged": { "type": "boolean" },
+        "folder": { "type": "string" },
+        "labels": { "type": "array" },
+        "ownerId": { "type": "string" },
+        "messageId": { "type": "string" },
+        "cc": { "type": "array" },
+        "bcc": { "type": "array" },
+        "attachments": { "type": "array" }
+      },
+      "required": ["from", "to", "subject", "body", "timestamp", "folder", "ownerId"]
+    },
+    "UnmatchedMail": {
+      "title": "UnmatchedMail",
+      "description": "Emails received that could not be routed to any existing mailbox.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "from": { "type": "string" },
+        "fromName": { "type": "string" },
+        "to": { "type": "string" },
+        "subject": { "type": "string" },
+        "body": { "type": "string" },
+        "textBody": { "type": "string" },
+        "htmlBody": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "receivedTimestamp": { "type": "number" },
+        "cc": { "type": "array" },
+        "bcc": { "type": "array" },
+        "attachments": { "type": "array" },
+        "messageId": { "type": "string" },
+        "unmatchedReason": { "type": "string" },
+        "status": { "type": "string" }
+      },
+      "required": ["from", "to", "subject", "body", "timestamp", "unmatchedReason", "status"]
+    },
+    "VisitorLog": {
+      "title": "VisitorLog",
+      "description": "Log of website visits with IP, device, browser, path, and timestamp.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "ip": { "type": "string" },
+        "userAgent": { "type": "string" },
+        "deviceType": { "type": "string" },
+        "deviceName": { "type": "string" },
+        "browser": { "type": "string" },
+        "os": { "type": "string" },
+        "path": { "type": "string" },
+        "referrer": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "visitorId": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "dateStr": { "type": "string" },
+        "timeStr": { "type": "string" },
+        "country": { "type": "string" }
+      },
+      "required": ["ip", "path", "timestamp"]
+    },
+    "CustomDnsRecord": {
+      "title": "CustomDnsRecord",
+      "description": "Custom subdomain CNAME and DNS routing configuration for external connected apps.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "domain": { "type": "string" },
+        "subdomain": { "type": "string" },
+        "parentDomain": { "type": "string" },
+        "recordType": { "type": "string" },
+        "host": { "type": "string" },
+        "target": { "type": "string" },
+        "ttl": { "type": "string" },
+        "application": { "type": "string" },
+        "destinationUrl": { "type": "string" },
+        "verificationStatus": { "type": "string" },
+        "sslStatus": { "type": "string" },
+        "status": { "type": "string" },
+        "providerType": { "type": "string" },
+        "createdAt": { "type": "number" },
+        "lastChecked": { "type": "number" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["domain", "recordType", "host", "target", "application"]
+    },
+    "DnsAuditEntry": {
+      "title": "DnsAuditEntry",
+      "description": "Audit trail of all DNS changes, verifications, and custom domain administrative operations.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "user": { "type": "string" },
+        "action": { "type": "string" },
+        "domain": { "type": "string" },
+        "record": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "result": { "type": "string" },
+        "details": { "type": "string" }
+      },
+      "required": ["user", "action", "domain", "timestamp", "result"]
+    }
+  },
+  "firestore": {
+    "domains": {
+      "schema": "Domain",
+      "description": "List of domains."
+    },
+    "custom_domains": {
+      "schema": "CustomDnsRecord",
+      "description": "Custom subdomain CNAME records and connected external applications."
+    },
+    "dns_audit_logs": {
+      "schema": "DnsAuditEntry",
+      "description": "Security audit logs for DNS management."
+    },
+    "users": {
+      "schema": "User",
+      "description": "List of registered workplace users."
+    },
+    "emails": {
+      "schema": "Email",
+      "description": "Database of processed emails."
+    },
+    "unmatched_mail": {
+      "schema": "UnmatchedMail",
+      "description": "Emails waiting for administrator review."
+    },
+    "visitor_analytics": {
+      "schema": "VisitorLog",
+      "description": "Website visitor analytics and device access records."
+    }
+  }
+}

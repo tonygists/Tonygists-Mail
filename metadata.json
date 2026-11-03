@@ -1,0 +1,6 @@
+{
+  "name": "Tonygists Mail",
+  "description": "A professional Zoho-style email application allowing users to create custom email addresses and simulate rich mail management, composed with AI assistance.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

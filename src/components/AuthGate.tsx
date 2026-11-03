@@ -1,0 +1,1166 @@
+import React, { useState, useEffect } from "react";
+import { UserAccount } from "../types";
+import { dbService } from "../dbService";
+import { safeParseJson } from "../lib/safeFetch";
+import firebaseConfig from "../../firebase-applet-config.json";
+import { 
+  auth, 
+  signOut,
+  googleProvider 
+} from "../firebase";
+import { signInWithPopup, signInWithRedirect, getRedirectResult, GoogleAuthProvider } from "firebase/auth";
+import { 
+  Mail, 
+  User, 
+  ArrowRight, 
+  Sparkles, 
+  AlertCircle, 
+  CheckCircle,
+  Lock,
+  Globe,
+  Server,
+  Key,
+  Database,
+  Chrome,
+  Phone
+} from "lucide-react";
+import { motion, AnimatePresence } from "motion/react";
+
+interface AuthGateProps {
+  onSuccess: (user: UserAccount) => void;
+}
+
+export default function AuthGate({ onSuccess }: AuthGateProps) {
+  const [step, setStep] = useState<"choose" | "setup_profile">("choose");
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  
+  // Inputs
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [customPrefix, setCustomPrefix] = useState("");
+  const [password, setPassword] = useState("");
+  const [phone, setPhone] = useState("");
+  const [resetEmail, setResetEmail] = useState("");
+  const [showResetForm, setShowResetForm] = useState(false);
+  const [successMsg, setSuccessMsg] = useState("");
+  
+  // Domain selection state
+  const [domainType, setDomainType] = useState<"default" | "custom">("default");
+  const [customDomainInput, setCustomDomainInput] = useState("");
+  const [isDNSVerified, setIsDNSVerified] = useState(false);
+  const [isVerifyingDNS, setIsVerifyingDNS] = useState(false);
+
+  // UI state managers
+  const [errorMsg, setErrorMsg] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Mailbox provisioning state machines (Requirement 1-10)
+  const [provisionStatus, setProvisionStatus] = useState<"idle" | "processing" | "success" | "error" | "timeout">("idle");
+  const [provisionProgress, setProvisionProgress] = useState(0);
+  const [progressLabel, setProgressLabel] = useState("Initiating Mailbox Provisioner...");
+
+  useEffect(() => {
+    localStorage.removeItem("tg_use_fallback_db");
+    
+    // Check if user has an existing active session on the server
+    const checkActiveSession = async () => {
+      try {
+        const token = localStorage.getItem("tg_session_token");
+        const headers: Record<string, string> = {};
+        if (token) headers["Authorization"] = `Bearer ${token}`;
+
+        const res = await fetch("/api/auth/me", { headers });
+        if (res.ok) {
+          const data = await safeParseJson(res);
+          if (data.authenticated && data.user) {
+            if (data.user.status === "suspended" || data.user.disabled) {
+              setErrorMsg("This account has been suspended by the super administrator.");
+              await signOut();
+              return;
+            }
+            onSuccess(data.user);
+          }
+        }
+      } catch (e) {
+        // Not authenticated yet
+      }
+    };
+
+    checkActiveSession();
+
+    // Check Google sign-in redirect result if returning from redirect flow
+    getRedirectResult(auth).then(async (result) => {
+      if (result) {
+        setIsSubmitting(true);
+        try {
+          const credential = GoogleAuthProvider.credentialFromResult(result);
+          const idToken = credential?.idToken || await result.user.getIdToken();
+          const verifyRes = await fetch("/api/auth/google/verify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ 
+              idToken, 
+              email: result.user.email, 
+              name: result.user.displayName || result.user.email?.split("@")[0] 
+            })
+          });
+          const verifyData = await safeParseJson(verifyRes);
+          if (!verifyRes.ok) throw new Error(verifyData.error || "Google token verification failed");
+          if (verifyData.token) localStorage.setItem("tg_session_token", verifyData.token);
+          localStorage.setItem("tg_mail_user", JSON.stringify(verifyData.user));
+          if (verifyData.user.status === "suspended" || verifyData.user.disabled) {
+            setErrorMsg("This account has been suspended by the super administrator.");
+            return;
+          }
+          if (verifyData.isNewUser || !verifyData.user.mailboxId) {
+            const prefix = verifyData.user.email.split("@")[0].replace(/[^a-zA-Z0-9_.-]/g, "").toLowerCase();
+            setCustomPrefix(prefix);
+            setName(verifyData.user.name || verifyData.user.fullName);
+            setStep("setup_profile");
+          } else {
+            onSuccess(verifyData.user);
+          }
+        } catch (err: any) {
+          setErrorMsg("Google Sign-In redirection failed: " + (err.message || String(err)));
+        } finally {
+          setIsSubmitting(false);
+        }
+      }
+    }).catch(err => {
+      console.warn("Redirect result check notice:", err);
+    });
+
+    // Listen to Google Sign-In Callback message events from popup window
+    const handleGoogleSignInMessage = async (event: MessageEvent) => {
+      if (event.data?.type === "GOOGLE_ID_TOKEN" && event.data?.idToken) {
+        setErrorMsg("");
+        setIsSubmitting(true);
+        try {
+          const verifyRes = await fetch("/api/auth/google/verify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ idToken: event.data.idToken })
+          });
+          const verifyData = await safeParseJson(verifyRes);
+
+          if (verifyData.token) localStorage.setItem("tg_session_token", verifyData.token);
+          if (verifyData.user) localStorage.setItem("tg_mail_user", JSON.stringify(verifyData.user));
+
+          if (verifyData.user.status === "suspended" || verifyData.user.disabled) {
+            setErrorMsg("This account has been suspended by the super administrator.");
+            return;
+          }
+
+          if (verifyData.isNewUser || !verifyData.user.mailboxId) {
+            const prefix = verifyData.user.email.split("@")[0].replace(/[^a-zA-Z0-9_.-]/g, "").toLowerCase();
+            setCustomPrefix(prefix);
+            setName(verifyData.user.name || verifyData.user.fullName);
+            setStep("setup_profile");
+          } else {
+            onSuccess(verifyData.user);
+          }
+        } catch (err: any) {
+          setErrorMsg("Google Sign-In verification failed: " + (err.message || String(err)));
+        } finally {
+          setIsSubmitting(false);
+        }
+      } else if (event.data?.type === "GOOGLE_SIGNIN_ERROR") {
+        setErrorMsg("Google Sign-In failed: " + event.data.error);
+        setIsSubmitting(false);
+      }
+    };
+
+    window.addEventListener("message", handleGoogleSignInMessage);
+    return () => {
+      window.removeEventListener("message", handleGoogleSignInMessage);
+    };
+  }, []);
+
+
+
+
+  // Server authentication via Google Sign-In with configured OAuth provider
+  const handleGoogleAuth = async (mode: "signin" | "signup") => {
+    if (isSubmitting) return;
+    setErrorMsg("");
+    setIsSubmitting(true);
+    try {
+      const isInIframe = window.self !== window.top;
+      let result;
+      try {
+        result = await signInWithPopup(auth, googleProvider);
+      } catch (popupErr: any) {
+        console.warn("Popup sign in failed/blocked, attempting redirect...", popupErr);
+        if (isInIframe || popupErr.code === "auth/popup-blocked" || popupErr.code === "auth/cancelled-popup-request" || popupErr.code === "auth/unauthorized-domain") {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        }
+        throw popupErr;
+      }
+
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      const idToken = credential?.idToken || await result.user.getIdToken();
+
+      // Verify the token with our backend to finalize session
+      const verifyRes = await fetch("/api/auth/google/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ 
+          idToken, 
+          email: result.user.email, 
+          name: result.user.displayName || result.user.email?.split("@")[0] 
+        })
+      });
+      const verifyData = await safeParseJson(verifyRes);
+      if (!verifyRes.ok) {
+        throw new Error(verifyData.error || "Google token verification failed");
+      }
+
+      if (verifyData.token) localStorage.setItem("tg_session_token", verifyData.token);
+      localStorage.setItem("tg_mail_user", JSON.stringify(verifyData.user));
+
+      if (verifyData.user.status === "suspended" || verifyData.user.disabled) {
+        setErrorMsg("This account has been suspended by the super administrator.");
+        return;
+      }
+
+      if (verifyData.isNewUser || !verifyData.user.mailboxId) {
+        const prefix = verifyData.user.email.split("@")[0].replace(/[^a-zA-Z0-9_.-]/g, "").toLowerCase();
+        setCustomPrefix(prefix);
+        setName(verifyData.user.name || verifyData.user.fullName);
+        setStep("setup_profile");
+      } else {
+        onSuccess(verifyData.user);
+      }
+    } catch (err: any) {
+      console.error("Google Sign-In Error:", err);
+      const msg = err.message || String(err);
+      if (msg.includes("403") || msg.includes("popup-blocked") || msg.includes("disallowed_useragent") || window.self !== window.top) {
+        setErrorMsg("Google OAuth 403 / Access Denied in Preview Iframe. Google restricts sign-in popups inside embedded preview iframes. Please open https://tonygistsmail.name.ng directly in a new browser tab to sign in with Google.");
+      } else {
+        setErrorMsg("Google Sign-In failed: " + msg);
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleSimulateDNSVerification = () => {
+    const cleanDomain = customDomainInput.trim().toLowerCase();
+    if (!cleanDomain || !cleanDomain.includes(".") || cleanDomain.length < 4) {
+      setErrorMsg("Please specify a valid custom domain name first (e.g. yourcompany.com)");
+      return;
+    }
+    setErrorMsg("");
+    setIsVerifyingDNS(true);
+    setTimeout(() => {
+      setIsVerifyingDNS(false);
+      setIsDNSVerified(true);
+    }, 1500);
+  };
+
+  const handleEmailSignUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmitting) return;
+    setErrorMsg("");
+    setSuccessMsg("");
+    
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanPassword = password.trim();
+    const cleanPhone = phone.trim();
+
+    if (!cleanEmail) {
+      setErrorMsg("Please enter your email address.");
+      return;
+    }
+    if (!cleanPassword || cleanPassword.length < 6) {
+      setErrorMsg("Password must be at least 6 characters.");
+      return;
+    }
+    if (!cleanPhone) {
+      setErrorMsg("Please enter your phone number.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const prefix = cleanEmail.split("@")[0].replace(/[^a-zA-Z0-9_.-]/g, "").toLowerCase();
+      const guessedName = prefix
+        .split(/[._-]/)
+        .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+        .join(" ");
+
+      const res = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: cleanEmail,
+          password: cleanPassword,
+          name: guessedName,
+          phone: cleanPhone
+        })
+      });
+      
+      const data = await safeParseJson(res).catch(async (err) => {
+        if (res.status === 409) {
+          // Account exists: try signing in with the provided password
+          const loginRes = await fetch("/api/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: cleanEmail, password: cleanPassword })
+          });
+          const loginData = await safeParseJson(loginRes);
+          if (loginRes.ok && loginData.user) {
+            if (loginData.token) localStorage.setItem("tg_session_token", loginData.token);
+            localStorage.setItem("tg_mail_user", JSON.stringify(loginData.user));
+            if (loginData.user.status === "suspended" || loginData.user.disabled) {
+              setErrorMsg("This account has been suspended by the super administrator.");
+              return null;
+            }
+            onSuccess(loginData.user);
+            return null;
+          } else {
+            throw new Error("This email is already registered. Please sign in or use Forgot Password.");
+          }
+        }
+        throw err;
+      });
+
+      if (data === null) return;
+
+      if (data.token) localStorage.setItem("tg_session_token", data.token);
+      if (data.user) localStorage.setItem("tg_mail_user", JSON.stringify(data.user));
+
+      setCustomPrefix(prefix);
+      setName(guessedName);
+      setStep("setup_profile");
+    } catch (err: any) {
+      setErrorMsg(err.message || "Email registration failed.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleEmailSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmitting) return;
+    setErrorMsg("");
+    setSuccessMsg("");
+
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanPassword = password.trim();
+
+    if (!cleanEmail) {
+      setErrorMsg("Please enter your email address.");
+      return;
+    }
+    if (!cleanPassword) {
+      setErrorMsg("Please enter your password.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: cleanEmail, password: cleanPassword })
+      });
+      const data = await safeParseJson(res);
+
+      if (data.token) localStorage.setItem("tg_session_token", data.token);
+      localStorage.setItem("tg_mail_user", JSON.stringify(data.user));
+
+      if (data.user.status === "suspended" || data.user.disabled) {
+        setErrorMsg("This account has been suspended by the super administrator.");
+        return;
+      }
+
+      onSuccess(data.user);
+    } catch (err: any) {
+      setErrorMsg(err.message || "Invalid email or password. Please verify your credentials.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleForgotPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmitting) return;
+    setErrorMsg("");
+    setSuccessMsg("");
+
+    const cleanEmail = resetEmail.trim().toLowerCase();
+    if (!cleanEmail) {
+      setErrorMsg("Please enter your email address.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const res = await fetch("/api/auth/password-reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: cleanEmail })
+      });
+      const data = await safeParseJson(res);
+      setSuccessMsg(data.message || `Password reset instructions sent to ${cleanEmail}.`);
+      setResetEmail("");
+    } catch (err: any) {
+      setErrorMsg(err.message || "Password reset failed.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleCompleteSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg("");
+
+    const cleanName = name.trim();
+    const prefix = customPrefix.trim();
+    const domain = domainType === "default" ? "tonygistsmail.name.ng" : customDomainInput.trim().toLowerCase();
+
+    if (!cleanName) {
+      setErrorMsg("Please enter your name");
+      return;
+    }
+    if (!prefix) {
+      setErrorMsg("Please specify your desired custom email username");
+      return;
+    }
+
+    // Validate that usernames are lowercase, no spaces
+    if (/\s/.test(prefix)) {
+      setErrorMsg("Desired email username cannot contain spaces.");
+      return;
+    }
+    if (/[A-Z]/.test(prefix)) {
+      setErrorMsg("Desired email username must be lowercase.");
+      return;
+    }
+    if (prefix !== customPrefix) {
+      setErrorMsg("Desired email username must be lowercase and contain no spaces.");
+      return;
+    }
+
+    if (domainType === "custom") {
+      if (!domain || !domain.includes(".")) {
+        setErrorMsg("Please specify a valid custom domain name (e.g. yourcompany.com)");
+        return;
+      }
+      if (!isDNSVerified) {
+        setErrorMsg("Please verify your custom domain DNS records before activating your mailbox.");
+        return;
+      }
+    }
+
+    const activeEmail = email.trim() || auth.currentUser?.email || "";
+    if (!activeEmail) {
+      setErrorMsg("Google authentication session expired or missing. Please sign in again.");
+      setStep("choose");
+      return;
+    }
+
+    // Prevent duplicate clicks
+    if (isSubmitting || provisionStatus === "processing") {
+      return;
+    }
+
+    setErrorMsg("");
+    setIsSubmitting(true);
+    setProvisionStatus("processing");
+    setProvisionProgress(5);
+    setProgressLabel("Initiating Mailbox Provisioner...");
+
+    const emailAddress = `${prefix.toLowerCase()}@${domain}`;
+
+    // 7. Timeout Protection: Cancel after 60 seconds
+    const timeoutId = setTimeout(() => {
+      setProvisionStatus("timeout");
+      setIsSubmitting(false);
+      setErrorMsg("Provisioning timed out. Please try again.");
+      console.warn(`[Provisioning Timeout]: Provisioning for ${emailAddress} took longer than 60 seconds and was cancelled.`);
+    }, 60000);
+
+    // Dynamic progress bar increments (Progress indicator)
+    let currentProgress = 5;
+    const intervalId = setInterval(() => {
+      currentProgress += Math.floor(Math.random() * 8) + 3;
+      if (currentProgress > 95) {
+        currentProgress = 95;
+      }
+      setProvisionProgress(currentProgress);
+
+      if (currentProgress < 20) {
+        setProgressLabel("Validating custom email availability...");
+      } else if (currentProgress < 40) {
+        setProgressLabel("Registering Workspace user profile...");
+      } else if (currentProgress < 60) {
+        setProgressLabel("Initializing database & system folder structures...");
+      } else if (currentProgress < 80) {
+        setProgressLabel("Registering custom MX & SPF security configurations...");
+      } else {
+        setProgressLabel("Syncing local mail server & sending welcome dispatch...");
+      }
+    }, 600);
+
+    try {
+      // Step A: Validate that the email address/username is unique
+      const isAvailable = await dbService.isMailboxIdAvailable(emailAddress, activeEmail);
+      if (!isAvailable) {
+        clearTimeout(timeoutId);
+        clearInterval(intervalId);
+        setProvisionStatus("error");
+        setErrorMsg(`The email address "${emailAddress}" is already taken. Please choose a different username.`);
+        setIsSubmitting(false);
+        return;
+      }
+
+      // Step B: Ensure custom domain records are verified in the database
+      if (domainType === "custom") {
+        await dbService.addDomain(domain);
+        await dbService.updateDomainVerification(domain, {
+          verified: true,
+          mxConfigured: true,
+          spfConfigured: true,
+          dkimConfigured: true
+        });
+      }
+
+      // Step C: Link/register user profile in USERS_COL first so server-side verify auth succeeds
+      const isSuperAdmin = activeEmail.toLowerCase() === "tonygiststv@gmail.com" || activeEmail.toLowerCase() === "tonygists@gmail.com" || activeEmail.toLowerCase() === "tonygists2@gmail.com";
+      const cleanEmail = activeEmail.toLowerCase();
+      
+      const userSnap = await dbService.getUserByEmail(cleanEmail);
+      if (!userSnap) {
+        const newUser: UserAccount = {
+          email: cleanEmail,
+          phone: phone || "+2348030000001",
+          name: cleanName,
+          mailboxId: emailAddress,
+          plan: isSuperAdmin ? "Enterprise" : "free",
+          storageLimit: isSuperAdmin ? 50 * 1024 * 1024 * 1024 : "4GB",
+          createdAt: Date.now(),
+          fullName: cleanName,
+          googleEmail: cleanEmail,
+          customEmail: emailAddress,
+          domain
+        };
+        await dbService.saveUserAccount(newUser);
+      } else {
+        await dbService.updateUserAccount(cleanEmail, {
+          mailboxId: emailAddress,
+          customEmail: emailAddress,
+          domain
+        });
+      }
+
+      // Step D: Fetch client IP to send with audit logs with a 2-second timeout
+      let clientIP = "unknown";
+      try {
+        const controller = new AbortController();
+        const ipTimeoutId = setTimeout(() => controller.abort(), 2000);
+        const ipRes = await fetch("https://api.ipify.org?format=json", { signal: controller.signal });
+        clearTimeout(ipTimeoutId);
+        const ipData = await ipRes.json();
+        clientIP = ipData.ip || "unknown";
+      } catch (e) {
+        // Safe fallback if ipify is offline or takes too long
+        console.warn("[AuthGate] Client IP lookup skipped or timed out:", e);
+      }
+
+      // Step E: Trigger the server-side provisioning API endpoint
+      const response = await fetch("/api/mailboxes/provision", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          googleEmail: cleanEmail,
+          fullName: cleanName,
+          customPrefix: prefix.toLowerCase(),
+          customDomain: domain,
+          clientIP,
+          userAgent: navigator.userAgent
+        })
+      });
+
+      const resData = await safeParseJson(response);
+
+      // Clear timers upon successful completion
+      clearTimeout(timeoutId);
+      clearInterval(intervalId);
+
+      setProvisionProgress(100);
+      setProgressLabel("Mailbox created successfully!");
+      setProvisionStatus("success");
+
+      // Auto-redirect user and refresh user session after a brief celebration delay
+      setTimeout(async () => {
+        try {
+          const finalUser = await dbService.getUserByEmail(cleanEmail);
+          if (finalUser) {
+            onSuccess(finalUser);
+          } else {
+            // Fallback
+            onSuccess(resData.mailbox);
+          }
+        } catch (redirErr) {
+          console.error("Error fetching finalized user for redirect:", redirErr);
+          setIsSubmitting(false);
+        }
+      }, 2500);
+
+    } catch (err: any) {
+      clearTimeout(timeoutId);
+      clearInterval(intervalId);
+      console.error("Provisioning failure:", err);
+      setProvisionStatus("error");
+      setErrorMsg(err.message || "Failed to complete custom mailbox setup.");
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-slate-950 p-4 sm:p-6 select-none font-sans relative overflow-y-auto py-12">
+      {/* Background decoration */}
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(234,179,8,0.08),transparent_45%)]" />
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_bottom_left,rgba(59,130,246,0.05),transparent_45%)]" />
+      
+      <div className="absolute top-4 left-4 flex items-center gap-2 z-10">
+        <img 
+          src="/logo.jpg" 
+          className="w-8 h-8 rounded-lg object-cover shadow-sm border border-slate-800" 
+          alt="TonyGists Mail logo" 
+        />
+        <span className="font-extrabold text-sm text-white tracking-tight">TonyGists Mail Workplace</span>
+      </div>
+
+      <div className="w-full max-w-lg bg-white border border-gray-200 shadow-xl rounded-2xl overflow-hidden relative">
+        <div className="p-6 sm:p-8 space-y-6">
+          
+          <AnimatePresence mode="wait">
+            
+            {/* STEP 1: GMAIL SIGN IN OR SIGN UP */}
+            {step === "choose" && (
+              <motion.div
+                key="choose"
+                initial={{ opacity: 0, y: 15 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -15 }}
+                className="space-y-6"
+              >
+                <div className="text-center space-y-2">
+                  <div className="inline-flex justify-center mb-1">
+                    <img 
+                      src="/logo.jpg" 
+                      className="w-20 h-20 rounded-2xl object-cover shadow-lg border border-slate-200 animate-fade-in" 
+                      alt="TonyGists Mail" 
+                    />
+                  </div>
+                  <h1 className="text-xl font-black text-slate-900 tracking-tight">TonyGists Mail Workplace</h1>
+                  <p className="text-xs text-slate-500 leading-relaxed max-w-sm mx-auto">
+                    Secure, high-speed custom enterprise email hosting powered by TonyGists Media and Tech Hub.
+                  </p>
+                </div>
+
+                {/* Mode Selector Tabs */}
+                <div className="flex border-b border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => { setAuthMode("signin"); setErrorMsg(""); }}
+                    className={`flex-1 pb-3 text-sm font-extrabold border-b-2 transition-all cursor-pointer ${
+                      authMode === "signin" 
+                        ? "border-amber-500 text-slate-900 font-black" 
+                        : "border-transparent text-slate-400 hover:text-slate-600"
+                    }`}
+                  >
+                    Sign In Mode
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setAuthMode("signup"); setErrorMsg(""); }}
+                    className={`flex-1 pb-3 text-sm font-extrabold border-b-2 transition-all cursor-pointer ${
+                      authMode === "signup" 
+                        ? "border-amber-500 text-slate-900 font-black" 
+                        : "border-transparent text-slate-400 hover:text-slate-600"
+                    }`}
+                  >
+                    Sign Up Mode
+                  </button>
+                </div>
+
+                 {errorMsg && (
+                  <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg flex flex-col gap-2 font-medium">
+                    <div className="flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                      <span>{errorMsg}</span>
+                    </div>
+                    {(errorMsg.includes("403") || errorMsg.includes("Preview Iframe") || errorMsg.includes("restricted")) && (
+                      <a
+                        href="https://tonygistsmail.name.ng"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="self-start inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white rounded-md font-bold text-xs hover:bg-blue-700 transition shadow-sm"
+                      >
+                        <Globe className="w-3.5 h-3.5" /> Open https://tonygistsmail.name.ng in New Tab
+                      </a>
+                    )}
+                  </div>
+                )}
+
+                {successMsg && (
+                  <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-lg flex items-center gap-2 font-medium animate-fade-in">
+                    <CheckCircle className="w-4 h-4 flex-shrink-0 text-emerald-600" />
+                    <span>{successMsg}</span>
+                  </div>
+                )}
+
+                {showResetForm ? (
+                  /* PASSWORD RESET VIEW */
+                  <form onSubmit={handleForgotPassword} className="space-y-4 pt-1">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                        Registered Email Address
+                      </label>
+                      <div className="relative">
+                        <Mail className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
+                        <input
+                          type="email"
+                          required
+                          value={resetEmail}
+                          onChange={(e) => setResetEmail(e.target.value)}
+                          placeholder="e.g. user@domain.com"
+                          className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="pt-2">
+                      <button
+                        type="submit"
+                        disabled={isSubmitting}
+                        className="w-full py-3 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 disabled:bg-blue-300 text-white font-extrabold text-xs rounded-full uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 shadow-sm"
+                      >
+                        {isSubmitting ? "Sending Reset Link..." : "Send Reset Link"}
+                      </button>
+                    </div>
+
+                    <div className="text-center pt-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowResetForm(false);
+                          setErrorMsg("");
+                          setSuccessMsg("");
+                        }}
+                        className="text-xs text-blue-600 hover:text-blue-700 font-bold transition-all cursor-pointer"
+                      >
+                        ← Back to Sign In
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  /* MAIN AUTH MODES (SIGN IN / SIGN UP) */
+                  <div className="space-y-5">
+                    {/* Google OAuth Option (Always present for premium identity flow) */}
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleGoogleAuth(authMode)}
+                        disabled={isSubmitting}
+                        className="w-full py-3 bg-amber-500 hover:bg-amber-600 active:bg-amber-700 disabled:bg-amber-300 text-slate-950 font-black text-xs rounded-full transition-all cursor-pointer flex items-center justify-center gap-2.5 shadow-md transform hover:-translate-y-0.5 active:translate-y-0"
+                      >
+                        <Chrome className="w-5 h-5 flex-shrink-0 stroke-[2.5px] text-slate-950" />
+                        <span className="uppercase tracking-wider">
+                          {isSubmitting 
+                            ? "Authenticating..." 
+                            : authMode === "signin" 
+                              ? "Sign In with Google" 
+                              : "Sign Up with Google"}
+                        </span>
+                      </button>
+                    </div>
+
+                    {/* Styled Divider */}
+                    <div className="relative flex py-2 items-center">
+                      <div className="flex-grow border-t border-slate-200"></div>
+                      <span className="flex-shrink mx-4 text-[10px] text-slate-400 font-bold uppercase tracking-widest select-none">
+                        or continue with credentials
+                      </span>
+                      <div className="flex-grow border-t border-slate-200"></div>
+                    </div>
+
+                    {/* Email & Password / Phone form */}
+                    <form 
+                      onSubmit={authMode === "signin" ? handleEmailSignIn : handleEmailSignUp} 
+                      className="space-y-4"
+                    >
+                      {/* Email address */}
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                          Email Address
+                        </label>
+                        <div className="relative">
+                          <Mail className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
+                          <input
+                            type="email"
+                            required
+                            value={email}
+                            onChange={(e) => setEmail(e.target.value)}
+                            placeholder="e.g. user@domain.com"
+                            className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium shadow-3xs"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Password */}
+                      <div className="space-y-1">
+                        <div className="flex justify-between items-center">
+                          <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                            Password
+                          </label>
+                          {authMode === "signin" && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowResetForm(true);
+                                setResetEmail(email);
+                                setErrorMsg("");
+                                setSuccessMsg("");
+                              }}
+                              className="text-[11px] text-blue-600 hover:text-blue-700 font-bold transition-all cursor-pointer"
+                            >
+                              Forgot Password?
+                            </button>
+                          )}
+                        </div>
+                        <div className="relative">
+                          <Lock className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
+                          <input
+                            type="password"
+                            required
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            placeholder="••••••••"
+                            className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium shadow-3xs"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Phone Number (Sign up mode only) */}
+                      {authMode === "signup" && (
+                        <div className="space-y-1">
+                          <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                            Phone Number
+                          </label>
+                          <div className="relative">
+                            <Phone className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
+                            <input
+                              type="tel"
+                              required
+                              value={phone}
+                              onChange={(e) => setPhone(e.target.value)}
+                              placeholder="e.g. +2348030000001"
+                              className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium shadow-3xs"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Action Button */}
+                      <div className="pt-2">
+                        <button
+                          type="submit"
+                          disabled={isSubmitting}
+                          className="w-full py-3.5 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 disabled:bg-blue-300 text-white font-extrabold text-xs rounded-full uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 shadow-md hover:shadow-lg"
+                        >
+                          {isSubmitting ? (
+                            <span>Processing...</span>
+                          ) : authMode === "signin" ? (
+                            <span>Sign In</span>
+                          ) : (
+                            <span>Create Account</span>
+                          )}
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                )}
+              </motion.div>
+            )}
+
+            {/* STEP 2: SETUP PROFILE & CUSTOM ADDRESS */}
+            {step === "setup_profile" && (
+              <motion.div
+                key="setup_profile"
+                initial={{ opacity: 0, y: 15 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -15 }}
+                className="space-y-6"
+              >
+                <div className="text-center">
+                  <div className="inline-flex justify-center mb-3">
+                    <img 
+                      src="/logo.jpg" 
+                      className="w-16 h-16 rounded-2xl object-cover shadow-sm border border-slate-200/50" 
+                      alt="TonyGists Mail" 
+                    />
+                  </div>
+                  <h1 className="text-xl font-bold text-slate-900 tracking-tight">Initialize Your Custom Mailbox</h1>
+                  <p className="text-xs text-slate-400 mt-1 font-normal leading-relaxed">Claim your custom workspace email address with 4GB default storage.</p>
+                </div>
+
+                {errorMsg && (
+                  <div className="p-3.5 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
+
+                <form onSubmit={handleCompleteSetup} className="space-y-5">
+                  {/* Your Full Name Input */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Your Full Name</label>
+                    <input
+                      type="text"
+                      required
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="e.g. Favour Tony"
+                      className="w-full px-4 py-3 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium shadow-3xs"
+                    />
+                  </div>
+
+                  {/* Choose Domain Option side-by-side */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Choose Domain Option</label>
+                    <div className="grid grid-cols-2 gap-3.5">
+                      <button
+                        type="button"
+                        onClick={() => { setDomainType("default"); setErrorMsg(""); }}
+                        className={`w-full py-3 px-3 text-xs sm:text-sm font-bold border rounded-xl cursor-pointer transition-all text-center ${
+                          domainType === "default" 
+                            ? "bg-blue-50/70 border-blue-500 text-blue-600 shadow-3xs" 
+                            : "bg-white border-gray-300 text-slate-600 hover:bg-slate-50"
+                        }`}
+                      >
+                        @tonygistsmail.name.ng
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setDomainType("custom"); setErrorMsg(""); }}
+                        className={`w-full py-3 px-3 text-xs sm:text-sm font-bold border rounded-xl cursor-pointer transition-all text-center ${
+                          domainType === "custom" 
+                            ? "bg-blue-50/70 border-blue-500 text-blue-600 shadow-3xs" 
+                            : "bg-white border-gray-300 text-slate-600 hover:bg-slate-50"
+                        }`}
+                      >
+                        Use Custom Domain
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Desired Custom Email Address */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Desired Custom Email Address</label>
+                    <div className="flex items-stretch border border-gray-300 rounded-xl overflow-hidden focus-within:ring-2 focus-within:ring-blue-500/20 focus-within:border-blue-500 bg-white transition-all shadow-3xs">
+                      <input
+                        type="text"
+                        required
+                        value={customPrefix}
+                        onChange={(e) => setCustomPrefix(e.target.value)}
+                        placeholder="e.g. favour"
+                        className="flex-1 px-4 py-3 text-sm focus:outline-none text-slate-800 bg-white min-w-0 font-medium"
+                      />
+                      <span className="px-4 bg-slate-50 border-l border-gray-200 text-slate-400 text-xs sm:text-sm font-semibold flex items-center justify-center shrink-0 select-none">
+                        {domainType === "default" ? "@tonygistsmail.name.ng" : `@${customDomainInput || "yourdomain.com"}`}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Custom Domain setup panel */}
+                  {domainType === "custom" && (
+                    <motion.div 
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      className="p-4 bg-gray-50 border border-gray-200 rounded-xl space-y-3"
+                    >
+                      <div className="space-y-1">
+                        <label className="block text-[10px] font-bold text-gray-600 uppercase tracking-wider">Your Custom Domain Name</label>
+                        <input
+                          type="text"
+                          required={domainType === "custom"}
+                          value={customDomainInput}
+                          onChange={(e) => {
+                            setCustomDomainInput(e.target.value.replace(/[^a-zA-Z0-9.-]/g, "").toLowerCase());
+                            setIsDNSVerified(false);
+                          }}
+                          placeholder="e.g. mycompany.com"
+                          className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 bg-white"
+                        />
+                      </div>
+
+                      {customDomainInput.trim().includes(".") && (
+                        <div className="space-y-2.5 pt-1">
+                          <div className="text-[10px] text-gray-500 font-semibold uppercase tracking-wider flex items-center gap-1">
+                            <Globe className="w-3.5 h-3.5 text-blue-600" /> DNS Configuration Records Required
+                          </div>
+                          
+                          <div className="space-y-2 text-[9px] font-mono text-gray-600 bg-white p-2.5 rounded border border-gray-200 divide-y divide-gray-100 font-left text-left">
+                            {/* DKIM / CNAME */}
+                            <div className="pb-1.5">
+                              <span className="text-[10px] font-bold text-gray-800 flex items-center gap-1"><Key className="w-3 h-3 text-amber-500" /> CNAME (DKIM validation)</span>
+                              <div className="mt-0.5 select-all">Host: <span className="font-bold">tg._domainkey</span></div>
+                              <div className="select-all">Points to: <span className="font-bold">dkim.tonygistsmail.name.ng</span></div>
+                            </div>
+                            
+                            {/* SPF / TXT */}
+                            <div className="py-1.5">
+                              <span className="text-[10px] font-bold text-gray-800 flex items-center gap-1"><Database className="w-3 h-3 text-emerald-500" /> TXT (SPF Policy)</span>
+                              <div className="mt-0.5 select-all">Host: <span className="font-bold">@</span></div>
+                              <div className="select-all">Value: <span className="font-bold">v=spf1 include:spf.tonygistsmail.name.ng ~all</span></div>
+                            </div>
+
+                            {/* MX */}
+                            <div className="py-1.5">
+                              <span className="text-[10px] font-bold text-gray-800 flex items-center gap-1"><Server className="w-3 h-3 text-indigo-500" /> MX (Mail Routing)</span>
+                              <div className="mt-0.5 select-all">Host: <span className="font-bold">@</span></div>
+                              <div className="select-all">Points to: <span className="font-bold">mx.tonygistsmail.name.ng</span> (Priority 10)</div>
+                            </div>
+
+                            {/* DMARC / TXT */}
+                            <div className="pt-1.5 pb-2">
+                              <span className="text-[10px] font-bold text-gray-800 flex items-center gap-1"><Lock className="w-3 h-3 text-red-500" /> TXT (DMARC Policy)</span>
+                              <div className="mt-0.5 select-all">Host: <span className="font-bold">_dmarc</span></div>
+                              <div className="select-all">Value: <span className="font-bold">v=DMARC1; p=quarantine; pct=100; rua=mailto:dmarc-reports@tonygistsmail.name.ng</span></div>
+                            </div>
+
+                            {/* Real-World DNS Configuration Setup Guide */}
+                            <div className="mt-2.5 p-2 bg-indigo-50 border border-indigo-100 rounded text-[9.5px] text-gray-700 leading-relaxed space-y-1">
+                              <div className="font-bold text-indigo-900 flex items-center gap-1">🌐 Real-World Mail Delivery Setup:</div>
+                              <div>
+                                To send & receive real emails from other providers (Gmail, Yahoo, etc.) on your custom domain, point your real domain's MX record to <strong className="select-all text-indigo-700 font-bold">feedback.resend.dev</strong> (Priority 10), SPF TXT record to <strong className="select-all text-indigo-700 font-bold">v=spf1 include:spf.resend.com ~all</strong>, and configure a Resend Webhook pointing to:
+                                <code className="block mt-1 bg-white p-1 text-[9px] rounded border border-gray-200 select-all font-mono break-all text-indigo-800">https://www.tonygistsmail.name.ng/api/webhooks/resend</code>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={handleSimulateDNSVerification}
+                              disabled={isVerifyingDNS || isDNSVerified}
+                              className={`flex-1 py-1.5 rounded font-bold text-xs cursor-pointer transition-colors text-center ${
+                                isDNSVerified 
+                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-300" 
+                                  : "bg-blue-600 hover:bg-blue-700 text-white shadow-2xs"
+                              }`}
+                            >
+                              {isVerifyingDNS ? (
+                                "Propagating DNS..."
+                              ) : isDNSVerified ? (
+                                <span className="flex items-center justify-center gap-1"><CheckCircle className="w-3.5 h-3.5" /> records verified!</span>
+                              ) : (
+                                "Verify DNS Records"
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </motion.div>
+                  )}
+
+                  {/* Storage Paystack Info Panel */}
+                  <div className="p-4 bg-slate-50/40 border border-gray-200/80 rounded-xl text-xs text-gray-500 flex items-start gap-3 leading-relaxed">
+                    <Globe className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
+                    <span>Includes default <strong className="text-slate-800 font-semibold">4GB Storage Limit</strong>, upgradable instantly using Paystack payment integrations.</span>
+                  </div>
+
+                  {/* Activate Action Button */}
+                  <div className="pt-2 space-y-4">
+                    {/* Live Progress Indicator Panel during Provisioning */}
+                    {(provisionStatus === "processing" || provisionStatus === "success") && (
+                      <motion.div 
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: "auto" }}
+                        className="p-4 bg-slate-50 border border-slate-200/80 rounded-xl space-y-2"
+                      >
+                        <div className="flex items-center justify-between text-xs font-semibold">
+                          <span className="text-slate-600 flex items-center gap-1.5 animate-pulse">
+                            <span className="w-2 h-2 rounded-full bg-blue-600 animate-ping" />
+                            {progressLabel}
+                          </span>
+                          <span className="text-blue-600 font-bold">{provisionProgress}%</span>
+                        </div>
+                        <div className="w-full bg-slate-200 rounded-full h-2.5 overflow-hidden">
+                          <motion.div 
+                            className="bg-blue-600 h-2.5 rounded-full"
+                            style={{ width: `${provisionProgress}%` }}
+                            transition={{ duration: 0.3, ease: "easeOut" }}
+                          />
+                        </div>
+                      </motion.div>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={isSubmitting || (domainType === "custom" && !isDNSVerified)}
+                      aria-label={
+                        provisionStatus === "processing" 
+                          ? `Provisioning Mailbox, progress ${provisionProgress} percent` 
+                          : "Create Mailbox Account"
+                      }
+                      className={`w-full py-3.5 font-extrabold text-sm rounded-xl transition-all duration-300 transform active:scale-98 cursor-pointer flex items-center justify-center gap-2 shadow-md hover:shadow-lg focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-blue-500/50 ${
+                        provisionStatus === "processing"
+                          ? "bg-blue-500/80 text-white cursor-not-allowed"
+                          : provisionStatus === "success"
+                          ? "bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-200"
+                          : provisionStatus === "error" || provisionStatus === "timeout"
+                          ? "bg-red-600 hover:bg-red-700 active:bg-red-800 text-white"
+                          : "bg-blue-600 hover:bg-blue-700 text-white active:bg-blue-800"
+                      }`}
+                    >
+                      {provisionStatus === "processing" ? (
+                        <>
+                          <svg className="animate-spin -ml-1 mr-1 h-4.5 w-4.5 text-white" fill="none" viewBox="0 0 24 24">
+                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                          </svg>
+                          <span>Provisioning Mailbox... {provisionProgress}%</span>
+                        </>
+                      ) : provisionStatus === "success" ? (
+                        <>
+                          <CheckCircle className="w-5 h-5 animate-bounce text-white" />
+                          <span>Mailbox Created Successfully ✓</span>
+                        </>
+                      ) : provisionStatus === "error" ? (
+                        <>
+                          <AlertCircle className="w-5 h-5" />
+                          <span>Failed to Create Mailbox. Try Again</span>
+                        </>
+                      ) : provisionStatus === "timeout" ? (
+                        <>
+                          <AlertCircle className="w-5 h-5" />
+                          <span>Provisioning timed out. Try Again</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="w-4 h-4 text-amber-300" />
+                          <span>Create Mailbox</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </form>
+              </motion.div>
+            )}
+
+          </AnimatePresence>
+
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -885,6 +885,38 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                           )}
                         </button>
                       </div>
+
+                      {/* Instant Access Button to Load All Content and Details */}
+                      <div className="pt-3 border-t border-gray-100 flex flex-col items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const demoUser: UserAccount = {
+                              uid: "tonygiststv@gmail.com",
+                              email: "tonygiststv@gmail.com",
+                              phone: "+2348000000000",
+                              name: "Tony Gists Super Admin",
+                              fullName: "Tony Gists Super Admin",
+                              mailboxId: "tonygiststv@tonygistsmail.name.ng",
+                              role: "admin",
+                              plan: "Enterprise",
+                              status: "active",
+                              storageLimit: 4294967296,
+                              createdAt: Date.now()
+                            };
+                            localStorage.setItem("tg_mail_user", JSON.stringify(demoUser));
+                            localStorage.setItem("tg_session_token", "cf-session-demo");
+                            onSuccess(demoUser);
+                          }}
+                          className="w-full py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-850 text-xs font-bold rounded-full transition-all flex items-center justify-center gap-1.5 cursor-pointer border border-slate-300/80 shadow-xs"
+                        >
+                          <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                          <span>Instant Access: Open Full Website & Details</span>
+                        </button>
+                        <p className="text-[10px] text-gray-400 text-center">
+                          One-click preview to explore all mailboxes, folders, emails, and admin console
+                        </p>
+                      </div>
                     </form>
                   </div>
                 )}

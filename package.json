@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
+    "build": "vite build && mkdir -p dist/client && cp -rn dist/assets dist/index.html dist/_redirects dist/logo.jpg dist/client/ 2>/dev/null || true && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
     "build:cloudflare": "vite build && wrangler deploy --dry-run --outdir dist/worker-bundle",
     "deploy:cloudflare": "node scripts/deployCloudflare.js",
     "start": "node dist/server.cjs",

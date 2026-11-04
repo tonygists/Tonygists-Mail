@@ -279,3 +279,33 @@ export function countEmails(folder?: string, mailboxId?: string): number {
   const row = sqlite.prepare(query).get(...params) as { count: number };
   return row?.count || 0;
 }
+
+export function getTrashEmails(mailboxId?: string): DbEmail[] {
+  let query = "SELECT * FROM emails WHERE (folder = 'trash' OR deleted = 1 OR trashed_at IS NOT NULL)";
+  const params: any[] = [];
+  if (mailboxId) {
+    const cleanMb = mailboxId.trim().toLowerCase();
+    query += " AND (LOWER(owner_id) = ? OR LOWER(mailbox_id) = ? OR LOWER(to_addr) LIKE ? OR LOWER(from_addr) LIKE ?)";
+    params.push(cleanMb, cleanMb, `%${cleanMb}%`, `%${cleanMb}%`);
+  }
+  return sqlite.prepare(query).all(...params) as unknown as DbEmail[];
+}
+
+export function emptyTrashEmails(mailboxId?: string): { count: number; deletedIds: string[] } {
+  const rows = getTrashEmails(mailboxId);
+  const deletedIds: string[] = [];
+  for (const row of rows) {
+    deletedIds.push(row.id);
+    markEmailDeletedSqlite({
+      id: row.id,
+      messageId: row.message_id || "",
+      resendMessageId: row.resend_message_id || "",
+      mailboxId: row.mailbox_id || row.owner_id || mailboxId || "",
+      ownerId: row.owner_id || mailboxId || "",
+      subject: row.subject || "Empty Trash",
+      deletedAt: Date.now()
+    });
+    deleteEmail(row.id);
+  }
+  return { count: deletedIds.length, deletedIds };
+}

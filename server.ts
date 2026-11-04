@@ -94,7 +94,8 @@ import {
   getEmailsByFolder,
   markEmailDeletedSqlite,
   isEmailDeletedSqlite,
-  unmarkEmailDeletedSqlite
+  unmarkEmailDeletedSqlite,
+  emptyTrashEmails
 } from "./server/database/index";
 import bcrypt from "bcryptjs";
 import { uploadToR2, getR2SignedUrl, getR2Object, deleteFromR2, isR2Configured, checkR2Connection, getR2Config } from "./server/r2Storage";
@@ -5628,6 +5629,41 @@ app.post("/api/mail/restore", async (req, res) => {
   } catch (err: any) {
     console.error("[API ERROR] in POST /api/mail/restore:", err);
     return res.status(500).json({ success: false, error: err.message || "Failed to restore email" });
+  }
+});
+
+// Authoritative Empty Trash Endpoint
+app.post(["/api/mail/empty-trash", "/api/mail/empty-trash/"], async (req, res) => {
+  try {
+    const userEmail = getAuthenticatedUserEmail(req);
+    const { mailboxId } = req.body;
+    const cleanMailboxId = (mailboxId || userEmail || "").trim().toLowerCase();
+
+    const { count, deletedIds } = emptyTrashEmails(cleanMailboxId);
+
+    // Also purge from persistentEmailsStore and inboundQueue
+    for (const id of deletedIds) {
+      const lowerId = String(id).toLowerCase();
+      for (let i = inboundQueue.length - 1; i >= 0; i--) {
+        if (inboundQueue[i].id && String(inboundQueue[i].id).toLowerCase() === lowerId) {
+          inboundQueue.splice(i, 1);
+        }
+      }
+      for (let i = persistentEmailsStore.length - 1; i >= 0; i--) {
+        if (persistentEmailsStore[i].id && String(persistentEmailsStore[i].id).toLowerCase() === lowerId) {
+          persistentEmailsStore.splice(i, 1);
+        }
+      }
+    }
+
+    return res.json({
+      success: true,
+      count,
+      deletedIds
+    });
+  } catch (err: any) {
+    console.error("[API ERROR] in POST /api/mail/empty-trash:", err);
+    return res.status(500).json({ success: false, error: err.message || "Failed to empty trash" });
   }
 });
 

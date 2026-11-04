@@ -468,8 +468,19 @@ export default function App() {
     }
   };
 
+  const handleEmptyTrash = async () => {
+    try {
+      await dbService.emptyTrash(activeMailbox?.id);
+      setSelectedEmail(null);
+      // Reload emails list
+      setRefreshKey(prev => prev + 1);
+    } catch (err: any) {
+      console.error("Failed to empty trash:", err);
+      alert(`Could not empty trash: ${err.message || "Operation failed"}`);
+    }
+  };
+
   const handleBulkMoveToFolder = async (ids: string[], folder: string) => {
-    if (ids.length === 0) return;
     try {
       await dbService.bulkMoveEmailsToFolder(ids, folder, activeMailbox?.id);
       if (selectedEmail && ids.includes(selectedEmail.id)) {
@@ -1084,6 +1095,7 @@ export default function App() {
                 onBulkRestoreEmails={handleBulkRestoreEmails}
                 onBulkMoveToFolder={handleBulkMoveToFolder}
                 onBulkUpdateReadStatus={handleBulkUpdateReadStatus}
+                onEmptyTrash={handleEmptyTrash}
                 currentFolderName={globalSearchQuery ? `SEARCH: "${globalSearchQuery}"` : currentFolder.toUpperCase()}
                 onNextPage={() => setEmailLimit(prev => prev + 20)}
                 hasMore={emails.length === emailLimit}

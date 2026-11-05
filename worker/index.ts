@@ -802,11 +802,16 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       if (userEmailParam) {
         const needle = userEmailParam.toLowerCase().trim();
         matched = matched.filter((e: any) => {
-          return (e.mailboxId && e.mailboxId.toLowerCase().includes(needle)) ||
-                 (e.ownerId && e.ownerId.toLowerCase().includes(needle)) ||
-                 (e.to && e.to.toLowerCase().includes(needle)) ||
-                 (e.from && e.from.toLowerCase().includes(needle));
+          const mbId = (e.mailboxId || "").toLowerCase().trim();
+          const ownId = (e.ownerId || "").toLowerCase().trim();
+          const toField = (e.to || "").toLowerCase();
+          const ccField = (e.cc || "").toLowerCase();
+          const bccField = (e.bcc || "").toLowerCase();
+          return mbId === needle || ownId === needle || 
+                 toField.includes(needle) || ccField.includes(needle) || bccField.includes(needle);
         });
+      } else {
+        matched = [];
       }
 
       matched.sort((a: any, b: any) => (b.timestamp || 0) - (a.timestamp || 0));

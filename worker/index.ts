@@ -807,8 +807,7 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           const toField = (e.to || "").toLowerCase();
           const ccField = (e.cc || "").toLowerCase();
           const bccField = (e.bcc || "").toLowerCase();
-          return mbId === needle || ownId === needle || 
-                 toField.includes(needle) || ccField.includes(needle) || bccField.includes(needle);
+          return mbId === needle || ownId === needle;
         });
       } else {
         matched = [];

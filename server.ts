@@ -5371,17 +5371,18 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
 });
 
 // Authoritative Move Email Endpoint: Updates database, synchronizes in-memory queues, and IMAP
-app.post("/api/mail/move", async (req, res) => {
+app.all(["/api/mail/move", "/api/mail/move/"], async (req, res) => {
   try {
     const userEmail = getAuthenticatedUserEmail(req);
-    const { id, emailId, folder, mailboxId } = req.body;
-    const targetId = id || emailId;
-    if (!targetId || !folder) {
+    const { id, emailId, folder, mailboxId } = (req.body || {});
+    const targetId = id || emailId || req.query.id || req.query.emailId;
+    const targetFolder = folder || req.query.folder;
+    if (!targetId || !targetFolder) {
       return res.status(400).json({ success: false, error: "Missing required parameters (id, folder)" });
     }
 
-    const cleanFolder = String(folder).trim().toLowerCase();
-    const cleanMailboxId = (mailboxId || userEmail || "").trim().toLowerCase();
+    const cleanFolder = String(targetFolder).trim().toLowerCase();
+    const cleanMailboxId = (mailboxId || req.query.mailboxId || userEmail || "").toString().trim().toLowerCase();
     const isTrash = cleanFolder === "trash";
     
     // Lookup existing email record across stores to preserve all metadata/aliases
@@ -5463,16 +5464,16 @@ app.post("/api/mail/move", async (req, res) => {
 });
 
 // Authoritative Permanent Deletion Endpoint: Expunges doc, writes tombstone to prevent resurrection, updates IMAP
-app.post("/api/mail/delete", async (req, res) => {
+app.all(["/api/mail/delete", "/api/mail/delete/", "/api/mail/:id/delete"], async (req, res) => {
   try {
     const userEmail = getAuthenticatedUserEmail(req);
-    const { id, emailId, mailboxId } = req.body;
-    const targetId = id || emailId;
+    const { id, emailId, mailboxId } = (req.body || {});
+    const targetId = id || emailId || req.query.id || req.query.emailId || (req.params as any)?.id;
     if (!targetId) {
       return res.status(400).json({ success: false, error: "Missing required parameter: id" });
     }
 
-    const cleanMailboxId = (mailboxId || userEmail || "").trim().toLowerCase();
+    const cleanMailboxId = (mailboxId || req.query.mailboxId || userEmail || "").toString().trim().toLowerCase();
 
     // 1. Look up existing email details first to capture all aliases before deletion
     const existing = executeGetDoc("emails", targetId)?.data() || getEmailById(targetId) || {};
@@ -5554,17 +5555,17 @@ app.post("/api/mail/delete", async (req, res) => {
 });
 
 // Authoritative Restore Email Endpoint: Moves email back to inbox or specified folder and cleans tombstones
-app.post("/api/mail/restore", async (req, res) => {
+app.all(["/api/mail/restore", "/api/mail/restore/"], async (req, res) => {
   try {
     const userEmail = getAuthenticatedUserEmail(req);
-    const { id, emailId, targetFolder = "inbox", mailboxId } = req.body;
-    const targetId = id || emailId;
+    const { id, emailId, targetFolder = "inbox", mailboxId } = (req.body || {});
+    const targetId = id || emailId || req.query.id || req.query.emailId;
     if (!targetId) {
       return res.status(400).json({ success: false, error: "Missing required parameter: id" });
     }
 
-    const cleanMailboxId = (mailboxId || userEmail || "").trim().toLowerCase();
-    const cleanFolder = String(targetFolder).trim().toLowerCase();
+    const cleanMailboxId = (mailboxId || req.query.mailboxId || userEmail || "").toString().trim().toLowerCase();
+    const cleanFolder = String(targetFolder || req.query.targetFolder || "inbox").trim().toLowerCase();
     const existing = executeGetDoc("emails", targetId)?.data() || getEmailById(targetId) || {};
 
     // 1. Remove tombstone from deleted_emails (both localDb and SQLite)

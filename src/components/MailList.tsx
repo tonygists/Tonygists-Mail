@@ -75,6 +75,7 @@ export default function MailList({
   onBulkDeleteEmails,
   onBulkMoveToFolder,
   onBulkUpdateReadStatus,
+  onEmptyTrash,
   currentFolderName,
   page = 1,
   onPrevPage,

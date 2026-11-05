@@ -472,8 +472,7 @@ export default function App() {
     try {
       await dbService.emptyTrash(activeMailbox?.id);
       setSelectedEmail(null);
-      // Reload emails list
-      setRefreshKey(prev => prev + 1);
+      await triggerManualRefresh();
     } catch (err: any) {
       console.error("Failed to empty trash:", err);
       alert(`Could not empty trash: ${err.message || "Operation failed"}`);

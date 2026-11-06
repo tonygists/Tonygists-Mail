@@ -211,7 +211,8 @@ export function mutateLocalEmails(deletedIds: string[] = [], updatesMap?: Record
     fetch("/api/mail/mutate", {
       method: "POST",
       headers: {
-        "Content-Type": "application/json"
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${localStorage.getItem("tg_session_token") || ""}`
       },
       body: JSON.stringify({ deletedIds, updatesMap, addedItems })
     }).catch(err => console.warn("Failed to sync local mutation with server:", err));
@@ -2372,7 +2373,10 @@ export const dbService = {
           try {
             res = await fetch("/api/email/send", {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: { 
+                "Content-Type": "application/json",
+                "Authorization": `Bearer ${localStorage.getItem("tg_session_token") || ""}`
+              },
               body: JSON.stringify({
                 fromEmail,
                 fromName,

@@ -2939,26 +2939,6 @@ export const dbService = {
     }
   },
 
-  async emptyTrash(mailboxId?: string) {
-    const res = await fetch("/api/mail/empty-trash", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mailboxId })
-    });
-    const data = await safeParseJson(res);
-    if (!res.ok || data?.success === false) {
-      throw new Error(data?.error || "Failed to empty trash on server");
-    }
-    const deletedIds = data.deletedIds || [];
-    if (deletedIds.length > 0) {
-      addClientTombstone(deletedIds);
-      removeClientTrashed(deletedIds);
-      purgeLocalCachesForEmails(deletedIds);
-      mutateLocalEmails(deletedIds);
-    }
-    return data;
-  },
-
   async updateEmailLabels(emailId: string, labels: string[]) {
     mutateLocalEmails([], { [emailId]: { labels } });
     try {

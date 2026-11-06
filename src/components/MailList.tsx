@@ -48,7 +48,6 @@ interface MailListProps {
   onBulkDeleteEmails?: (ids: string[]) => void;
   onBulkMoveToFolder?: (ids: string[], folder: string) => void;
   onBulkUpdateReadStatus?: (ids: string[], read: boolean) => void;
-  onEmptyTrash?: () => void;
   currentFolderName: string;
   page?: number;
   onPrevPage?: () => void;
@@ -75,7 +74,6 @@ export default function MailList({
   onBulkDeleteEmails,
   onBulkMoveToFolder,
   onBulkUpdateReadStatus,
-  onEmptyTrash,
   currentFolderName,
   page = 1,
   onPrevPage,
@@ -275,28 +273,6 @@ export default function MailList({
           </div>
         </div>
       </div>
-
-      {/* Empty Trash banner if viewing Trash folder */}
-      {currentFolderName.toLowerCase().includes("trash") && emails.length > 0 && (
-        <div className="bg-amber-50 border-b border-amber-200 px-3 py-2 flex items-center justify-between flex-shrink-0">
-          <div className="text-xs text-amber-800 font-medium flex items-center gap-1.5">
-            <Trash2 className="w-3.5 h-3.5 text-amber-600" />
-            <span>Trash items are automatically cleaned up or can be emptied permanently.</span>
-          </div>
-          {onEmptyTrash && (
-            <button
-              onClick={() => {
-                if (confirm("Permanently delete ALL emails in Trash? This action cannot be undone.")) {
-                  onEmptyTrash();
-                }
-              }}
-              className="px-2.5 py-1 bg-red-600 hover:bg-red-700 text-white font-bold text-[10px] uppercase rounded transition-colors shadow-2xs cursor-pointer flex-shrink-0"
-            >
-              Empty Trash Now
-            </button>
-          )}
-        </div>
-      )}
 
       {/* 2. Bulk/Multi-select Actions Toolbar (Visible when items selected) */}
       <div className="bg-gray-50/90 px-3 py-1.5 border-b border-gray-100 flex items-center justify-between flex-shrink-0 min-h-[38px]">

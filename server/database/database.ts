@@ -248,18 +248,6 @@ for (const alter of emailColumns) {
   }
 }
 
-const userColumns = [
-  "ALTER TABLE users ADD COLUMN reset_token TEXT;",
-  "ALTER TABLE users ADD COLUMN reset_expires INTEGER;"
-];
-for (const alter of userColumns) {
-  try {
-    sqlite.exec(alter);
-  } catch (e) {
-    // Column already exists
-  }
-}
-
 try {
   sqlite.exec("CREATE INDEX IF NOT EXISTS idx_emails_msg_id ON emails(message_id);");
   sqlite.exec("CREATE INDEX IF NOT EXISTS idx_emails_resend_id ON emails(resend_message_id);");

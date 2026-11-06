@@ -8,7 +8,7 @@ import {
   signOut,
   googleProvider 
 } from "../firebase";
-import { signInWithPopup, signInWithRedirect, getRedirectResult, GoogleAuthProvider } from "firebase/auth";
+import { signInWithPopup, GoogleAuthProvider } from "firebase/auth";
 import { 
   Mail, 
   User, 
@@ -22,9 +22,7 @@ import {
   Key,
   Database,
   Chrome,
-  Phone,
-  Eye,
-  EyeOff
+  Phone
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 
@@ -41,17 +39,8 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
   const [name, setName] = useState("");
   const [customPrefix, setCustomPrefix] = useState("");
   const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [phone, setPhone] = useState("");
-  
-  // Reset password states
   const [resetEmail, setResetEmail] = useState("");
-  const [resetToken, setResetToken] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmNewPassword, setConfirmNewPassword] = useState("");
-  const [resetMode, setResetMode] = useState<"request" | "submit">("request");
   const [showResetForm, setShowResetForm] = useState(false);
   const [successMsg, setSuccessMsg] = useState("");
   
@@ -98,59 +87,6 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
     };
 
     checkActiveSession();
-
-    // Check URL parameters for password reset link tokens (?token=... or ?resetToken=...)
-    try {
-      const searchParams = new URLSearchParams(window.location.search);
-      const urlToken = searchParams.get("token") || searchParams.get("resetToken");
-      if (urlToken) {
-        setResetToken(urlToken);
-        setResetMode("submit");
-        setShowResetForm(true);
-      }
-    } catch (e) {}
-
-    // Check Google sign-in redirect result if returning from redirect flow
-    getRedirectResult(auth).then(async (result) => {
-      if (result) {
-        setIsSubmitting(true);
-        try {
-          const credential = GoogleAuthProvider.credentialFromResult(result);
-          const idToken = credential?.idToken || await result.user.getIdToken();
-          const verifyRes = await fetch("/api/auth/google/verify", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ 
-              idToken, 
-              email: result.user.email, 
-              name: result.user.displayName || result.user.email?.split("@")[0] 
-            })
-          });
-          const verifyData = await safeParseJson(verifyRes);
-          if (!verifyRes.ok) throw new Error(verifyData.error || "Google token verification failed");
-          if (verifyData.token) localStorage.setItem("tg_session_token", verifyData.token);
-          localStorage.setItem("tg_mail_user", JSON.stringify(verifyData.user));
-          if (verifyData.user.status === "suspended" || verifyData.user.disabled) {
-            setErrorMsg("This account has been suspended by the super administrator.");
-            return;
-          }
-          if (verifyData.isNewUser || !verifyData.user.mailboxId) {
-            const prefix = verifyData.user.email.split("@")[0].replace(/[^a-zA-Z0-9_.-]/g, "").toLowerCase();
-            setCustomPrefix(prefix);
-            setName(verifyData.user.name || verifyData.user.fullName);
-            setStep("setup_profile");
-          } else {
-            onSuccess(verifyData.user);
-          }
-        } catch (err: any) {
-          setErrorMsg("Google Sign-In redirection failed: " + (err.message || String(err)));
-        } finally {
-          setIsSubmitting(false);
-        }
-      }
-    }).catch(err => {
-      console.warn("Redirect result check notice:", err);
-    });
 
     // Listen to Google Sign-In Callback message events from popup window
     const handleGoogleSignInMessage = async (event: MessageEvent) => {
@@ -207,77 +143,44 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
     setErrorMsg("");
     setIsSubmitting(true);
     try {
-      const isInIframe = window.self !== window.top;
-      let result;
-      try {
-        result = await signInWithPopup(auth, googleProvider);
-      } catch (popupErr: any) {
-        console.warn("Popup sign in failed/blocked, attempting redirect...", popupErr);
-        if (isInIframe || popupErr.code === "auth/popup-blocked" || popupErr.code === "auth/cancelled-popup-request" || popupErr.code === "auth/unauthorized-domain") {
-          await signInWithRedirect(auth, googleProvider);
-          return;
-        }
-        throw popupErr;
-      }
-
+      const result = await signInWithPopup(auth, googleProvider);
       const credential = GoogleAuthProvider.credentialFromResult(result);
       const idToken = credential?.idToken || await result.user.getIdToken();
 
       // Verify the token with our backend to finalize session
-      let verifyData: any = null;
-      try {
-        const verifyRes = await fetch("/api/auth/google/verify", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ 
-            idToken, 
-            email: result.user.email, 
-            name: result.user.displayName || result.user.email?.split("@")[0] 
-          })
-        });
-        if (verifyRes.ok) {
-          verifyData = await safeParseJson(verifyRes);
-        }
-      } catch (backendErr) {
-        console.warn("Backend verification offline/405, using client fallback session:", backendErr);
+      const verifyRes = await fetch("/api/auth/google/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ 
+          idToken, 
+          email: result.user.email, 
+          name: result.user.displayName || result.user.email?.split("@")[0] 
+        })
+      });
+      const verifyData = await safeParseJson(verifyRes);
+      if (!verifyRes.ok) {
+        throw new Error(verifyData.error || "Google token verification failed");
       }
 
-      const email = result.user.email || "tonygiststv@gmail.com";
-      const name = result.user.displayName || email.split("@")[0] || "Tony Gists";
-      const isSuperAdmin = email === "tonygiststv@gmail.com" || email === "tonygiststv@tonygistsmail.name.ng" || email.includes("tonygists");
+      if (verifyData.token) localStorage.setItem("tg_session_token", verifyData.token);
+      localStorage.setItem("tg_mail_user", JSON.stringify(verifyData.user));
 
-      const user: UserAccount = verifyData?.user || {
-        uid: result.user.uid || email,
-        email: email,
-        phone: result.user.phoneNumber || "+2348030000001",
-        name: name,
-        fullName: name,
-        mailboxId: isSuperAdmin ? "tonygiststv@tonygistsmail.name.ng" : `${email.split("@")[0]}@tonygistsmail.name.ng`,
-        role: isSuperAdmin ? "admin" : "user",
-        plan: isSuperAdmin ? "Enterprise" : "Free",
-        status: "active",
-        storageLimit: 4294967296,
-        createdAt: Date.now()
-      };
-
-      const token = verifyData?.token || `cf-token-${Date.now()}`;
-      localStorage.setItem("tg_session_token", token);
-      localStorage.setItem("tg_mail_user", JSON.stringify(user));
-
-      if (user.status === "suspended" || user.disabled) {
+      if (verifyData.user.status === "suspended" || verifyData.user.disabled) {
         setErrorMsg("This account has been suspended by the super administrator.");
         return;
       }
 
-      onSuccess(user);
+      if (verifyData.isNewUser || !verifyData.user.mailboxId) {
+        const prefix = verifyData.user.email.split("@")[0].replace(/[^a-zA-Z0-9_.-]/g, "").toLowerCase();
+        setCustomPrefix(prefix);
+        setName(verifyData.user.name || verifyData.user.fullName);
+        setStep("setup_profile");
+      } else {
+        onSuccess(verifyData.user);
+      }
     } catch (err: any) {
       console.error("Google Sign-In Error:", err);
-      const msg = err.message || String(err);
-      if (msg.includes("403") || msg.includes("popup-blocked") || msg.includes("disallowed_useragent") || window.self !== window.top) {
-        setErrorMsg("Google OAuth 403 / Access Denied in Preview Iframe. Google restricts sign-in popups inside embedded preview iframes. Please open https://tonygistsmail.name.ng directly in a new browser tab to sign in with Google.");
-      } else {
-        setErrorMsg("Google Sign-In failed: " + msg);
-      }
+      setErrorMsg("Google Sign-In failed: " + (err.message || String(err)));
     } finally {
       setIsSubmitting(false);
     }
@@ -315,10 +218,6 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
       setErrorMsg("Password must be at least 6 characters.");
       return;
     }
-    if (cleanPassword !== confirmPassword.trim()) {
-      setErrorMsg("Passwords do not match. Please ensure both password fields match.");
-      return;
-    }
     if (!cleanPhone) {
       setErrorMsg("Please enter your phone number.");
       return;
@@ -338,25 +237,43 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
         body: JSON.stringify({
           email: cleanEmail,
           password: cleanPassword,
-          confirmPassword: confirmPassword.trim(),
-          name: name.trim() || guessedName,
+          name: guessedName,
           phone: cleanPhone
         })
       });
       
-      const data = await safeParseJson(res);
-      if (!res.ok) {
+      const data = await safeParseJson(res).catch(async (err) => {
         if (res.status === 409) {
-          throw new Error("This email is already registered. Please sign in or use Forgot Password.");
+          // Account exists: try signing in with the provided password
+          const loginRes = await fetch("/api/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: cleanEmail, password: cleanPassword })
+          });
+          const loginData = await safeParseJson(loginRes);
+          if (loginRes.ok && loginData.user) {
+            if (loginData.token) localStorage.setItem("tg_session_token", loginData.token);
+            localStorage.setItem("tg_mail_user", JSON.stringify(loginData.user));
+            if (loginData.user.status === "suspended" || loginData.user.disabled) {
+              setErrorMsg("This account has been suspended by the super administrator.");
+              return null;
+            }
+            onSuccess(loginData.user);
+            return null;
+          } else {
+            throw new Error("This email is already registered. Please sign in or use Forgot Password.");
+          }
         }
-        throw new Error(data?.error || "Registration failed. Please check your credentials.");
-      }
+        throw err;
+      });
+
+      if (data === null) return;
 
       if (data.token) localStorage.setItem("tg_session_token", data.token);
       if (data.user) localStorage.setItem("tg_mail_user", JSON.stringify(data.user));
 
       setCustomPrefix(prefix);
-      setName(name.trim() || guessedName);
+      setName(guessedName);
       setStep("setup_profile");
     } catch (err: any) {
       setErrorMsg(err.message || "Email registration failed.");
@@ -391,14 +308,11 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
         body: JSON.stringify({ email: cleanEmail, password: cleanPassword })
       });
       const data = await safeParseJson(res);
-      if (!res.ok) {
-        throw new Error(data?.error || "Invalid email or password. Please verify your credentials.");
-      }
 
       if (data.token) localStorage.setItem("tg_session_token", data.token);
       localStorage.setItem("tg_mail_user", JSON.stringify(data.user));
 
-      if (data.user?.status === "suspended" || data.user?.disabled) {
+      if (data.user.status === "suspended" || data.user.disabled) {
         setErrorMsg("This account has been suspended by the super administrator.");
         return;
       }
@@ -432,58 +346,9 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
       });
       const data = await safeParseJson(res);
       setSuccessMsg(data.message || `Password reset instructions sent to ${cleanEmail}.`);
-      if (data.resetToken) {
-        setResetToken(data.resetToken);
-        setResetMode("submit");
-      }
+      setResetEmail("");
     } catch (err: any) {
-      setErrorMsg(err.message || "Password reset request failed.");
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleResetPasswordSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isSubmitting) return;
-    setErrorMsg("");
-    setSuccessMsg("");
-
-    const cleanToken = resetToken.trim();
-    const cleanPass = newPassword.trim();
-    const cleanConfirm = confirmNewPassword.trim();
-
-    if (!cleanToken) {
-      setErrorMsg("Please enter your password reset token.");
-      return;
-    }
-    if (!cleanPass || cleanPass.length < 6) {
-      setErrorMsg("New password must be at least 6 characters.");
-      return;
-    }
-    if (cleanPass !== cleanConfirm) {
-      setErrorMsg("Passwords do not match.");
-      return;
-    }
-
-    setIsSubmitting(true);
-    try {
-      const res = await fetch("/api/auth/reset-password", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: cleanToken, newPassword: cleanPass, confirmPassword: cleanConfirm })
-      });
-      const data = await safeParseJson(res);
-      if (!res.ok) {
-        throw new Error(data?.error || "Password reset failed");
-      }
-      setSuccessMsg("Password updated successfully! Please sign in with your new password.");
-      setResetMode("request");
-      setShowResetForm(false);
-      setPassword(cleanPass);
-      setAuthMode("signin");
-    } catch (err: any) {
-      setErrorMsg(err.message || "Failed to reset password.");
+      setErrorMsg(err.message || "Password reset failed.");
     } finally {
       setIsSubmitting(false);
     }
@@ -768,21 +633,9 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                 </div>
 
                  {errorMsg && (
-                  <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg flex flex-col gap-2 font-medium">
-                    <div className="flex items-center gap-2">
-                      <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                      <span>{errorMsg}</span>
-                    </div>
-                    {(errorMsg.includes("403") || errorMsg.includes("Preview Iframe") || errorMsg.includes("restricted")) && (
-                      <a
-                        href="https://tonygistsmail.name.ng"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="self-start inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white rounded-md font-bold text-xs hover:bg-blue-700 transition shadow-sm"
-                      >
-                        <Globe className="w-3.5 h-3.5" /> Open https://tonygistsmail.name.ng in New Tab
-                      </a>
-                    )}
+                  <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg flex items-center gap-2 font-medium">
+                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                    <span>{errorMsg}</span>
                   </div>
                 )}
 
@@ -795,138 +648,33 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
 
                 {showResetForm ? (
                   /* PASSWORD RESET VIEW */
-                  <div className="space-y-4 pt-1">
-                    {/* Toggle between request and submit */}
-                    <div className="flex bg-slate-100 p-1 rounded-xl">
-                      <button
-                        type="button"
-                        onClick={() => { setResetMode("request"); setErrorMsg(""); }}
-                        className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                          resetMode === "request" ? "bg-white text-blue-700 shadow-xs" : "text-slate-500 hover:text-slate-800"
-                        }`}
-                      >
-                        Request Link
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { setResetMode("submit"); setErrorMsg(""); }}
-                        className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                          resetMode === "submit" ? "bg-white text-blue-700 shadow-xs" : "text-slate-500 hover:text-slate-800"
-                        }`}
-                      >
-                        Enter Reset Token
-                      </button>
+                  <form onSubmit={handleForgotPassword} className="space-y-4 pt-1">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                        Registered Email Address
+                      </label>
+                      <div className="relative">
+                        <Mail className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
+                        <input
+                          type="email"
+                          required
+                          value={resetEmail}
+                          onChange={(e) => setResetEmail(e.target.value)}
+                          placeholder="e.g. user@domain.com"
+                          className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium"
+                        />
+                      </div>
                     </div>
 
-                    {resetMode === "request" ? (
-                      <form onSubmit={handleForgotPassword} className="space-y-4">
-                        <div className="space-y-1">
-                          <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                            Registered Email Address
-                          </label>
-                          <div className="relative">
-                            <Mail className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
-                            <input
-                              type="email"
-                              required
-                              value={resetEmail}
-                              onChange={(e) => setResetEmail(e.target.value)}
-                              placeholder="e.g. user@domain.com"
-                              className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="pt-2">
-                          <button
-                            type="submit"
-                            disabled={isSubmitting}
-                            className="w-full py-3 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 disabled:bg-blue-300 text-white font-extrabold text-xs rounded-full uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 shadow-sm"
-                          >
-                            {isSubmitting ? "Sending Reset Link..." : "Send Reset Link"}
-                          </button>
-                        </div>
-                      </form>
-                    ) : (
-                      <form onSubmit={handleResetPasswordSubmit} className="space-y-3">
-                        <div className="space-y-1">
-                          <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                            Reset Token
-                          </label>
-                          <div className="relative">
-                            <Key className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
-                            <input
-                              type="text"
-                              required
-                              value={resetToken}
-                              onChange={(e) => setResetToken(e.target.value)}
-                              placeholder="Enter your reset token"
-                              className="w-full pl-10 pr-4 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium font-mono text-xs"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="space-y-1">
-                          <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                            New Password (min 6 chars)
-                          </label>
-                          <div className="relative">
-                            <Lock className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
-                            <input
-                              type={showPassword ? "text" : "password"}
-                              required
-                              value={newPassword}
-                              onChange={(e) => setNewPassword(e.target.value)}
-                              placeholder="••••••••"
-                              className="w-full pl-10 pr-10 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setShowPassword(!showPassword)}
-                              className="absolute right-3 top-3 text-slate-400 hover:text-slate-600 cursor-pointer"
-                              tabIndex={-1}
-                            >
-                              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="space-y-1">
-                          <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                            Confirm New Password
-                          </label>
-                          <div className="relative">
-                            <Lock className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
-                            <input
-                              type={showConfirmPassword ? "text" : "password"}
-                              required
-                              value={confirmNewPassword}
-                              onChange={(e) => setConfirmNewPassword(e.target.value)}
-                              placeholder="••••••••"
-                              className="w-full pl-10 pr-10 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                              className="absolute right-3 top-3 text-slate-400 hover:text-slate-600 cursor-pointer"
-                              tabIndex={-1}
-                            >
-                              {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="pt-2">
-                          <button
-                            type="submit"
-                            disabled={isSubmitting}
-                            className="w-full py-3 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 disabled:bg-blue-300 text-white font-extrabold text-xs rounded-full uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 shadow-sm"
-                          >
-                            {isSubmitting ? "Updating Password..." : "Update Password"}
-                          </button>
-                        </div>
-                      </form>
-                    )}
+                    <div className="pt-2">
+                      <button
+                        type="submit"
+                        disabled={isSubmitting}
+                        className="w-full py-3 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 disabled:bg-blue-300 text-white font-extrabold text-xs rounded-full uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 shadow-sm"
+                      >
+                        {isSubmitting ? "Sending Reset Link..." : "Send Reset Link"}
+                      </button>
+                    </div>
 
                     <div className="text-center pt-2">
                       <button
@@ -941,7 +689,7 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                         ← Back to Sign In
                       </button>
                     </div>
-                  </div>
+                  </form>
                 ) : (
                   /* MAIN AUTH MODES (SIGN IN / SIGN UP) */
                   <div className="space-y-5">
@@ -976,28 +724,8 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                     {/* Email & Password / Phone form */}
                     <form 
                       onSubmit={authMode === "signin" ? handleEmailSignIn : handleEmailSignUp} 
-                      className="space-y-3.5"
+                      className="space-y-4"
                     >
-                      {/* Name (Sign up mode only) */}
-                      {authMode === "signup" && (
-                        <div className="space-y-1">
-                          <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                            Full Name
-                          </label>
-                          <div className="relative">
-                            <User className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
-                            <input
-                              type="text"
-                              required
-                              value={name}
-                              onChange={(e) => setName(e.target.value)}
-                              placeholder="e.g. John Doe"
-                              className="w-full pl-10 pr-4 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium shadow-3xs"
-                            />
-                          </div>
-                        </div>
-                      )}
-
                       {/* Email address */}
                       <div className="space-y-1">
                         <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider">
@@ -1011,7 +739,7 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                             value={email}
                             onChange={(e) => setEmail(e.target.value)}
                             placeholder="e.g. user@domain.com"
-                            className="w-full pl-10 pr-4 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium shadow-3xs"
+                            className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium shadow-3xs"
                           />
                         </div>
                       </div>
@@ -1040,51 +768,15 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                         <div className="relative">
                           <Lock className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
                           <input
-                            type={showPassword ? "text" : "password"}
+                            type="password"
                             required
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
                             placeholder="••••••••"
-                            className="w-full pl-10 pr-10 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium shadow-3xs"
+                            className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium shadow-3xs"
                           />
-                          <button
-                            type="button"
-                            onClick={() => setShowPassword(!showPassword)}
-                            className="absolute right-3 top-3 text-slate-400 hover:text-slate-600 cursor-pointer"
-                            tabIndex={-1}
-                          >
-                            {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                          </button>
                         </div>
                       </div>
-
-                      {/* Confirm Password (Sign up mode only) */}
-                      {authMode === "signup" && (
-                        <div className="space-y-1">
-                          <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                            Confirm Password
-                          </label>
-                          <div className="relative">
-                            <Lock className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
-                            <input
-                              type={showConfirmPassword ? "text" : "password"}
-                              required
-                              value={confirmPassword}
-                              onChange={(e) => setConfirmPassword(e.target.value)}
-                              placeholder="••••••••"
-                              className="w-full pl-10 pr-10 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium shadow-3xs"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                              className="absolute right-3 top-3 text-slate-400 hover:text-slate-600 cursor-pointer"
-                              tabIndex={-1}
-                            >
-                              {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                            </button>
-                          </div>
-                        </div>
-                      )}
 
                       {/* Phone Number (Sign up mode only) */}
                       {authMode === "signup" && (
@@ -1100,7 +792,7 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                               value={phone}
                               onChange={(e) => setPhone(e.target.value)}
                               placeholder="e.g. +2348030000001"
-                              className="w-full pl-10 pr-4 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium shadow-3xs"
+                              className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium shadow-3xs"
                             />
                           </div>
                         </div>
@@ -1121,12 +813,6 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                             <span>Create Account</span>
                           )}
                         </button>
-                      </div>
-
-                      {/* Security and privacy reassurance */}
-                      <div className="pt-3 border-t border-gray-100 flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
-                        <Lock className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Secure 256-bit encrypted authentication & private mailboxes</span>
                       </div>
                     </form>
                   </div>

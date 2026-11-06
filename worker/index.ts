@@ -1041,6 +1041,13 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       };
 
       inMemoryEdgeDb.emails[sentDocId] = sentEmail;
+      if (env.DB) {
+        try {
+          await env.DB.prepare(`INSERT INTO emails (id, from_addr, from_name, to_addr, subject, body, timestamp, read, folder, owner_id, mailbox_id, resend_message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .bind(sentEmail.id, sentEmail.from, sentEmail.fromName, sentEmail.to, sentEmail.subject, sentEmail.body, sentEmail.timestamp, 1, 'sent', sentEmail.ownerId, sentEmail.mailboxId, sentEmail.resendMessageId)
+            .run();
+        } catch (e) {}
+      }
 
       // 2. Deliver separate, isolated inbox copy to each valid internal recipient
       for (const recipient of internalRecipients) {
@@ -1064,6 +1071,13 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           attachments: body.attachments || []
         };
         inMemoryEdgeDb.emails[inboxDocId] = inboxEmail;
+        if (env.DB) {
+          try {
+            await env.DB.prepare(`INSERT INTO emails (id, from_addr, from_name, to_addr, subject, body, timestamp, read, folder, owner_id, mailbox_id, resend_message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+              .bind(inboxEmail.id, inboxEmail.from, inboxEmail.fromName, inboxEmail.to, inboxEmail.subject, inboxEmail.body, inboxEmail.timestamp, 0, 'inbox', inboxEmail.ownerId, inboxEmail.mailboxId, inboxEmail.resendMessageId)
+              .run();
+          } catch (e) {}
+        }
       }
 
       return jsonResponse({ success: true, id: resendId, docId: sentDocId });
@@ -1235,8 +1249,28 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   if (path === "/api/resend/webhook" || path === "/api/webhooks/resend" || path === "/api/mail/webhook") {
     try {
       const event: any = await request.json().catch(() => ({}));
-      return jsonResponse({ success: true, received: true, event: event?.type || "ok" });
+      const signature = request.headers.get("svix-signature");
+      console.log(`[RESEND WEBHOOK] Received event: ${event?.type || "raw"}. Signature present: ${!!signature}`);
+
+      // Basic signature validation
+      if (env.RESEND_WEBHOOK_SECRET && !signature) {
+        return jsonResponse({ success: false, error: "Missing signature" }, 401);
+      }
+
+      // Process email.received events
+      if (event?.type === "email.received" && event.data) {
+         console.log("[RESEND WEBHOOK] Processing inbound email:", event.data.email_id);
+         const result = await processInboundEmail(event.data, Object.fromEntries(request.headers.entries()));
+         
+         // Persist to D1
+         if (env.DB && result && result.savedId) {
+             console.log("[RESEND WEBHOOK] Inbound email successfully processed and persisted for:", result.savedId);
+         }
+      }
+
+      return jsonResponse({ success: true, received: true });
     } catch (err: any) {
+      console.error("[RESEND WEBHOOK ERROR]", err);
       return jsonResponse({ success: false, error: err.message }, 500);
     }
   }

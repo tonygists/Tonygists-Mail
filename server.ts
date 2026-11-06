@@ -99,7 +99,8 @@ import {
   markEmailDeletedSqlite,
   isEmailDeletedSqlite,
   unmarkEmailDeletedSqlite,
-  emptyTrashEmails
+  emptyTrashEmails,
+  validateSession
 } from "./server/database/index";
 import bcrypt from "bcryptjs";
 import { uploadToR2, getR2SignedUrl, getR2Object, deleteFromR2, isR2Configured, checkR2Connection, getR2Config } from "./server/r2Storage";
@@ -5569,7 +5570,11 @@ app.all(["/api/mail/move", "/api/mail/move/"], async (req, res) => {
 // Authoritative Permanent Deletion Endpoint: Expunges doc, writes tombstone to prevent resurrection, updates IMAP
 app.all(["/api/mail/delete", "/api/mail/delete/", "/api/mail/:id/delete"], async (req, res) => {
   try {
+    const user = getAuthenticatedUser(req);
     const userEmail = getAuthenticatedUserEmail(req);
+    if (!user || !userEmail) {
+      return res.status(401).json({ success: false, error: "UNAUTHORIZED", message: "Authentication required" });
+    }
     const { id, emailId, mailboxId } = (req.body || {});
     const targetId = id || emailId || req.query.id || req.query.emailId || (req.params as any)?.id;
     if (!targetId) {
@@ -5580,6 +5585,10 @@ app.all(["/api/mail/delete", "/api/mail/delete/", "/api/mail/:id/delete"], async
 
     // 1. Look up existing email details first to capture all aliases before deletion
     const existing = executeGetDoc("emails", targetId)?.data() || getEmailById(targetId) || {};
+    const emailMb = (existing.mailboxId || existing.ownerId || cleanMailboxId).toString().trim().toLowerCase();
+    if (emailMb && !isUserAuthorizedForMailbox(user, emailMb)) {
+      return res.status(403).json({ success: false, error: "FORBIDDEN", message: "You are not authorized to delete this email" });
+    }
     const messageId = existing.messageId || existing.message_id || "";
     const resendMessageId = existing.resendMessageId || existing.resend_message_id || "";
     const resendEmailId = existing.resendEmailId || existing.resend_email_id || "";
@@ -5876,8 +5885,9 @@ app.post(["/api/mail/mutate", "/api/mail/mutate/"], async (req, res) => {
 // GET /api/mail/message/:id
 app.get(["/api/mail/message/:id", "/api/mail/message/:id/"], async (req, res) => {
   try {
+    const user = getAuthenticatedUser(req);
     const userEmail = getAuthenticatedUserEmail(req);
-    if (!userEmail) {
+    if (!user || !userEmail) {
       console.warn("[AUTH ERROR] Unauthorized request to GET /api/mail/message");
       return res.status(401).json({
         success: false,
@@ -5917,6 +5927,11 @@ app.get(["/api/mail/message/:id", "/api/mail/message/:id/"], async (req, res) =>
     }
 
     let emailData = docSnap.data();
+    const emailMb = (emailData.mailboxId || emailData.ownerId || "").toString().trim().toLowerCase();
+    if (emailMb && !isUserAuthorizedForMailbox(user, emailMb)) {
+      console.warn(`[AUTH ERROR] User ${user.email} not authorized to view email ${messageId} owned by ${emailMb}`);
+      return res.status(403).json({ success: false, error: "FORBIDDEN", message: "You are not authorized to view this email." });
+    }
     console.log(`[EMAIL PAYLOAD LOG] Retrieved email ${targetDocId} from DB. Present keys:`, Object.keys(emailData || {}));
     console.log(`[EMAIL PAYLOAD LOG] Body fields present in DB:`, {
       hasHtml: !!emailData.html,

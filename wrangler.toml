@@ -1,0 +1,33 @@
+name = "tonygists-mail"
+main = "worker/index.ts"
+compatibility_date = "2024-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Serve the built React frontend static assets directly from Cloudflare
+assets = { directory = "./dist", binding = "ASSETS", not_found_handling = "single-page-application" }
+
+[vars]
+APP_URL = "https://tonygistsmail.name.ng"
+CUSTOM_DOMAIN = "tonygistsmail.name.ng"
+ALLOWED_MAIL_DOMAINS = "tonygists.name.ng,tonygistsmail.name.ng"
+RESEND_DOMAIN_VERIFIED = "true"
+R2_BUCKET_NAME = "tonygists-mail-attachments"
+
+# Cloudflare D1 Database binding for mailbox metadata, accounts, and messages
+[[d1_databases]]
+binding = "DB"
+database_name = "tonygists-mail-db"
+database_id = "tonygists-mail-db"
+
+# Cloudflare R2 Bucket binding for zero-fallback object storage
+[[r2_buckets]]
+binding = "ATTACHMENTS_BUCKET"
+bucket_name = "tonygists-mail-attachments"
+
+# Cloudflare KV Namespace for rate limiting, sessions, and deduplication
+[[kv_namespaces]]
+binding = "MAIL_KV"
+id = "tonygists_mail_kv"
+
+[observability]
+enabled = true

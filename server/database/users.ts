@@ -20,11 +20,13 @@ export interface DbUser {
   created_at?: number | null;
   updated_at?: number | null;
   profile_data?: string | null;
+  reset_token?: string | null;
+  reset_expires?: number | null;
 }
 
 export function sanitizeUser(user: any) {
   if (!user) return null;
-  const { password_hash, ...rest } = user;
+  const { password_hash, reset_token, reset_expires, ...rest } = user;
   return {
     ...rest,
     // Convert snake_case db columns to existing camelCase frontend format
@@ -53,6 +55,13 @@ export function findUserByEmail(email: string): DbUser | null {
 export function findUserById(id: string): DbUser | null {
   if (!id) return null;
   const row = sqlite.prepare("SELECT * FROM users WHERE id = ?").get(id) as unknown as DbUser | undefined;
+  return row || null;
+}
+
+export function findUserByResetToken(token: string): DbUser | null {
+  if (!token) return null;
+  const now = Date.now();
+  const row = sqlite.prepare("SELECT * FROM users WHERE reset_token = ? AND reset_expires > ?").get(token, now) as unknown as DbUser | undefined;
   return row || null;
 }
 
@@ -162,7 +171,11 @@ export function updateUser(emailOrId: string, updates: Partial<DbUser>): DbUser 
     email_verified: "email_verified",
     emailVerified: "email_verified",
     last_login: "last_login",
-    lastLogin: "last_login"
+    lastLogin: "last_login",
+    reset_token: "reset_token",
+    resetToken: "reset_token",
+    reset_expires: "reset_expires",
+    resetExpires: "reset_expires"
   };
 
   for (const [k, v] of Object.entries(updates)) {

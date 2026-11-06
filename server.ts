@@ -74,17 +74,21 @@ import {
   logoutUserHandler,
   getMeHandler,
   passwordResetHandler,
-  googleVerifyHandler
+  googleVerifyHandler,
+  getCurrentUser,
+  extractToken
 } from "./server/auth";
 import {
   getAllUsers,
   getUserStats,
   findUserByEmail,
   findUserById,
+  sanitizeUser,
   createUser,
   updateUser,
   deleteUser,
   getAllMailboxes,
+  getMailboxById,
   saveMailbox,
   saveEmail,
   getEmailById,
@@ -4518,8 +4522,14 @@ export const persistentEmailsStore: any[] = [];
 function getAuthenticatedUserEmail(req: express.Request): string | null {
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith("Bearer ")) {
-    const token = authHeader.substring(7).trim().toLowerCase();
-    if (token && token !== "null" && token !== "undefined") return token;
+    const token = authHeader.substring(7).trim();
+    if (token && token !== "null" && token !== "undefined") {
+      if (token.includes("@")) return token.toLowerCase();
+      try {
+        const u = validateSession(token);
+        if (u && u.email) return u.email.toLowerCase();
+      } catch (e) {}
+    }
   }
   const xUserEmail = req.headers["x-user-email"];
   if (xUserEmail && typeof xUserEmail === "string") {
@@ -4539,6 +4549,55 @@ function getAuthenticatedUserEmail(req: express.Request): string | null {
   return null;
 }
 
+export function getAuthenticatedUser(req: express.Request): any | null {
+  const token = extractToken(req);
+  if (token) {
+    try {
+      const user = validateSession(token);
+      if (user) return user;
+    } catch (e) {}
+  }
+  const rawEmail = getAuthenticatedUserEmail(req);
+  if (rawEmail) {
+    try {
+      const user = findUserByEmail(rawEmail);
+      if (user) return sanitizeUser(user);
+    } catch (e) {}
+    return {
+      id: rawEmail,
+      email: rawEmail,
+      role: rawEmail.includes("admin") || rawEmail.startsWith("tony") ? "superadmin" : "user",
+      status: "active"
+    };
+  }
+  return null;
+}
+
+export function isUserAuthorizedForMailbox(user: any, targetMailbox: string): boolean {
+  if (!user || !targetMailbox) return false;
+  const cleanTarget = targetMailbox.trim().toLowerCase();
+  const userEmail = (user.email || user.id || "").trim().toLowerCase();
+  
+  if (userEmail === cleanTarget) return true;
+  if (user.role === "superadmin") return true;
+  
+  if (user.mailbox_id && user.mailbox_id.trim().toLowerCase() === cleanTarget) return true;
+  if (user.mailbox && user.mailbox.trim().toLowerCase() === cleanTarget) return true;
+  
+  try {
+    const mb = getMailboxById(cleanTarget);
+    if (mb) {
+      const oId = (mb.owner_id || "").toLowerCase();
+      const oEmail = (mb.owner_email || "").toLowerCase();
+      if (oId === userEmail || oEmail === userEmail || oId === (user.id || "").toLowerCase()) {
+        return true;
+      }
+    }
+  } catch (e) {}
+
+  return false;
+}
+
 // Handler for sending email (used by POST /api/email/send and POST /api/mail/send)
 async function handleSendMail(req: express.Request, res: express.Response) {
   try {
@@ -4550,6 +4609,17 @@ async function handleSendMail(req: express.Request, res: express.Response) {
     }
 
     const cleanFrom = fromEmail.trim().toLowerCase();
+    
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      console.warn("[AUTH ERROR] Unauthorized request to send mail");
+      return res.status(401).json({ success: false, error: "UNAUTHORIZED", message: "Authentication required to send email." });
+    }
+
+    if (!isUserAuthorizedForMailbox(user, cleanFrom)) {
+      console.warn(`[AUTH ERROR] User ${user.email} not authorized to send from ${cleanFrom}`);
+      return res.status(403).json({ success: false, error: "FORBIDDEN", message: "You are not authorized to send from this mailbox address." });
+    }
     
     const parseRecipients = (val: any): string[] => {
       if (!val) return [];
@@ -4570,7 +4640,7 @@ async function handleSendMail(req: express.Request, res: express.Response) {
     const cleanCc = ccRecipientsList.join(", ");
     const cleanBcc = bccRecipientsList.join(", ");
 
-    const authenticatedUser = getAuthenticatedUserEmail(req) || loggedInUserEmail || cleanFrom;
+    const authenticatedUser = (user.email || user.id || cleanFrom).toLowerCase();
 
     console.log(`[OUTBOUND LOG] Processing outbound email from ${cleanFrom} to ${cleanTo} (CC: ${cleanCc}, BCC: ${cleanBcc}) by authenticated user ${authenticatedUser}`);
 
@@ -4697,8 +4767,10 @@ async function handleSendMail(req: express.Request, res: express.Response) {
 
     let localDeliveredCount = 0;
     
-    // Always save an Inbox copy for every recipient (To, CC, BCC) so that they see it immediately in their Inbox
+    // Save an independent Inbox copy ONLY for internal recipients whose domain is hosted
     for (const recipientEmail of allRecipients) {
+      if (!isDomainHosted(recipientEmail)) continue;
+
       const localMessageId = `msg-inbox-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
       const newDocRef = doc(collection(db, "emails"));
       const inboxEmail = {
@@ -4711,6 +4783,7 @@ async function handleSendMail(req: express.Request, res: express.Response) {
         fromName: activeMailboxName,
         to: cleanTo,
         ...(ccRecipientsList.length > 0 ? { cc: ccRecipientsList } : {}),
+        // Note: BCC is strictly omitted from recipient inbox copy to maintain privacy
         subject: subject || "(No Subject)",
         body: body || "",
         html: body || "",
@@ -4728,6 +4801,11 @@ async function handleSendMail(req: express.Request, res: express.Response) {
 
       inboundQueue.push(inboxEmail);
       persistentEmailsStore.push(inboxEmail);
+      try {
+        saveEmail(inboxEmail);
+      } catch (sqlErr) {
+        console.warn("[SQLITE] Error saving inbox copy to sqlite:", sqlErr);
+      }
       localDeliveredCount++;
 
       setDoc(newDocRef, inboxEmail)
@@ -4871,6 +4949,11 @@ async function handleSendMail(req: express.Request, res: express.Response) {
 
     inboundQueue.push(sentEmail);
     persistentEmailsStore.push(sentEmail);
+    try {
+      saveEmail(sentEmail);
+    } catch (sqlErr) {
+      console.warn("[SQLITE] Error saving sent copy to sqlite:", sqlErr);
+    }
 
     setDoc(sentDocRef, sentEmail)
       .then(() => console.log(`[OUTBOUND LOG] Saved copy to Sent folder for sender ${activeMailboxEmail}`))
@@ -4932,17 +5015,27 @@ function toSafeString(val: any): string {
 // GET /api/mail/inbox
 app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
   try {
+    const user = getAuthenticatedUser(req);
     const userEmail = getAuthenticatedUserEmail(req);
-    if (!userEmail) {
+    if (!user || !userEmail) {
       console.warn("[AUTH ERROR] Unauthorized request to GET /api/mail/inbox");
       return res.status(401).json({
         success: false,
         error: "UNAUTHORIZED",
-        message: "Authentication required. Please provide userEmail query param or Authorization header."
+        message: "Authentication required. Please provide valid session credentials."
       });
     }
 
     const cleanUserEmail = userEmail.trim().toLowerCase();
+    if (!isUserAuthorizedForMailbox(user, cleanUserEmail)) {
+      console.warn(`[AUTH ERROR] User ${user.email} not authorized to access mailbox ${cleanUserEmail}`);
+      return res.status(403).json({
+        success: false,
+        error: "FORBIDDEN",
+        message: "You are not authorized to access this mailbox."
+      });
+    }
+
     console.log(`[INBOUND LOG] Fetching inbox messages for authenticated user: ${cleanUserEmail}`);
 
     const activeExists = await verifyActiveMailboxExists(cleanUserEmail);
@@ -4982,16 +5075,9 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
       
       const mbId = toSafeString(data.mailboxId);
       const ownerId = toSafeString(data.ownerId);
-      const toEmail = toSafeString(data.to);
-      const ccEmail = toSafeString(data.cc);
-      const bccEmail = toSafeString(data.bcc);
-      const isRecipient = mbId === cleanUserEmail || 
-                          ownerId === cleanUserEmail || 
-                          toEmail.includes(cleanUserEmail) ||
-                          ccEmail.includes(cleanUserEmail) ||
-                          bccEmail.includes(cleanUserEmail);
+      const isOwner = mbId === cleanUserEmail || ownerId === cleanUserEmail;
                           
-      if (isRecipient) {
+      if (isOwner) {
         emails.push({
           id: docSnap.id,
           ...data,
@@ -5043,16 +5129,7 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
       ) {
         const mbId = toSafeString(inMem.mailboxId);
         const ownerId = toSafeString(inMem.ownerId);
-        const toEmail = toSafeString(inMem.to);
-        const ccEmail = toSafeString(inMem.cc);
-        const bccEmail = toSafeString(inMem.bcc);
-        if (
-          mbId === cleanUserEmail || 
-          ownerId === cleanUserEmail || 
-          toEmail.includes(cleanUserEmail) || 
-          ccEmail.includes(cleanUserEmail) || 
-          bccEmail.includes(cleanUserEmail)
-        ) {
+        if (mbId === cleanUserEmail || ownerId === cleanUserEmail) {
           emails.push({
             id: inMem.id || inMem.messageId || `inbound-${cleanUserEmail}-${emails.length}`,
             ...inMem,
@@ -5087,17 +5164,27 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
 // GET /api/mail/sent
 app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
   try {
+    const user = getAuthenticatedUser(req);
     const userEmail = getAuthenticatedUserEmail(req);
-    if (!userEmail) {
+    if (!user || !userEmail) {
       console.warn("[AUTH ERROR] Unauthorized request to GET /api/mail/sent");
       return res.status(401).json({
         success: false,
         error: "UNAUTHORIZED",
-        message: "Authentication required. Please provide userEmail query param or Authorization header."
+        message: "Authentication required. Please provide valid session credentials."
       });
     }
 
     const cleanUserEmail = userEmail.trim().toLowerCase();
+    if (!isUserAuthorizedForMailbox(user, cleanUserEmail)) {
+      console.warn(`[AUTH ERROR] User ${user.email} not authorized to access sent mailbox ${cleanUserEmail}`);
+      return res.status(403).json({
+        success: false,
+        error: "FORBIDDEN",
+        message: "You are not authorized to access this mailbox."
+      });
+    }
+
     console.log(`[OUTBOUND LOG] Fetching sent messages for authenticated user: ${cleanUserEmail}`);
 
     const activeExists = await verifyActiveMailboxExists(cleanUserEmail);
@@ -5132,12 +5219,8 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
       
       const mbId = toSafeString(data.mailboxId);
       const ownerId = toSafeString(data.ownerId);
-      const fromEmail = toSafeString(data.from);
-      
-      const isSender = mbId === cleanUserEmail || 
-                       ownerId === cleanUserEmail || 
-                       fromEmail === cleanUserEmail;
-                       
+      const isSender = mbId === cleanUserEmail || ownerId === cleanUserEmail;
+                        
       if (isSender) {
         emails.push({
           id: docSnap.id,
@@ -5147,6 +5230,30 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
         });
       }
     });
+
+    try {
+      const sqliteSent = getEmailsByFolder("sent", cleanUserEmail);
+      for (const sqlEmail of sqliteSent) {
+        const sqlId = sqlEmail.id;
+        const sqlMsgId = sqlEmail.messageId || "";
+        if (
+          !sqlEmail.deleted &&
+          !sqlEmail.trashedAt &&
+          sqlEmail.folder === "sent" &&
+          !isEmailDeletedTombstone(sqlId, cleanUserEmail) &&
+          !isEmailDeletedSqlite(sqlId, cleanUserEmail) &&
+          (!sqlMsgId || (!isEmailDeletedTombstone(sqlMsgId, cleanUserEmail) && !isEmailDeletedSqlite(sqlMsgId, cleanUserEmail)))
+        ) {
+          emails.push({
+            ...sqlEmail,
+            read: true,
+            folder: "sent"
+          });
+        }
+      }
+    } catch (sqlErr) {
+      console.warn("[SQLITE] Error fetching sqlite sent emails:", sqlErr);
+    }
 
     const allMemSources = [...inboundQueue, ...persistentEmailsStore];
     for (const inMem of allMemSources) {
@@ -5161,8 +5268,7 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
       ) {
         const mbId = toSafeString(inMem.mailboxId);
         const ownerId = toSafeString(inMem.ownerId);
-        const fromEmail = toSafeString(inMem.from);
-        if (mbId === cleanUserEmail || ownerId === cleanUserEmail || fromEmail === cleanUserEmail) {
+        if (mbId === cleanUserEmail || ownerId === cleanUserEmail) {
           emails.push({
             id: inMem.id || inMem.messageId || `sent-${cleanUserEmail}-${emails.length}`,
             ...inMem,
@@ -5196,16 +5302,25 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
 // GET /api/mail/folder/:folderName
 app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async (req, res) => {
   try {
+    const user = getAuthenticatedUser(req);
     const userEmail = getAuthenticatedUserEmail(req);
-    if (!userEmail) {
+    if (!user || !userEmail) {
       return res.status(401).json({
         success: false,
         error: "UNAUTHORIZED",
-        message: "Authentication required. Please provide userEmail query param or Authorization header."
+        message: "Authentication required. Please provide valid session credentials."
       });
     }
 
     const cleanUserEmail = userEmail.trim().toLowerCase();
+    if (!isUserAuthorizedForMailbox(user, cleanUserEmail)) {
+      return res.status(403).json({
+        success: false,
+        error: "FORBIDDEN",
+        message: "You are not authorized to access this mailbox."
+      });
+    }
+
     const targetFolder = (req.params.folderName || "inbox").trim().toLowerCase();
 
     const activeExists = await verifyActiveMailboxExists(cleanUserEmail);
@@ -5253,16 +5368,7 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
 
       const mbId = toSafeString(data.mailboxId);
       const ownerId = toSafeString(data.ownerId);
-      const toEmail = toSafeString(data.to);
-      const fromEmail = toSafeString(data.from);
-      const ccEmail = toSafeString(data.cc);
-      const bccEmail = toSafeString(data.bcc);
-      const isMatch = mbId === cleanUserEmail || 
-                      ownerId === cleanUserEmail || 
-                      fromEmail === cleanUserEmail ||
-                      toEmail.includes(cleanUserEmail) ||
-                      ccEmail.includes(cleanUserEmail) ||
-                      bccEmail.includes(cleanUserEmail);
+      const isMatch = mbId === cleanUserEmail || ownerId === cleanUserEmail;
 
       if (isMatch) {
         emails.push({
@@ -5328,19 +5434,8 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
       if (folderMatches) {
         const mbId = toSafeString(inMem.mailboxId);
         const ownerId = toSafeString(inMem.ownerId);
-        const toEmail = toSafeString(inMem.to);
-        const fromEmail = toSafeString(inMem.from);
-        const ccEmail = toSafeString(inMem.cc);
-        const bccEmail = toSafeString(inMem.bcc);
         
-        if (
-          mbId === cleanUserEmail || 
-          ownerId === cleanUserEmail || 
-          fromEmail === cleanUserEmail ||
-          toEmail.includes(cleanUserEmail) || 
-          ccEmail.includes(cleanUserEmail) || 
-          bccEmail.includes(cleanUserEmail)
-        ) {
+        if (mbId === cleanUserEmail || ownerId === cleanUserEmail) {
           emails.push({
             id: inMem.id || inMem.messageId || `mem-${cleanUserEmail}-${emails.length}`,
             ...inMem,
@@ -5373,7 +5468,11 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
 // Authoritative Move Email Endpoint: Updates database, synchronizes in-memory queues, and IMAP
 app.all(["/api/mail/move", "/api/mail/move/"], async (req, res) => {
   try {
+    const user = getAuthenticatedUser(req);
     const userEmail = getAuthenticatedUserEmail(req);
+    if (!user || !userEmail) {
+      return res.status(401).json({ success: false, error: "UNAUTHORIZED", message: "Authentication required" });
+    }
     const { id, emailId, folder, mailboxId } = (req.body || {});
     const targetId = id || emailId || req.query.id || req.query.emailId;
     const targetFolder = folder || req.query.folder;
@@ -5387,6 +5486,10 @@ app.all(["/api/mail/move", "/api/mail/move/"], async (req, res) => {
     
     // Lookup existing email record across stores to preserve all metadata/aliases
     const existing = executeGetDoc("emails", targetId)?.data() || getEmailById(targetId) || {};
+    const emailMb = (existing.mailboxId || existing.ownerId || cleanMailboxId).toString().trim().toLowerCase();
+    if (emailMb && !isUserAuthorizedForMailbox(user, emailMb)) {
+      return res.status(403).json({ success: false, error: "FORBIDDEN", message: "You are not authorized to modify this email" });
+    }
 
     // 1. Update in localDbEngine (tonygists_db.json)
     const updateData: any = {

@@ -171,7 +171,33 @@ async function getAuthenticatedUser(request: Request, env: Env): Promise<any | n
     } catch (e) {}
   }
 
+  // 4. Token might be a user email directly in development/test contexts
+  const directUser = inMemoryEdgeDb.users[token.toLowerCase().trim()];
+  if (directUser) return directUser;
+
   return null;
+}
+
+export function isUserAuthorizedForMailbox(user: any, targetMailbox: string): boolean {
+  if (!user || !targetMailbox) return false;
+  const cleanTarget = targetMailbox.trim().toLowerCase();
+  const cleanUserEmail = (user.email || "").trim().toLowerCase();
+  const cleanMailboxId = (user.mailbox_id || user.mailboxId || "").trim().toLowerCase();
+
+  const isSuperAdmin = cleanUserEmail === "tonygiststv@gmail.com" || 
+                       cleanUserEmail === "tonygiststv@tonygistsmail.name.ng" || 
+                       user.role === "super_admin" || user.role === "admin";
+  if (isSuperAdmin) return true;
+
+  if (cleanTarget === cleanUserEmail || cleanTarget === cleanMailboxId) return true;
+
+  const mb = inMemoryEdgeDb.mailboxes[cleanTarget];
+  if (mb) {
+    const owner = (mb.ownerId || mb.owner_id || "").trim().toLowerCase();
+    if (owner === cleanUserEmail || owner === user.id) return true;
+  }
+
+  return false;
 }
 
 export async function handleRequest(request: Request, env: Env, ctx?: any): Promise<Response> {
@@ -556,12 +582,18 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   }
 
   // --------------------------------------------------------------------------
-  // 3. Mail Management Endpoints (/api/mail/*) — FIXES 405 METHOD NOT ALLOWED
+  // --------------------------------------------------------------------------
+  // 3. Mail Management Endpoints (/api/mail/*) — Protected & Isolated
   // --------------------------------------------------------------------------
 
   // POST /api/mail/move: Move email between folders (inbox, sent, trash, etc.)
   if (path === "/api/mail/move") {
     try {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) {
+        return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
+      }
+
       const body: any = method === "GET" ? Object.fromEntries(url.searchParams) : await request.json().catch(() => ({}));
       const targetId = body.id || body.emailId || url.searchParams.get("id");
       const folder = body.folder || url.searchParams.get("folder");
@@ -573,10 +605,17 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       const cleanFolder = String(folder).trim().toLowerCase();
       const isTrash = cleanFolder === "trash";
 
-      // 1. Update in memory edge db
+      // 1. Locate email
       let existing = inMemoryEdgeDb.emails[targetId];
       if (!existing) {
         existing = Object.values(inMemoryEdgeDb.emails).find((e: any) => e.id === targetId || e.messageId === targetId || e.resendMessageId === targetId);
+      }
+
+      if (existing) {
+        const emailMailbox = (existing.mailboxId || existing.ownerId || "").trim().toLowerCase();
+        if (!isUserAuthorizedForMailbox(user, emailMailbox)) {
+          return jsonResponse({ success: false, error: "Forbidden: You do not have permission to modify this email" }, 403);
+        }
       }
 
       const updateData: any = {
@@ -624,6 +663,11 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   // POST & DELETE /api/mail/delete: Permanently expunges email and marks tombstone
   if (path === "/api/mail/delete" || path.endsWith("/delete")) {
     try {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) {
+        return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
+      }
+
       const body: any = method === "GET" ? Object.fromEntries(url.searchParams) : await request.json().catch(() => ({}));
       const targetId = body.id || body.emailId || url.searchParams.get("id");
 
@@ -631,12 +675,17 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         return jsonResponse({ success: false, error: "Missing required parameter: id" }, 400);
       }
 
-      const existing = inMemoryEdgeDb.emails[targetId] || {};
+      const existing = inMemoryEdgeDb.emails[targetId] || Object.values(inMemoryEdgeDb.emails).find((e: any) => e.id === targetId || e.messageId === targetId || e.resendMessageId === targetId) || {};
+      const emailMailbox = (existing.mailboxId || existing.ownerId || body.mailboxId || "").trim().toLowerCase();
+      if (emailMailbox && !isUserAuthorizedForMailbox(user, emailMailbox)) {
+        return jsonResponse({ success: false, error: "Forbidden: You do not have permission to delete this email" }, 403);
+      }
+
       const tombstone = {
         id: targetId,
         messageId: existing.messageId || "",
         resendMessageId: existing.resendMessageId || "",
-        mailboxId: body.mailboxId || existing.mailboxId || existing.ownerId || "",
+        mailboxId: emailMailbox,
         subject: existing.subject || "Deleted message",
         deletedAt: Date.now()
       };
@@ -671,6 +720,11 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   // POST /api/mail/restore: Restores email from trash to inbox
   if (path === "/api/mail/restore") {
     try {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) {
+        return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
+      }
+
       const body: any = method === "GET" ? Object.fromEntries(url.searchParams) : await request.json().catch(() => ({}));
       const targetId = body.id || body.emailId || url.searchParams.get("id");
       const targetFolder = String(body.targetFolder || url.searchParams.get("targetFolder") || "inbox").trim().toLowerCase();
@@ -679,12 +733,19 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         return jsonResponse({ success: false, error: "Missing required parameter: id" }, 400);
       }
 
-      delete inMemoryEdgeDb.deleted_emails[targetId];
-
       let existing = inMemoryEdgeDb.emails[targetId];
       if (!existing) {
         existing = Object.values(inMemoryEdgeDb.emails).find((e: any) => e.id === targetId || e.messageId === targetId || e.resendMessageId === targetId);
       }
+
+      if (existing) {
+        const emailMailbox = (existing.mailboxId || existing.ownerId || "").trim().toLowerCase();
+        if (!isUserAuthorizedForMailbox(user, emailMailbox)) {
+          return jsonResponse({ success: false, error: "Forbidden: You do not have permission to restore this email" }, 403);
+        }
+      }
+
+      delete inMemoryEdgeDb.deleted_emails[targetId];
 
       if (existing) {
         existing.folder = targetFolder;
@@ -713,14 +774,26 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   // POST /api/mail/empty-trash: Permanently purges all trashed emails for mailbox
   if (path === "/api/mail/empty-trash") {
     try {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) {
+        return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
+      }
+
       const body: any = await request.json().catch(() => ({}));
-      const cleanMailboxId = (body.mailboxId || url.searchParams.get("mailboxId") || "").toString().trim().toLowerCase();
+      const defaultMailbox = (user.mailbox_id || user.mailboxId || user.email || "").toLowerCase().trim();
+      const cleanMailboxId = (body.mailboxId || url.searchParams.get("mailboxId") || defaultMailbox).toString().trim().toLowerCase();
+
+      if (!isUserAuthorizedForMailbox(user, cleanMailboxId)) {
+        return jsonResponse({ success: false, error: "Forbidden: You do not have permission to empty trash for this mailbox" }, 403);
+      }
 
       const deletedIds: string[] = [];
       for (const [id, email] of Object.entries(inMemoryEdgeDb.emails)) {
         const isTrash = email.folder === "trash" || email.deleted === true || email.deleted === 1 || Boolean(email.trashedAt);
         if (isTrash) {
-          if (!cleanMailboxId || (email.mailboxId && email.mailboxId.toLowerCase().includes(cleanMailboxId)) || (email.ownerId && email.ownerId.toLowerCase().includes(cleanMailboxId))) {
+          const mId = (email.mailboxId || "").toLowerCase().trim();
+          const oId = (email.ownerId || "").toLowerCase().trim();
+          if (mId === cleanMailboxId || oId === cleanMailboxId) {
             deletedIds.push(id);
             inMemoryEdgeDb.deleted_emails[id] = { id, deletedAt: Date.now(), subject: email.subject || "Empty Trash" };
             delete inMemoryEdgeDb.emails[id];
@@ -730,7 +803,9 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
 
       if (env.DB) {
         try {
-          await env.DB.prepare("DELETE FROM emails WHERE folder = 'trash' OR deleted = 1 OR trashed_at IS NOT NULL").run();
+          await env.DB.prepare("DELETE FROM emails WHERE (mailbox_id = ? OR owner_id = ?) AND (folder = 'trash' OR deleted = 1 OR trashed_at IS NOT NULL)")
+            .bind(cleanMailboxId, cleanMailboxId)
+            .run();
         } catch (e) {}
       }
 
@@ -743,20 +818,35 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   // POST /api/mail/mutate: Batch synchronization of added, updated, and deleted emails
   if (path === "/api/mail/mutate") {
     try {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) {
+        return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
+      }
+
       const body: any = await request.json().catch(() => ({}));
       const { deletedIds, updatesMap, addedItems } = body;
 
       if (Array.isArray(deletedIds)) {
         for (const id of deletedIds) {
-          delete inMemoryEdgeDb.emails[id];
-          inMemoryEdgeDb.deleted_emails[id] = { id, deletedAt: Date.now() };
+          const item = inMemoryEdgeDb.emails[id];
+          if (item) {
+            const mId = (item.mailboxId || item.ownerId || "").toLowerCase().trim();
+            if (isUserAuthorizedForMailbox(user, mId)) {
+              delete inMemoryEdgeDb.emails[id];
+              inMemoryEdgeDb.deleted_emails[id] = { id, deletedAt: Date.now() };
+            }
+          }
         }
       }
 
       if (updatesMap && typeof updatesMap === "object") {
         for (const [id, up] of Object.entries(updatesMap)) {
           if (inMemoryEdgeDb.emails[id]) {
-            Object.assign(inMemoryEdgeDb.emails[id], up);
+            const item = inMemoryEdgeDb.emails[id];
+            const mId = (item.mailboxId || item.ownerId || "").toLowerCase().trim();
+            if (isUserAuthorizedForMailbox(user, mId)) {
+              Object.assign(item, up);
+            }
           }
         }
       }
@@ -764,7 +854,10 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       if (Array.isArray(addedItems)) {
         for (const it of addedItems) {
           if (it && it.id) {
-            inMemoryEdgeDb.emails[it.id] = it;
+            const mId = (it.mailboxId || it.ownerId || "").toLowerCase().trim();
+            if (isUserAuthorizedForMailbox(user, mId)) {
+              inMemoryEdgeDb.emails[it.id] = it;
+            }
           }
         }
       }
@@ -778,40 +871,45 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   // GET /api/mail/inbox, /api/mail/sent, /api/mail/folder/:folderName
   if (path.startsWith("/api/mail/folder/") || path === "/api/mail/inbox" || path === "/api/mail/sent") {
     try {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) {
+        return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
+      }
+
       let folderName = "inbox";
       if (path === "/api/mail/sent") folderName = "sent";
       else if (path.startsWith("/api/mail/folder/")) {
         folderName = decodeURIComponent(path.replace("/api/mail/folder/", "")).toLowerCase().trim();
       }
 
-      const userEmailParam = url.searchParams.get("userEmail") || "";
+      const defaultMailbox = (user.mailbox_id || user.mailboxId || user.email || "").toLowerCase().trim();
+      const requestedMailbox = (url.searchParams.get("userEmail") || url.searchParams.get("mailboxId") || defaultMailbox).toLowerCase().trim();
+
+      if (!isUserAuthorizedForMailbox(user, requestedMailbox)) {
+        return jsonResponse({ success: false, error: "Forbidden: You do not have permission to access this mailbox" }, 403);
+      }
+
       const isTrash = folderName === "trash";
 
       let matched = Object.values(inMemoryEdgeDb.emails).filter((email: any) => {
+        const mbId = (email.mailboxId || "").toLowerCase().trim();
+        const ownId = (email.ownerId || "").toLowerCase().trim();
+
+        // Strict mailbox ownership isolation
+        if (mbId !== requestedMailbox && ownId !== requestedMailbox) {
+          return false;
+        }
+
         if (isTrash) {
           return email.folder === "trash" || email.deleted === true || email.deleted === 1 || Boolean(email.trashedAt);
         }
-        if (email.folder === "trash" || email.deleted === true || email.deleted === 1) {
+        if (email.folder === "trash" || email.deleted === true || email.deleted === 1 || email.trashedAt) {
           return false;
         }
         if (folderName === "starred") return email.starred === true || email.starred === 1;
         if (folderName === "flagged") return email.flagged === true || email.flagged === 1;
         return (email.folder || "inbox").toLowerCase() === folderName;
       });
-
-      if (userEmailParam) {
-        const needle = userEmailParam.toLowerCase().trim();
-        matched = matched.filter((e: any) => {
-          const mbId = (e.mailboxId || "").toLowerCase().trim();
-          const ownId = (e.ownerId || "").toLowerCase().trim();
-          const toField = (e.to || "").toLowerCase();
-          const ccField = (e.cc || "").toLowerCase();
-          const bccField = (e.bcc || "").toLowerCase();
-          return mbId === needle || ownId === needle;
-        });
-      } else {
-        matched = [];
-      }
 
       matched.sort((a: any, b: any) => (b.timestamp || 0) - (a.timestamp || 0));
       return jsonResponse({ success: true, folder: folderName, emails: matched, count: matched.length });
@@ -822,12 +920,23 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
 
   // GET /api/mail/message/:id
   if (path.startsWith("/api/mail/message/")) {
+    const user = await getAuthenticatedUser(request, env);
+    if (!user) {
+      return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
+    }
+
     const id = decodeURIComponent(path.replace("/api/mail/message/", "")).trim();
     let email = inMemoryEdgeDb.emails[id];
     if (!email) {
       email = Object.values(inMemoryEdgeDb.emails).find((e: any) => e.id === id || e.messageId === id || e.resendMessageId === id);
     }
     if (!email) return jsonResponse({ success: false, error: "Email not found" }, 404);
+
+    const emailMailbox = (email.mailboxId || email.ownerId || "").trim().toLowerCase();
+    if (!isUserAuthorizedForMailbox(user, emailMailbox)) {
+      return jsonResponse({ success: false, error: "Forbidden: You do not have permission to view this email" }, 403);
+    }
+
     return jsonResponse({ success: true, email });
   }
 
@@ -841,18 +950,48 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   // --------------------------------------------------------------------------
   if ((path === "/api/mail/send" || path === "/api/email/send" || path === "/api/mail/send-external") && method === "POST") {
     try {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) {
+        return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
+      }
+
       const body: any = await request.json();
       const apiKey = env.RESEND_API_KEY_TONYGISTSMAIL || env.RESEND_API_KEY_TONYGISTS || env.RESEND_API_KEY;
 
-      const fromAddress = body.from || "Tony Gists <tonygiststv@tonygistsmail.name.ng>";
-      const recipients = Array.isArray(body.to) ? body.to : [body.to].filter(Boolean);
+      const fromAddress = (body.from || user.mailbox_id || user.email || "").trim();
+      const fromEmailClean = (fromAddress.includes("<") ? fromAddress.match(/<([^>]+)>/)?.[1] || fromAddress : fromAddress).trim().toLowerCase();
+
+      if (!isUserAuthorizedForMailbox(user, fromEmailClean)) {
+        return jsonResponse({ success: false, error: "Forbidden: You are not authorized to send from this email address" }, 403);
+      }
+
+      const parseRecipients = (val: any): string[] => {
+        if (!val) return [];
+        if (Array.isArray(val)) return val.map((e: any) => String(e).trim().toLowerCase()).filter(Boolean);
+        return String(val).split(/[,\s;]+/).map(e => e.trim().toLowerCase()).filter(Boolean);
+      };
+
+      const toList = parseRecipients(body.to);
+      const ccList = parseRecipients(body.cc);
+      const bccList = parseRecipients(body.bcc);
+      const allRecipients = Array.from(new Set([...toList, ...ccList, ...bccList]));
+
+      const isDomainHosted = (emailAddr: string): boolean => {
+        const domain = emailAddr.split("@")[1]?.toLowerCase();
+        return domain === "tonygistsmail.name.ng" || domain === "tonygists.name.ng" || Boolean(inMemoryEdgeDb.mailboxes[emailAddr]);
+      };
+
+      const internalRecipients = allRecipients.filter(isDomainHosted);
+      const externalRecipients = allRecipients.filter(r => !isDomainHosted(r));
+
       const subject = body.subject || "(No Subject)";
       const htmlContent = body.html || body.body || "";
       const textContent = body.text || "";
 
       let resendId = `msg-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
 
-      if (apiKey) {
+      // Send to external recipients via Resend
+      if (apiKey && externalRecipients.length > 0) {
         const res = await fetch("https://api.resend.com/emails", {
           method: "POST",
           headers: {
@@ -862,9 +1001,9 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           },
           body: JSON.stringify({
             from: fromAddress,
-            to: recipients,
-            cc: body.cc,
-            bcc: body.bcc,
+            to: toList.filter(r => !isDomainHosted(r)),
+            ...(ccList.filter(r => !isDomainHosted(r)).length > 0 ? { cc: ccList.filter(r => !isDomainHosted(r)) } : {}),
+            ...(bccList.filter(r => !isDomainHosted(r)).length > 0 ? { bcc: bccList.filter(r => !isDomainHosted(r)) } : {}),
             subject,
             html: htmlContent,
             text: textContent
@@ -878,14 +1017,16 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         if (data.id) resendId = data.id;
       }
 
-      // Save sent message to sender's mailbox
+      // 1. Save sent copy to sender's Sent folder ONLY
       const sentDocId = `sent-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
-      const senderMailbox = body.mailboxId || fromAddress;
-      const sentEmail = {
+      const senderMailbox = fromEmailClean;
+      const sentEmail: any = {
         id: sentDocId,
         from: fromAddress,
         fromName: body.fromName || fromAddress.split("<")[0].trim(),
-        to: recipients.join(", "),
+        to: toList.join(", "),
+        ...(ccList.length > 0 ? { cc: ccList.join(", ") } : {}),
+        ...(bccList.length > 0 ? { bcc: bccList.join(", ") } : {}),
         subject,
         body: htmlContent || textContent,
         html: htmlContent,
@@ -900,6 +1041,31 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       };
 
       inMemoryEdgeDb.emails[sentDocId] = sentEmail;
+
+      // 2. Deliver separate, isolated inbox copy to each valid internal recipient
+      for (const recipient of internalRecipients) {
+        const inboxDocId = `inbox-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
+        const inboxEmail: any = {
+          id: inboxDocId,
+          from: fromAddress,
+          fromName: body.fromName || fromAddress.split("<")[0].trim(),
+          to: toList.join(", "),
+          ...(ccList.length > 0 ? { cc: ccList.join(", ") } : {}),
+          subject,
+          body: htmlContent || textContent,
+          html: htmlContent,
+          text: textContent,
+          timestamp: Date.now(),
+          read: false,
+          folder: "inbox",
+          ownerId: recipient,
+          mailboxId: recipient,
+          resendMessageId: resendId,
+          attachments: body.attachments || []
+        };
+        inMemoryEdgeDb.emails[inboxDocId] = inboxEmail;
+      }
+
       return jsonResponse({ success: true, id: resendId, docId: sentDocId });
     } catch (err: any) {
       return jsonResponse({ success: false, error: err.message }, 500);

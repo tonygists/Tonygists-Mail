@@ -57,6 +57,14 @@ export function getCached<T>(key: string): T | null {
   return null;
 }
 
+export function getAuthHeaders(extraHeaders: Record<string, string> = {}): Record<string, string> {
+  const token = typeof window !== "undefined" ? localStorage.getItem("tg_session_token") : null;
+  return {
+    ...(token ? { "Authorization": `Bearer ${token}` } : {}),
+    ...extraHeaders
+  };
+}
+
 export function setCached(key: string, data: any, ttlMs: number = 3600000) {
   cacheMap.set(key, { data, expiry: Date.now() + ttlMs });
 }
@@ -2201,7 +2209,9 @@ export const dbService = {
 
     // Parallel background API sync for any folder
     if (typeof window !== "undefined") {
-      fetch(`/api/mail/folder/${encodeURIComponent(cleanFolder)}?userEmail=${encodeURIComponent(cleanMailboxId)}`)
+      fetch(`/api/mail/folder/${encodeURIComponent(cleanFolder)}?userEmail=${encodeURIComponent(cleanMailboxId)}`, {
+        headers: getAuthHeaders()
+      })
         .then(res => safeParseJson(res))
         .then(data => {
           if (data && data.success && Array.isArray(data.emails)) {
@@ -2209,7 +2219,9 @@ export const dbService = {
             hasFetchedApi = true;
             notifyMerged();
           } else {
-            fetch(`/api/mail/${cleanFolder === "sent" ? "sent" : "inbox"}?userEmail=${encodeURIComponent(cleanMailboxId)}`)
+            fetch(`/api/mail/${cleanFolder === "sent" ? "sent" : "inbox"}?userEmail=${encodeURIComponent(cleanMailboxId)}`, {
+              headers: getAuthHeaders()
+            })
               .then(res => safeParseJson(res))
               .then(fbData => {
                 if (fbData && fbData.success && Array.isArray(fbData.emails)) {
@@ -2722,7 +2734,7 @@ export const dbService = {
     // Call authoritative server move endpoint and await confirmation
     const res = await fetch("/api/mail/move", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ id: emailId, folder: canonicalFolder, mailboxId })
     });
     const data = await safeParseJson(res);
@@ -2760,7 +2772,7 @@ export const dbService = {
   async deleteEmailPermanently(emailId: string, mailboxId?: string) {
     const res = await fetch("/api/mail/delete", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ id: emailId, mailboxId })
     });
     const data = await safeParseJson(res);
@@ -2785,7 +2797,7 @@ export const dbService = {
     const promises = emailIds.map(id =>
       fetch("/api/mail/delete", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ id, mailboxId })
       }).then(r => safeParseJson(r))
     );
@@ -2819,7 +2831,7 @@ export const dbService = {
     const promises = emailIds.map(id => 
       fetch("/api/mail/move", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ id, folder: canonicalFolder, mailboxId })
       }).then(r => safeParseJson(r))
     );
@@ -2864,7 +2876,7 @@ export const dbService = {
   async restoreEmailFromTrash(emailId: string, mailboxId?: string, targetFolder: string = "inbox") {
     const res = await fetch("/api/mail/restore", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ id: emailId, targetFolder, mailboxId })
     });
     const data = await safeParseJson(res);
@@ -2902,7 +2914,7 @@ export const dbService = {
     const promises = emailIds.map(id =>
       fetch("/api/mail/restore", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ id, targetFolder, mailboxId })
       }).then(r => safeParseJson(r))
     );
@@ -2946,7 +2958,7 @@ export const dbService = {
   async emptyTrash(mailboxId?: string) {
     const res = await fetch("/api/mail/empty-trash", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ mailboxId })
     });
     const data = await safeParseJson(res);

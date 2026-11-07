@@ -17,17 +17,13 @@ R2_BUCKET_NAME = "tonygists-mail-attachments"
 [[d1_databases]]
 binding = "DB"
 database_name = "tonygists-mail-db"
-database_id = "tonygists-mail-db"
+database_id = "65d8f7cf-2503-4521-bb47-9320b1cf4c15"
 
 # Cloudflare R2 Bucket binding for zero-fallback object storage
 [[r2_buckets]]
 binding = "ATTACHMENTS_BUCKET"
 bucket_name = "tonygists-mail-attachments"
 
-# Cloudflare KV Namespace for rate limiting, sessions, and deduplication
-[[kv_namespaces]]
-binding = "MAIL_KV"
-id = "tonygists_mail_kv"
-
 [observability]
 enabled = true
+

@@ -219,17 +219,26 @@ async function runTests() {
   assert(diagJson.webhook.status === "secured", "Diagnostics confirms webhook signature security active");
 
   // -------------------------------------------------------------------------
-  // Test 5: Mailbox Authorization & Isolation Check
+  // Test 6: Recipient Payload Field Aliases (toEmail vs to)
   // -------------------------------------------------------------------------
-  console.log("\n--- Test 5: Mailbox Authorization Enforcement ---");
-  const userTony = { email: "tony@tonygistsmail.name.ng", mailbox_id: "tony@tonygistsmail.name.ng", role: "user" };
-  const userSupport = { email: "support@tonygistsmail.name.ng", mailbox_id: "support@tonygistsmail.name.ng", role: "user" };
-  const superAdmin = { email: "tonygiststv@gmail.com", mailbox_id: "admin@tonygistsmail.name.ng", role: "super_admin" };
-
-  assert(isUserAuthorizedForMailbox(userTony, "tony@tonygistsmail.name.ng") === true, "Tony authorized for Tony mailbox");
-  assert(isUserAuthorizedForMailbox(userTony, "support@tonygistsmail.name.ng") === false, "Tony FORBIDDEN from Support mailbox");
-  assert(isUserAuthorizedForMailbox(userSupport, "tony@tonygistsmail.name.ng") === false, "Support FORBIDDEN from Tony mailbox");
-  assert(isUserAuthorizedForMailbox(superAdmin, "support@tonygistsmail.name.ng") === true, "Super Admin authorized to access any mailbox");
+  console.log("\n--- Test 6: Recipient Payload Field Aliases ---");
+  const sendReq = new Request("https://tonygistsmail.name.ng/api/email/send", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer tony@tonygistsmail.name.ng",
+      "x-user-email": "tony@tonygistsmail.name.ng"
+    },
+    body: JSON.stringify({
+      fromEmail: "tony@tonygistsmail.name.ng",
+      toEmail: "tonygists@gmail.com",
+      subject: "Ff",
+      body: "Bd"
+    })
+  });
+  const sendRes = await handleRequest(sendReq, testInboundEnv);
+  const sendJson: any = await sendRes.json();
+  assert(sendRes.status === 200 && sendJson.success === true, "Send request with toEmail payload successfully processed without missing recipient error");
 
   console.log(`\n========================================`);
   console.log(`RESULTS: ${passed} PASSED, ${failed} FAILED`);

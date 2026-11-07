@@ -1441,7 +1441,7 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       }
 
       const body: any = await request.json();
-      const fromAddress = (body.from || user.mailbox_id || user.email || "").trim();
+      const fromAddress = (body.from || body.fromEmail || user.mailbox_id || user.email || "").trim();
       const fromEmailClean = (fromAddress.includes("<") ? fromAddress.match(/<([^>]+)>/)?.[1] || fromAddress : fromAddress).trim().toLowerCase();
 
       if (!isUserAuthorizedForMailbox(user, fromEmailClean)) {
@@ -1457,9 +1457,13 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         return String(val).split(/[,\s;]+/).map(e => e.trim().toLowerCase()).filter(Boolean);
       };
 
-      const toList = parseRecipients(body.to);
-      const ccList = parseRecipients(body.cc);
-      const bccList = parseRecipients(body.bcc);
+      const rawTo = body.to || body.toEmail || body.toAddress || body.recipient || body.recipients;
+      const rawCc = body.cc || body.ccEmail || body.ccAddresses;
+      const rawBcc = body.bcc || body.bccEmail || body.bccAddresses;
+
+      const toList = parseRecipients(rawTo);
+      const ccList = parseRecipients(rawCc);
+      const bccList = parseRecipients(rawBcc);
       const allRecipients = Array.from(new Set([...toList, ...ccList, ...bccList]));
 
       if (allRecipients.length === 0) {

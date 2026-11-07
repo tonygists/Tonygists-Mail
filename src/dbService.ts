@@ -1702,7 +1702,7 @@ export const dbService = {
       try {
         await fetch("/api/mail/send-external", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getAuthHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({
             fromEmail: from,
             fromName,
@@ -2385,10 +2385,10 @@ export const dbService = {
           try {
             res = await fetch("/api/email/send", {
               method: "POST",
-              headers: { 
+              headers: getAuthHeaders({ 
                 "Content-Type": "application/json",
-                "Authorization": `Bearer ${localStorage.getItem("tg_session_token") || ""}`
-              },
+                "x-user-email": loggedInUserEmail
+              }),
               body: JSON.stringify({
                 fromEmail,
                 fromName,

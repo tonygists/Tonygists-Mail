@@ -284,7 +284,17 @@ export function formatD1EmailRow(r: any): any {
   };
 }
 
-export function selectResendApiKey(senderEmail: string, env: Env): { apiKey: string | null; keySource: string } {
+export function selectResendApiKey(arg1: any, arg2: any): { apiKey: string | null; keySource: string } {
+  let senderEmail = "";
+  let env: Env = {};
+  if (typeof arg1 === "string") {
+    senderEmail = arg1;
+    env = arg2 || {};
+  } else {
+    env = arg1 || {};
+    senderEmail = typeof arg2 === "string" ? arg2 : "";
+  }
+
   const clean = (senderEmail || "").trim().toLowerCase();
   const address = clean.includes("<") ? clean.match(/<([^>]+)>/)?.[1] || clean : clean;
   const domain = address.includes("@") ? address.split("@")[1].trim().toLowerCase() : "";
@@ -364,10 +374,110 @@ export async function verifySvixSignature(rawBody: string, headers: Headers, sec
   }
 }
 
+export async function queryDoh(name: string, type: string): Promise<string[]> {
+  try {
+    const res = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(name)}&type=${type}`, {
+      headers: { "Accept": "application/dns-json" }
+    });
+    if (!res.ok) return [];
+    const data: any = await res.json();
+    if (!Array.isArray(data.Answer)) return [];
+    return data.Answer.map((a: any) => {
+      let d = String(a.data || "");
+      if (d.startsWith('"') && d.endsWith('"')) {
+        d = d.slice(1, -1).replace(/\\"/g, '"');
+      }
+      return d;
+    });
+  } catch (e) {
+    return [];
+  }
+}
+
+export async function analyzeDomainDns(domain: string) {
+  const [txtRecords, mxRecords, dkimRecords, dmarcRecords] = await Promise.all([
+    queryDoh(domain, "TXT"),
+    queryDoh(domain, "MX"),
+    queryDoh(`resend._domainkey.${domain}`, "TXT"),
+    queryDoh(`_dmarc.${domain}`, "TXT")
+  ]);
+
+  const spfStrings = txtRecords.filter(s => s.startsWith("v=spf1"));
+  const dkimJoined = dkimRecords.join(" ");
+  const dmarcJoined = dmarcRecords.join(" ");
+
+  // SPF Analysis
+  let spfStatus = "missing";
+  let spfIssue = "";
+  let spfRecommended = "v=spf1 include:amazonses.com include:spf.resend.com ~all";
+  if (domain === "tonygistsmail.name.ng") {
+    spfRecommended = "v=spf1 include:amazonses.com include:spf.forwardemail.net ~all";
+  }
+
+  if (spfStrings.length === 0) {
+    spfStatus = "missing";
+    spfIssue = "No SPF record found. Required for Gmail, Yahoo, and Outlook deliverability.";
+  } else if (spfStrings.length > 1) {
+    spfStatus = "error";
+    spfIssue = `Multiple SPF records found (${spfStrings.length}). RFC 7208 Section 3.2 PermError! External providers (Gmail/Yahoo) reject emails when multiple SPF records exist. Combine them into one single TXT record: "${spfRecommended}"`;
+  } else {
+    const spf = spfStrings[0];
+    if (!spf.includes("amazonses.com") && !spf.includes("resend.com")) {
+      spfStatus = "warning";
+      spfIssue = `Current SPF lacks 'include:amazonses.com'. Since Resend delivers via Amazon SES infrastructure, emails to Gmail and Yahoo fail SPF alignment. Update to: "${spfRecommended}"`;
+    } else {
+      spfStatus = "verified";
+    }
+  }
+
+  // DKIM Analysis
+  let dkimStatus = "missing";
+  if (dkimJoined.includes("p=") || dkimJoined.includes("MIGfMA0GCSqGSIb3DQEBAQU")) {
+    dkimStatus = "verified";
+  }
+
+  // MX Analysis
+  let mxStatus = "missing";
+  let mxIssue = "";
+  const hasInboundSes = mxRecords.some(m => m.includes("inbound-smtp.eu-west-1.amazonaws.com"));
+  const hasInvalidMx = mxRecords.some(m => m.includes("mx.tonygistsmail.name.ng") || m.includes("feedback.resend.dev"));
+  if (hasInboundSes && !hasInvalidMx) {
+    mxStatus = "verified";
+  } else if (hasInboundSes && hasInvalidMx) {
+    mxStatus = "warning";
+    mxIssue = "Has valid inbound-smtp record, but also has invalid/unreachable records (mx.tonygistsmail.name.ng or feedback.resend.dev) that cause external MTAs (Gmail/Yahoo) to bounce or delay incoming delivery. Remove the invalid MX records in Cloudflare DNS.";
+  } else if (mxRecords.length > 0) {
+    mxStatus = "warning";
+    mxIssue = "Inbound MX does not point to inbound-smtp.eu-west-1.amazonaws.com. Set MX to inbound-smtp.eu-west-1.amazonaws.com with priority 10.";
+  }
+
+  // DMARC Analysis
+  let dmarcStatus = "missing";
+  let dmarcIssue = "";
+  if (dmarcJoined.startsWith("Value: ") || (dmarcJoined && !dmarcJoined.startsWith("v=DMARC1"))) {
+    dmarcStatus = "error";
+    dmarcIssue = `Syntax error in DMARC record: It starts with '${dmarcJoined.substring(0, 8)}'. Remove the literal 'Value: ' prefix from the TXT record in Cloudflare DNS.`;
+  } else if (dmarcJoined.includes("v=DMARC1")) {
+    dmarcStatus = "verified";
+  }
+
+  return {
+    domain,
+    verified: spfStatus === "verified" && dkimStatus === "verified" && mxStatus === "verified" && dmarcStatus === "verified",
+    records: {
+      spf: { status: spfStatus, current: spfStrings.join(" | ") || "None", issue: spfIssue, recommended: spfRecommended },
+      dkim: { status: dkimStatus, current: dkimJoined ? "Configured" : "Missing", record: `resend._domainkey.${domain} TXT` },
+      mx: { status: mxStatus, current: mxRecords.join(", ") || "None", issue: mxIssue, recommended: "inbound-smtp.eu-west-1.amazonaws.com (priority 10)" },
+      dmarc: { status: dmarcStatus, current: dmarcJoined || "None", issue: dmarcIssue, recommended: "v=DMARC1; p=none;" }
+    }
+  };
+}
+
 export async function processInboundEmail(
   eventData: any,
   headers: Record<string, string>,
-  env: Env
+  env: Env,
+  isManualTest = false
 ): Promise<{ success: boolean; savedId?: string; isDuplicate?: boolean; error?: string }> {
   try {
     const rawData = eventData?.data || eventData || {};
@@ -1478,6 +1588,32 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       const internalRecipients = allRecipients.filter(isDomainHosted);
       const externalRecipients = allRecipients.filter(r => !isDomainHosted(r));
 
+      // 1b. Verify internal recipients exist on the server
+      const verifiedInternalRecipients: string[] = [];
+      const invalidInternalRecipients: string[] = [];
+
+      for (const rec of internalRecipients) {
+        let exists = Boolean(inMemoryEdgeDb.mailboxes[rec] || inMemoryEdgeDb.users[rec]);
+        if (!exists && env.DB) {
+          try {
+            const u = await env.DB.prepare("SELECT email FROM users WHERE LOWER(email) = ? LIMIT 1").bind(rec.toLowerCase()).first();
+            if (u) exists = true;
+          } catch (e) {}
+        }
+        if (exists) {
+          verifiedInternalRecipients.push(rec);
+        } else {
+          invalidInternalRecipients.push(rec);
+        }
+      }
+
+      if (externalRecipients.length === 0 && verifiedInternalRecipients.length === 0) {
+        return jsonResponse({
+          success: false,
+          error: `Delivery failed: The recipient mailbox "${invalidInternalRecipients.join(", ")}" does not exist on this server.`
+        }, 404);
+      }
+
       // If sending to external recipients, ensure Resend API key is present
       if (externalRecipients.length > 0 && !apiKey) {
         const senderDomain = fromEmailClean.split("@")[1] || fromEmailClean;
@@ -1612,8 +1748,8 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         }
       }
 
-      // 4. Deliver separate, isolated inbox copy to each valid internal recipient
-      for (const recipient of internalRecipients) {
+      // 4. Deliver separate, isolated inbox copy to each valid verified internal recipient
+      for (const recipient of verifiedInternalRecipients) {
         const inboxDocId = `inbox-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
         const inboxEmail: any = {
           id: inboxDocId,
@@ -1889,7 +2025,321 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   }
 
   // --------------------------------------------------------------------------
-  // 9. Administrator & System Diagnostics Endpoint
+  // 9. Live DNS Verification Status Endpoints
+  // --------------------------------------------------------------------------
+  if (path === "/api/admin/dns-status") {
+    try {
+      const domainsToCheck = ["tonygistsmail.name.ng", "tonygists.name.ng"];
+      const results: Record<string, any> = {};
+
+      for (const d of domainsToCheck) {
+        results[d] = await analyzeDomainDns(d);
+      }
+
+      return jsonResponse({
+        success: true,
+        domains: results,
+        primaryDomain: results["tonygistsmail.name.ng"],
+        secondaryDomain: results["tonygists.name.ng"]
+      });
+    } catch (err: any) {
+      return jsonResponse({ success: false, error: err.message }, 500);
+    }
+  }
+
+  if (path === "/api/domains/check-dns") {
+    try {
+      const domainToCheck = url.searchParams.get("domain") || "tonygistsmail.name.ng";
+      const cleanDomain = domainToCheck.trim().toLowerCase();
+      const analysis = await analyzeDomainDns(cleanDomain);
+
+      // Resend key check for this domain
+      const { apiKey, keySource } = selectResendApiKey(env, `admin@${cleanDomain}`);
+
+      return jsonResponse({
+        success: true,
+        domain: cleanDomain,
+        verified: analysis.verified,
+        apiKeyConfigured: Boolean(apiKey),
+        keySource,
+        webhookSecretConfigured: Boolean(env.RESEND_WEBHOOK_SECRET || env.INBOUND_WEBHOOK_SECRET),
+        records: analysis.records
+      });
+    } catch (err: any) {
+      return jsonResponse({ success: false, error: err.message }, 500);
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 10. Delivery Troubleshooting Logs Endpoint
+  // --------------------------------------------------------------------------
+  if (path === "/api/admin/delivery-logs") {
+    try {
+      let logs: any[] = [];
+      if (env.DB) {
+        try {
+          const rows = await env.DB.prepare(
+            "SELECT * FROM delivery_logs ORDER BY last_event_time DESC LIMIT 100"
+          ).all();
+          if (rows && Array.isArray(rows.results)) {
+            logs = rows.results.map((r: any) => ({
+              id: r.id,
+              messageId: r.message_id || r.id,
+              resendMessageId: r.resend_message_id || "N/A",
+              sender: r.sender,
+              recipient: r.recipient,
+              subject: r.subject || "(No Subject)",
+              status: r.status || "delivered",
+              submissionTime: r.submission_time || Date.now(),
+              lastEventTime: r.last_event_time || Date.now(),
+              errorDetails: r.error_details || null,
+              savedToInbox: r.saved_to_inbox === 1,
+              r2References: r.r2_references ? JSON.parse(r.r2_references) : []
+            }));
+          }
+        } catch (dbErr: any) {
+          console.warn("[D1 DELIVERY LOGS READ WARN]", dbErr);
+        }
+      }
+
+      if (logs.length === 0) {
+        // Fallback to formatted edge emails
+        const emails = Object.values(inMemoryEdgeDb.emails || {});
+        logs = emails.map((e: any) => ({
+          id: e.id,
+          messageId: e.messageId || e.id,
+          resendMessageId: e.resendMessageId || "N/A",
+          sender: e.from,
+          recipient: e.to,
+          subject: e.subject || "(No Subject)",
+          status: e.folder === "sent" ? "sent" : "delivered",
+          submissionTime: e.timestamp || Date.now(),
+          lastEventTime: e.timestamp || Date.now(),
+          errorDetails: null,
+          savedToInbox: true,
+          r2References: []
+        }));
+      }
+
+      return jsonResponse({ success: true, logs });
+    } catch (err: any) {
+      return jsonResponse({ success: false, error: err.message }, 500);
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 11. Test End-to-End Delivery Endpoint (Real Resend & Internal verification)
+  // --------------------------------------------------------------------------
+  if (path === "/api/admin/test-delivery" && method === "POST") {
+    try {
+      const body = await request.json().catch(() => ({}));
+      const fromEmail = body.fromEmail || "tonygiststv@tonygistsmail.name.ng";
+      const toEmail = body.toEmail || "tonygists@gmail.com";
+      const subject = body.subject || `E2E Test Message - ${new Date().toLocaleTimeString()}`;
+      const messageBody = body.body || `Hello! This is an authoritative delivery verification test sent from Tonygists Mail via Cloudflare Worker and Resend.\n\nTimestamp: ${new Date().toISOString()}\nSender: ${fromEmail}\nRecipient: ${toEmail}`;
+
+      const { apiKey, keySource } = selectResendApiKey(env, fromEmail);
+      const isInternal = toEmail.endsWith("@tonygistsmail.name.ng") || toEmail.endsWith("@tonygists.name.ng");
+
+      let resendId = `test-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+      let status = "delivered_internally";
+      let errorDetails: string | null = null;
+
+      if (!isInternal) {
+        if (!apiKey) {
+          const senderDomain = fromEmail.split("@")[1] || fromEmail;
+          return jsonResponse({
+            success: false,
+            error: `Cannot send test email: No Resend API key configured for domain "${senderDomain}". Please set RESEND_API_KEY_TONYGISTSMAIL or RESEND_API_KEY in Cloudflare Worker environment.`
+          }, 400);
+        }
+
+        const resendRes = await fetch("https://api.resend.com/emails", {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+            "User-Agent": "tonygists-mail-cloudflare"
+          },
+          body: JSON.stringify({
+            from: `Tonygists Admin <${fromEmail}>`,
+            to: [toEmail],
+            subject,
+            html: `<div style="font-family:sans-serif;padding:20px;background:#f8fafc;border-radius:8px;">
+              <h2 style="color:#0f172a;margin-top:0;">Tonygists Mail E2E Delivery Test</h2>
+              <p style="color:#334155;line-height:1.6;">${messageBody.replace(/\n/g, "<br>")}</p>
+              <hr style="border:none;border-top:1px solid #e2e8f0;margin:20px 0;">
+              <p style="color:#64748b;font-size:12px;">Dispatched from Cloudflare Worker using ${keySource} to external provider (${toEmail}).</p>
+            </div>`,
+            text: messageBody
+          })
+        });
+
+        const resendData: any = await resendRes.json().catch(() => ({}));
+        if (!resendRes.ok) {
+          errorDetails = resendData.message || `Resend HTTP ${resendRes.status}: ${resendRes.statusText}`;
+
+          if (env.DB) {
+            try {
+              await env.DB.prepare(
+                `INSERT OR REPLACE INTO delivery_logs (id, message_id, resend_message_id, sender, recipient, subject, status, submission_time, last_event_time, error_details, saved_to_inbox)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              ).bind(
+                `log-err-${Date.now()}`,
+                resendId,
+                resendId,
+                fromEmail,
+                toEmail,
+                subject,
+                "delivery_failed",
+                Date.now(),
+                Date.now(),
+                errorDetails,
+                0
+              ).run();
+            } catch (e) {}
+          }
+
+          return jsonResponse({
+            success: false,
+            error: `Resend test delivery rejected: ${errorDetails}`,
+            details: resendData
+          }, resendRes.status);
+        }
+
+        resendId = resendData.id || resendId;
+        status = "sent_to_resend";
+      }
+
+      // Record successful delivery log in D1
+      if (env.DB) {
+        try {
+          await env.DB.prepare(
+            `INSERT OR REPLACE INTO delivery_logs (id, message_id, resend_message_id, sender, recipient, subject, status, submission_time, last_event_time, error_details, saved_to_inbox)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).bind(
+            `log-test-${Date.now()}`,
+            resendId,
+            resendId,
+            fromEmail,
+            toEmail,
+            subject,
+            status,
+            Date.now(),
+            Date.now(),
+            null,
+            1
+          ).run();
+        } catch (e) {}
+      }
+
+      return jsonResponse({
+        success: true,
+        message: isInternal
+          ? `Internal test delivery sent to ${toEmail}.`
+          : `External test email successfully dispatched via Resend (${keySource}) to ${toEmail}. Resend Message ID: ${resendId}.`,
+        messageId: resendId,
+        resendMessageId: resendId,
+        recipient: toEmail,
+        sender: fromEmail,
+        status
+      });
+    } catch (err: any) {
+      return jsonResponse({ success: false, error: err.message }, 500);
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 12. Inbound Email Synchronization / Polling Endpoints
+  // --------------------------------------------------------------------------
+  if (path === "/api/mail/sync-receiving" || path === "/api/inbound/sync") {
+    try {
+      const keys = Array.from(new Set([
+        env.RESEND_API_KEY_TONYGISTSMAIL,
+        env.RESEND_API_KEY_TONYGISTS,
+        env.RESEND_API_KEY
+      ].filter(Boolean))) as string[];
+
+      if (keys.length === 0) {
+        return jsonResponse({
+          success: false,
+          error: "No Resend API keys configured for inbound receiving synchronization."
+        }, 400);
+      }
+
+      let totalFetched = 0;
+      let totalSaved = 0;
+      const errors: string[] = [];
+
+      for (const key of keys) {
+        try {
+          const res = await fetch("https://api.resend.com/emails/receiving", {
+            headers: {
+              "Authorization": `Bearer ${key}`,
+              "User-Agent": "tonygists-mail-cloudflare"
+            }
+          });
+
+          if (!res.ok) {
+            const errText = await res.text();
+            errors.push(`Key ${key.substring(0, 7)}...: HTTP ${res.status} - ${errText}`);
+            continue;
+          }
+
+          const data: any = await res.json().catch(() => ({}));
+          const emails = Array.isArray(data.data) ? data.data : (Array.isArray(data) ? data : []);
+          totalFetched += emails.length;
+
+          for (const item of emails) {
+            try {
+              const resendId = item.id;
+              if (!resendId) continue;
+
+              const result = await processInboundEmail({ id: resendId, ...item }, {}, env);
+              if (result.success && !result.isDuplicate) {
+                totalSaved++;
+              }
+            } catch (itemErr: any) {
+              errors.push(`Email ${item.id}: ${itemErr.message}`);
+            }
+          }
+        } catch (keyErr: any) {
+          errors.push(keyErr.message);
+        }
+      }
+
+      return jsonResponse({
+        success: true,
+        message: `Inbound email synchronization completed. Ingested ${totalSaved} new emails out of ${totalFetched} total on Resend.`,
+        result: { totalFetched, totalSaved, errors }
+      });
+    } catch (err: any) {
+      return jsonResponse({ success: false, error: err.message }, 500);
+    }
+  }
+
+  if (path === "/api/mail/test-inbound" && method === "POST") {
+    try {
+      const secret = env.INBOUND_WEBHOOK_SECRET || env.RESEND_WEBHOOK_SECRET;
+      const providedSecret = url.searchParams.get("secret");
+      if (secret && providedSecret && providedSecret !== secret) {
+        return jsonResponse({ success: false, error: "UNAUTHORIZED", message: "Provided secret does not match webhook secret" }, 401);
+      }
+
+      const body = await request.json().catch(() => ({}));
+      const result = await processInboundEmail(body, Object.fromEntries(request.headers.entries()), env, true);
+      return jsonResponse({
+        success: true,
+        message: "Manual test email simulation completed successfully.",
+        data: result
+      });
+    } catch (err: any) {
+      return jsonResponse({ success: false, error: err.message }, 500);
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 13. Administrator & System Diagnostics Endpoint (Comprehensive)
   // --------------------------------------------------------------------------
   if (path === "/api/admin/diagnostics" || path === "/api/diagnostics") {
     let d1Status = "not_configured";
@@ -1898,6 +2348,12 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
     let userCount = 0;
     let emailCount = 0;
     let deliveryLogCount = 0;
+
+    let lastIncoming: any = null;
+    let lastOutgoing: any = null;
+    let lastDelivered: any = null;
+    let lastBounce: any = null;
+    let recentDeliveryLogs: any[] = [];
 
     if (env.DB) {
       try {
@@ -1911,6 +2367,18 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         d1LatencyMs = Date.now() - d1Start;
         d1Status = "connected";
         d1Details = `Connected to Cloudflare D1 (Database ID: 65d8f7cf-2503-4521-bb47-9320b1cf4c15). Users: ${userCount}, Emails: ${emailCount}, Delivery Logs: ${deliveryLogCount}.`;
+
+        // Retrieve event snapshots
+        try {
+          lastIncoming = await env.DB.prepare("SELECT * FROM delivery_logs WHERE status IN ('received', 'email.received') ORDER BY last_event_time DESC LIMIT 1").first();
+          lastOutgoing = await env.DB.prepare("SELECT * FROM delivery_logs WHERE status IN ('sent_to_resend', 'sent', 'delivered_internally') ORDER BY submission_time DESC LIMIT 1").first();
+          lastDelivered = await env.DB.prepare("SELECT * FROM delivery_logs WHERE status IN ('delivered', 'email.delivered', 'delivered_internally') ORDER BY last_event_time DESC LIMIT 1").first();
+          lastBounce = await env.DB.prepare("SELECT * FROM delivery_logs WHERE status IN ('bounced', 'email.bounced', 'delivery_failed') ORDER BY last_event_time DESC LIMIT 1").first();
+          const recentLogsResult = await env.DB.prepare("SELECT * FROM delivery_logs ORDER BY last_event_time DESC LIMIT 5").all();
+          if (recentLogsResult && Array.isArray(recentLogsResult.results)) {
+            recentDeliveryLogs = recentLogsResult.results;
+          }
+        } catch (eventErr) {}
       } catch (d1Err: any) {
         d1Status = "error";
         d1Details = `D1 Query Error: ${d1Err.message}`;
@@ -1979,6 +2447,13 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         endpoint: webhookUrl,
         secretConfigured: hasWebhookSecret,
         details: webhookDetails
+      },
+      deliveryTracking: {
+        lastIncoming,
+        lastOutgoing,
+        lastDelivered,
+        lastBounce,
+        recentLogs: recentDeliveryLogs
       },
       diagnostics: {
         firebaseAuth: {

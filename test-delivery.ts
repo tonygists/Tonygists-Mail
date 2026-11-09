@@ -240,6 +240,146 @@ async function runTests() {
   const sendJson: any = await sendRes.json();
   assert(sendRes.status === 200 && sendJson.success === true, "Send request with toEmail payload successfully processed without missing recipient error");
 
+  // -------------------------------------------------------------------------
+  // Test 7: Non-existent internal recipient rejection
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 7: Non-Existent Internal Mailbox Rejection ---");
+  const badInternalSendReq = new Request("https://tonygistsmail.name.ng/api/email/send", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer tony@tonygistsmail.name.ng",
+      "x-user-email": "tony@tonygistsmail.name.ng"
+    },
+    body: JSON.stringify({
+      fromEmail: "tony@tonygistsmail.name.ng",
+      to: "nonexistentuser99999@tonygistsmail.name.ng",
+      subject: "Test Nonexistent",
+      body: "Should fail"
+    })
+  });
+  const badInternalRes = await handleRequest(badInternalSendReq, testInboundEnv);
+  const badInternalJson: any = await badInternalRes.json();
+  assert(badInternalRes.status === 404 && badInternalJson.success === false, 
+    "Sending to non-existent internal mailbox correctly rejected with HTTP 404");
+  assert(badInternalJson.error.includes("does not exist"), 
+    "Accurate error message stating recipient mailbox does not exist returned");
+
+  // -------------------------------------------------------------------------
+  // Test 8: Valid internal recipient delivery
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 8: Valid Internal Mailbox Delivery ---");
+  const goodInternalSendReq = new Request("https://tonygistsmail.name.ng/api/email/send", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer tony@tonygistsmail.name.ng",
+      "x-user-email": "tony@tonygistsmail.name.ng"
+    },
+    body: JSON.stringify({
+      fromEmail: "tony@tonygistsmail.name.ng",
+      to: "tony@tonygistsmail.name.ng",
+      subject: "Internal Note to Self",
+      body: "Self delivered message"
+    })
+  });
+  const goodInternalRes = await handleRequest(goodInternalSendReq, testInboundEnv);
+  const goodInternalJson: any = await goodInternalRes.json();
+  assert(goodInternalRes.status === 200 && goodInternalJson.success === true, 
+    "Sending to verified existing internal mailbox succeeds with HTTP 200");
+
+  // -------------------------------------------------------------------------
+  // Test 9: Live DNS Analysis via Cloudflare DoH
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 9: Live DNS Analysis via Cloudflare DoH ---");
+  const dnsReq = new Request("https://tonygistsmail.name.ng/api/admin/dns-status");
+  const dnsRes = await handleRequest(dnsReq, testInboundEnv);
+  const dnsJson: any = await dnsRes.json();
+  assert(dnsRes.status === 200 && dnsJson.success === true, 
+    "/api/admin/dns-status responds with HTTP 200 and success: true");
+  assert(Boolean(dnsJson.primaryDomain) && dnsJson.primaryDomain.domain === "tonygistsmail.name.ng", 
+    "Primary domain tonygistsmail.name.ng analyzed");
+  assert(Boolean(dnsJson.secondaryDomain) && dnsJson.secondaryDomain.domain === "tonygists.name.ng", 
+    "Secondary domain tonygists.name.ng analyzed");
+
+  // Domain check endpoint
+  const checkDomainReq = new Request("https://tonygistsmail.name.ng/api/domains/check-dns?domain=tonygistsmail.name.ng");
+  const checkDomainRes = await handleRequest(checkDomainReq, {
+    RESEND_API_KEY_TONYGISTSMAIL: "re_key_tgmail"
+  });
+  const checkDomainJson: any = await checkDomainRes.json();
+  assert(checkDomainRes.status === 200 && checkDomainJson.domain === "tonygistsmail.name.ng", 
+    "/api/domains/check-dns?domain=tonygistsmail.name.ng returns domain analysis");
+  assert(checkDomainJson.apiKeyConfigured === true, 
+    "Confirms domain-specific Resend API key is configured");
+
+  // -------------------------------------------------------------------------
+  // Test 10: Delivery Logs Endpoint
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 10: Delivery Logs Endpoint ---");
+  const logsReq = new Request("https://tonygistsmail.name.ng/api/admin/delivery-logs");
+  const logsRes = await handleRequest(logsReq, testInboundEnv);
+  const logsJson: any = await logsRes.json();
+  assert(logsRes.status === 200 && logsJson.success === true && Array.isArray(logsJson.logs), 
+    "/api/admin/delivery-logs returns HTTP 200 with logs array");
+  assert(logsJson.logs.length > 0, 
+    "Delivery logs contains recorded delivery operations");
+
+  // -------------------------------------------------------------------------
+  // Test 11: Admin Test Delivery Endpoint
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 11: Admin Test Delivery Endpoint ---");
+  const testDelivReq = new Request("https://tonygistsmail.name.ng/api/admin/test-delivery", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      fromEmail: "tony@tonygistsmail.name.ng",
+      toEmail: "tony@tonygistsmail.name.ng",
+      subject: "Admin Diagnostic Verification",
+      body: "Automated test delivery"
+    })
+  });
+  const testDelivRes = await handleRequest(testDelivReq, testInboundEnv);
+  const testDelivJson: any = await testDelivRes.json();
+  assert(testDelivRes.status === 200 && testDelivJson.success === true, 
+    "/api/admin/test-delivery successfully sent test email");
+
+  // Test external without API key reports accurate error (never fake success)
+  const extWithoutKeyReq = new Request("https://tonygistsmail.name.ng/api/admin/test-delivery", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      fromEmail: "tony@tonygistsmail.name.ng",
+      toEmail: "externaluser@gmail.com",
+      subject: "External Test Without Key",
+      body: "Should fail accurately"
+    })
+  });
+  const extWithoutKeyRes = await handleRequest(extWithoutKeyReq, { DB: mockD1 });
+  const extWithoutKeyJson: any = await extWithoutKeyRes.json();
+  assert(extWithoutKeyRes.status === 400 && extWithoutKeyJson.success === false, 
+    "External test delivery without configured Resend key accurately fails with HTTP 400 (never false success)");
+
+  // -------------------------------------------------------------------------
+  // Test 12: Delivery Status Webhook Events
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 12: Delivery Status Webhook Events ---");
+  const deliveredWebhookReq = new Request("https://tonygistsmail.name.ng/api/resend/webhook", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      type: "email.delivered",
+      data: {
+        id: "resend-inbound-xyz123",
+        email_id: "resend-inbound-xyz123"
+      }
+    })
+  });
+  const deliveredRes = await handleRequest(deliveredWebhookReq, testInboundEnv);
+  const deliveredJson: any = await deliveredRes.json();
+  assert(deliveredRes.status === 200 && deliveredJson.updated === true, 
+    "email.delivered webhook updates delivery_logs status in D1");
+
   console.log(`\n========================================`);
   console.log(`RESULTS: ${passed} PASSED, ${failed} FAILED`);
   console.log(`========================================`);

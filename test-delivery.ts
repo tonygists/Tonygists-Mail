@@ -380,6 +380,72 @@ async function runTests() {
   assert(deliveredRes.status === 200 && deliveredJson.updated === true, 
     "email.delivered webhook updates delivery_logs status in D1");
 
+  // -------------------------------------------------------------------------
+  // Test 13: Move email to trash with x-user-email & cf-token without 401
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 13: Move Email to Trash Auth ---");
+  const moveReq = new Request("https://tonygistsmail.name.ng/api/mail/move", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer cf-token-1740000000000",
+      "x-user-email": "tony@tonygistsmail.name.ng"
+    },
+    body: JSON.stringify({
+      id: d1Tables.emails[0]?.id || "test-msg-1",
+      folder: "trash",
+      mailboxId: "tony@tonygistsmail.name.ng"
+    })
+  });
+  const moveRes = await handleRequest(moveReq, testInboundEnv);
+  const moveJson: any = await moveRes.json();
+  assert(moveRes.status === 200 && moveJson.success === true, 
+    "Move email to trash succeeds with HTTP 200 without 'Unauthorized: Please log in' error");
+
+  // -------------------------------------------------------------------------
+  // Test 14: Delete email permanently with x-user-email
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 14: Permanent Delete Auth ---");
+  const deleteReq = new Request("https://tonygistsmail.name.ng/api/mail/delete", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer tony@tonygistsmail.name.ng",
+      "x-user-email": "tony@tonygistsmail.name.ng"
+    },
+    body: JSON.stringify({
+      id: d1Tables.emails[0]?.id || "test-msg-1",
+      mailboxId: "tony@tonygistsmail.name.ng"
+    })
+  });
+  const deleteRes = await handleRequest(deleteReq, testInboundEnv);
+  const deleteJson: any = await deleteRes.json();
+  assert(deleteRes.status === 200 && deleteJson.success === true, 
+    "Permanent email deletion succeeds with HTTP 200 without 'Unauthorized: Please log in' error");
+
+  // -------------------------------------------------------------------------
+  // Test 15: Outbound Send auto-normalizes unverified login email to verified hosted domain
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 15: Outbound Sender Normalization ---");
+  const normSendReq = new Request("https://tonygistsmail.name.ng/api/email/send", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer tonygiststv@gmail.com",
+      "x-user-email": "tonygiststv@gmail.com"
+    },
+    body: JSON.stringify({
+      fromEmail: "tonygiststv@gmail.com",
+      toEmail: "tony@tonygistsmail.name.ng",
+      subject: "Sender Normalization Test",
+      body: "Testing auto-normalization"
+    })
+  });
+  const normSendRes = await handleRequest(normSendReq, testInboundEnv);
+  const normSendJson: any = await normSendRes.json();
+  assert(normSendRes.status === 200 && normSendJson.success === true, 
+    "Send request with external login email (tonygiststv@gmail.com) automatically maps to verified domain without unverified domain error");
+
   console.log(`\n========================================`);
   console.log(`RESULTS: ${passed} PASSED, ${failed} FAILED`);
   console.log(`========================================`);

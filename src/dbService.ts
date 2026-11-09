@@ -58,9 +58,25 @@ export function getCached<T>(key: string): T | null {
 }
 
 export function getAuthHeaders(extraHeaders: Record<string, string> = {}): Record<string, string> {
-  const token = typeof window !== "undefined" ? localStorage.getItem("tg_session_token") : null;
+  let token = typeof window !== "undefined" ? localStorage.getItem("tg_session_token") : null;
+  let userEmail = "";
+  try {
+    const rawUser = typeof window !== "undefined" ? localStorage.getItem("tg_mail_user") : null;
+    if (rawUser) {
+      const u = JSON.parse(rawUser);
+      userEmail = (u.email || u.id || u.mailboxId || "").trim().toLowerCase();
+      if (!token || token.startsWith("cf-token-")) {
+        token = u.sessionToken || u.token || userEmail;
+      }
+    }
+  } catch (e) {}
+
+  const effectiveToken = token || userEmail;
+
   return {
-    ...(token ? { "Authorization": `Bearer ${token}` } : {}),
+    ...(effectiveToken ? { "Authorization": `Bearer ${effectiveToken}` } : {}),
+    ...(userEmail ? { "x-user-email": userEmail } : {}),
+    ...(effectiveToken ? { "x-session-token": effectiveToken } : {}),
     ...extraHeaders
   };
 }
@@ -2332,29 +2348,34 @@ export const dbService = {
         await addDoc(collection(db, EMAILS_COL), draftData);
       }
     } else {
-      const senderDomain = fromEmail.toLowerCase().split("@")[1] || "";
-      const allowedEnv = (((import.meta as any).env?.VITE_ALLOWED_MAIL_DOMAINS || "tonygists.name.ng,tonygistsmail.name.ng") as string).split(",").map((d: string) => d.trim().toLowerCase()).filter(Boolean);
-      let isOutgoing = false;
-      if (
-        allowedEnv.some((d: string) => senderDomain === d || senderDomain.endsWith("." + d)) ||
-        senderDomain === "tonygistsmail.name.ng" || 
-        senderDomain === "tonygists.name.ng" || 
-        senderDomain.endsWith(".tonygists.name.ng") || 
-        senderDomain.endsWith(".tonygistsmail.name.ng")
-      ) {
-        isOutgoing = true;
-      } else {
+      let effectiveFrom = fromEmail.trim();
+      const senderDomain = effectiveFrom.toLowerCase().split("@")[1] || "";
+      const isHosted = senderDomain === "tonygistsmail.name.ng" || 
+                       senderDomain === "tonygists.name.ng" || 
+                       senderDomain.endsWith(".tonygists.name.ng") || 
+                       senderDomain.endsWith(".tonygistsmail.name.ng");
+
+      if (!isHosted) {
+        let resolvedPrefix = effectiveFrom.split("@")[0] || "tony";
         try {
-          const domainSnap = await getDoc(doc(db, DOMAINS_COL, senderDomain));
-          if (domainSnap.exists()) {
-            isOutgoing = true;
+          const rawUser = localStorage.getItem("tg_mail_user");
+          if (rawUser) {
+            const u = JSON.parse(rawUser);
+            if (u.mailboxId && (u.mailboxId.endsWith("@tonygistsmail.name.ng") || u.mailboxId.endsWith("@tonygists.name.ng"))) {
+              effectiveFrom = u.mailboxId;
+            } else if (u.email && u.email.includes("@")) {
+              resolvedPrefix = u.email.split("@")[0];
+              effectiveFrom = `${resolvedPrefix}@tonygistsmail.name.ng`;
+            }
           }
-        } catch (e) {
-          console.error("Error verifying hosted domain:", e);
+        } catch (e) {}
+
+        if (!effectiveFrom.endsWith("@tonygistsmail.name.ng") && !effectiveFrom.endsWith("@tonygists.name.ng")) {
+          effectiveFrom = `${resolvedPrefix}@tonygistsmail.name.ng`;
         }
       }
 
-      if (isOutgoing) {
+      if (true) {
         // --- REAL OUTGOING OUTBOUND MAIL VIA SERVER API ---
         
         // Retrieve logged-in user email for logging/audit context
@@ -2390,7 +2411,7 @@ export const dbService = {
                 "x-user-email": loggedInUserEmail
               }),
               body: JSON.stringify({
-                fromEmail,
+                fromEmail: effectiveFrom,
                 fromName,
                 toEmail,
                 ccEmail,

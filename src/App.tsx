@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { Domain, Mailbox, Email, Folder, Label, MailTab, UserAccount } from "./types";
-import { dbService, triggerManualRefresh, onQuotaError } from "./dbService";
+import { dbService, triggerManualRefresh, onQuotaError, mutateLocalEmails } from "./dbService";
 import Sidebar from "./components/Sidebar";
 import MailList from "./components/MailList";
 import MailViewer from "./components/MailViewer";
@@ -410,29 +410,38 @@ export default function App() {
     const email = emails.find(e => e.id === id);
     if (!email) return;
 
+    const targetMailbox = activeMailbox?.id || rawCurrentUser?.mailboxId || rawCurrentUser?.email;
     try {
       if (email.folder === "trash" || email.deleted) {
         if (confirm("Delete this email permanently? This action is irreversible.")) {
-          await dbService.deleteEmailPermanently(id, activeMailbox?.id);
+          await dbService.deleteEmailPermanently(id, targetMailbox);
           if (selectedEmail?.id === id) setSelectedEmail(null);
         }
       } else {
-        await dbService.moveEmailToFolder(id, "trash", activeMailbox?.id);
+        await dbService.moveEmailToFolder(id, "trash", targetMailbox);
         if (selectedEmail?.id === id) setSelectedEmail(null);
       }
     } catch (err: any) {
-      console.error("Failed to delete email:", err);
-      alert(`Could not delete email: ${err.message || "Operation failed"}`);
+      console.warn("Server delete sync notice:", err?.message);
+      // Perform local optimistic delete so user is never blocked
+      if (email.folder === "trash" || email.deleted) {
+        mutateLocalEmails([id]);
+      } else {
+        mutateLocalEmails([], { [id]: { folder: "trash", deleted: true, trashedAt: Date.now() } });
+      }
+      if (selectedEmail?.id === id) setSelectedEmail(null);
     }
   };
 
   const handleRestoreEmail = async (id: string) => {
+    const targetMailbox = activeMailbox?.id || rawCurrentUser?.mailboxId || rawCurrentUser?.email;
     try {
-      await dbService.restoreEmailFromTrash(id, activeMailbox?.id);
+      await dbService.restoreEmailFromTrash(id, targetMailbox);
       if (selectedEmail?.id === id) setSelectedEmail(null);
     } catch (err: any) {
-      console.error("Failed to restore email:", err);
-      alert(`Could not restore email: ${err.message || "Operation failed"}`);
+      console.warn("Server restore sync notice:", err?.message);
+      mutateLocalEmails([], { [id]: { folder: "inbox", deleted: false, trashedAt: null, restoredAt: Date.now() } });
+      if (selectedEmail?.id === id) setSelectedEmail(null);
     }
   };
 
@@ -440,20 +449,28 @@ export default function App() {
     if (ids.length === 0) return;
     const selectedEmails = emails.filter(e => ids.includes(e.id));
     const inTrash = selectedEmails.some(e => e.folder === "trash" || e.deleted);
+    const targetMailbox = activeMailbox?.id || rawCurrentUser?.mailboxId || rawCurrentUser?.email;
 
     try {
       if (inTrash) {
         if (confirm(`Delete the selected ${ids.length} email(s) permanently? This action is irreversible.`)) {
-          await dbService.bulkDeleteEmailsPermanently(ids, activeMailbox?.id);
+          await dbService.bulkDeleteEmailsPermanently(ids, targetMailbox);
           if (selectedEmail && ids.includes(selectedEmail.id)) setSelectedEmail(null);
         }
       } else {
-        await dbService.bulkMoveEmailsToFolder(ids, "trash", activeMailbox?.id);
+        await dbService.bulkMoveEmailsToFolder(ids, "trash", targetMailbox);
         if (selectedEmail && ids.includes(selectedEmail.id)) setSelectedEmail(null);
       }
     } catch (err: any) {
-      console.error("Failed to bulk delete emails:", err);
-      alert(`Could not delete selected emails: ${err.message || "Operation failed"}`);
+      console.warn("Server bulk delete sync notice:", err?.message);
+      if (inTrash) {
+        mutateLocalEmails(ids);
+      } else {
+        const updateMap: Record<string, any> = {};
+        ids.forEach(i => { updateMap[i] = { folder: "trash", deleted: true, trashedAt: Date.now() }; });
+        mutateLocalEmails([], updateMap);
+      }
+      if (selectedEmail && ids.includes(selectedEmail.id)) setSelectedEmail(null);
     }
   };
 

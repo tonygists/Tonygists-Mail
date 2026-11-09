@@ -49,9 +49,17 @@ export default function Composer({
   onClose,
   onMailSent
 }: ComposerProps) {
-  const [fromMailbox, setFromMailbox] = useState<string>(
-    draftData?.from || activeMailbox?.id || ""
-  );
+  const [fromMailbox, setFromMailbox] = useState<string>(() => {
+    if (draftData?.from && (draftData.from.endsWith("@tonygistsmail.name.ng") || draftData.from.endsWith("@tonygists.name.ng"))) {
+      return draftData.from;
+    }
+    if (activeMailbox?.id && (activeMailbox.id.endsWith("@tonygistsmail.name.ng") || activeMailbox.id.endsWith("@tonygists.name.ng"))) {
+      return activeMailbox.id;
+    }
+    const hostedMb = mailboxes.find(m => m.id.endsWith("@tonygistsmail.name.ng") || m.id.endsWith("@tonygists.name.ng"));
+    if (hostedMb) return hostedMb.id;
+    return "tonygiststv@tonygistsmail.name.ng";
+  });
   const [recipients, setRecipients] = useState<string[]>(() => {
     if (draftData?.to) {
       return draftData.to.split(",")
@@ -650,11 +658,26 @@ export default function Composer({
                 onChange={(e) => setFromMailbox(e.target.value)}
                 className="flex-1 bg-transparent text-xs text-gray-800 font-semibold outline-none cursor-pointer"
               >
-                {mailboxes.map((mb) => (
-                  <option key={mb.id} value={mb.id}>
-                    {mb.name} &lt;{mb.id}&gt;
-                  </option>
-                ))}
+                {(() => {
+                  const hosted = mailboxes.filter(m => m.id.endsWith("@tonygistsmail.name.ng") || m.id.endsWith("@tonygists.name.ng"));
+                  if (hosted.length === 0) {
+                    return (
+                      <>
+                        <option value="tonygiststv@tonygistsmail.name.ng">
+                          Tony Gists &lt;tonygiststv@tonygistsmail.name.ng&gt;
+                        </option>
+                        <option value="tonygiststv@tonygists.name.ng">
+                          Tony Gists &lt;tonygiststv@tonygists.name.ng&gt;
+                        </option>
+                      </>
+                    );
+                  }
+                  return hosted.map((mb) => (
+                    <option key={mb.id} value={mb.id}>
+                      {mb.name} &lt;{mb.id}&gt;
+                    </option>
+                  ));
+                })()}
               </select>
             </div>
 

@@ -474,16 +474,20 @@ export async function analyzeDomainDns(domain: string) {
   // MX Analysis
   let mxStatus = "missing";
   let mxIssue = "";
-  const hasInboundSes = mxRecords.some(m => m.includes("inbound-smtp.eu-west-1.amazonaws.com"));
+  const hasInboundSes = mxRecords.some(m => 
+    m.includes("receive.forge.rmta.net") || 
+    m.includes("receive-euw1.forge.rmta.net") || 
+    m.includes("inbound-smtp.eu-west-1.amazonaws.com")
+  );
   const hasInvalidMx = mxRecords.some(m => m.includes("mx.tonygistsmail.name.ng") || m.includes("feedback.resend.dev"));
   if (hasInboundSes && !hasInvalidMx) {
     mxStatus = "verified";
   } else if (hasInboundSes && hasInvalidMx) {
     mxStatus = "warning";
-    mxIssue = "Has valid inbound-smtp record, but also has invalid/unreachable records (mx.tonygistsmail.name.ng or feedback.resend.dev) that cause external MTAs (Gmail/Yahoo) to bounce or delay incoming delivery. Remove the invalid MX records in Cloudflare DNS.";
+    mxIssue = "Has valid inbound-smtp/forge record, but also has invalid/unreachable records (mx.tonygistsmail.name.ng or feedback.resend.dev) that cause external MTAs (Gmail/Yahoo) to bounce or delay incoming delivery. Remove the invalid MX records in Cloudflare DNS.";
   } else if (mxRecords.length > 0) {
     mxStatus = "warning";
-    mxIssue = "Inbound MX does not point to inbound-smtp.eu-west-1.amazonaws.com. Set MX to inbound-smtp.eu-west-1.amazonaws.com with priority 10.";
+    mxIssue = "Inbound MX does not point to Resend Receiving (receive.forge.rmta.net or inbound-smtp.eu-west-1.amazonaws.com). Set MX to receive.forge.rmta.net with priority 10.";
   }
 
   // DMARC Analysis
@@ -607,7 +611,13 @@ export async function processInboundEmail(
     const rawTo = fetchedEmail?.to || rawData.to || [];
     const rawCc = fetchedEmail?.cc || rawData.cc || [];
     const rawBcc = fetchedEmail?.bcc || rawData.bcc || [];
-    const allRecipients = Array.from(new Set([...parseRecipientsList(rawTo), ...parseRecipientsList(rawCc), ...parseRecipientsList(rawBcc)]));
+    const rawReceivedFor = fetchedEmail?.received_for || rawData.received_for || [];
+    const allRecipients = Array.from(new Set([
+      ...parseRecipientsList(rawTo),
+      ...parseRecipientsList(rawCc),
+      ...parseRecipientsList(rawBcc),
+      ...parseRecipientsList(rawReceivedFor)
+    ]));
 
     if (allRecipients.length === 0) {
       console.warn("[INBOUND] No recipient found in payload");
@@ -657,7 +667,20 @@ export async function processInboundEmail(
     // Save isolated message for each target recipient mailbox
     for (const recipient of allRecipients) {
       const cleanRecipient = (recipient.includes("<") ? recipient.match(/<([^>]+)>/)?.[1] || recipient : recipient).trim().toLowerCase();
+      const recDomain = cleanRecipient.split("@")[1];
+      const isHosted = recDomain === "tonygistsmail.name.ng" || 
+                       recDomain === "tonygists.name.ng" || 
+                       recDomain?.endsWith(".tonygistsmail.name.ng") || 
+                       recDomain?.endsWith(".tonygists.name.ng") ||
+                       Boolean(inMemoryEdgeDb.mailboxes[cleanRecipient]);
+      if (!isHosted && allRecipients.length > 1) {
+        // Skip external CC/BCC addresses (e.g. gmail.com) so we don't create false local mailboxes
+        continue;
+      }
+
+      // Ensure mailbox isolation: recipient mailbox is strictly both owner and mailbox target
       const targetMailbox = cleanRecipient;
+      const resolvedOwnerId = cleanRecipient;
 
       // Deduplication check
       if (env.DB) {
@@ -704,6 +727,7 @@ export async function processInboundEmail(
         from,
         fromName: from.includes("<") ? from.split("<")[0].trim() : from,
         to: Array.isArray(rawTo) ? rawTo.join(", ") : String(rawTo),
+        ...(rawCc && (Array.isArray(rawCc) ? rawCc.length > 0 : String(rawCc).length > 0) ? { cc: Array.isArray(rawCc) ? rawCc.join(", ") : String(rawCc) } : {}),
         subject,
         body: bodyContent,
         html: htmlBody,
@@ -711,7 +735,7 @@ export async function processInboundEmail(
         timestamp: Date.now(),
         read: false,
         folder: "inbox",
-        ownerId: targetMailbox,
+        ownerId: resolvedOwnerId,
         mailboxId: targetMailbox,
         messageId: originalMessageId,
         resendMessageId: inboundResendEmailId,
@@ -737,7 +761,7 @@ export async function processInboundEmail(
             emailRecord.timestamp,
             0,
             'inbox',
-            targetMailbox,
+            resolvedOwnerId,
             targetMailbox,
             inboundResendEmailId,
             originalMessageId,

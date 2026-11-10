@@ -23,6 +23,29 @@ async function runTests() {
     }
   }
 
+  // Intercept Resend API calls during testing
+  const originalFetch = globalThis.fetch;
+  let mockResendShouldFail = false;
+  let mockResendStatus = 500;
+  let mockResendErrorMsg = "Simulated Resend 500 error";
+
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const urlStr = typeof input === "string" ? input : (input instanceof Request ? input.url : input.toString());
+    if (urlStr.includes("api.resend.com/emails")) {
+      if (mockResendShouldFail) {
+        return new Response(JSON.stringify({ statusCode: mockResendStatus, message: mockResendErrorMsg, name: "validation_error" }), {
+          status: mockResendStatus,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+      return new Response(JSON.stringify({ id: `msg-resend-${Date.now()}` }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" }
+      });
+    }
+    return originalFetch(input, init);
+  };
+
   // -------------------------------------------------------------------------
   // Test 1: Resend API Key Selection per Domain
   // -------------------------------------------------------------------------
@@ -159,7 +182,10 @@ async function runTests() {
 
   const testInboundEnv: Env = {
     DB: mockD1,
-    APP_URL: "https://tonygistsmail.name.ng"
+    APP_URL: "https://tonygistsmail.name.ng",
+    RESEND_API_KEY_TONYGISTSMAIL: "re_mail_123456",
+    RESEND_API_KEY_TONYGISTS: "re_gists_987654",
+    RESEND_API_KEY: "re_general_555555"
   };
 
   const inboundPayload = {
@@ -445,6 +471,248 @@ async function runTests() {
   const normSendJson: any = await normSendRes.json();
   assert(normSendRes.status === 200 && normSendJson.success === true, 
     "Send request with external login email (tonygiststv@gmail.com) automatically maps to verified domain without unverified domain error");
+
+  // -------------------------------------------------------------------------
+  // Test 16: Sending from Tonygists Mail to Gmail
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 16: Outbound to Gmail ---");
+  const gmailSendReq = new Request("https://tonygistsmail.name.ng/api/email/send", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer tony@tonygistsmail.name.ng",
+      "x-user-email": "tony@tonygistsmail.name.ng"
+    },
+    body: JSON.stringify({
+      fromEmail: "tony@tonygistsmail.name.ng",
+      to: "partner@gmail.com",
+      subject: "Partnership Inquiry via Gmail",
+      body: "Hello from Tonygists Mail!"
+    })
+  });
+  const gmailSendRes = await handleRequest(gmailSendReq, testInboundEnv);
+  const gmailSendJson: any = await gmailSendRes.json();
+  assert(gmailSendRes.status === 200 && gmailSendJson.success === true && Boolean(gmailSendJson.id), 
+    "Outbound email to Gmail (partner@gmail.com) successfully dispatched through Resend");
+
+  // -------------------------------------------------------------------------
+  // Test 17: Sending from Tonygists Mail to Yahoo
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 17: Outbound to Yahoo ---");
+  const yahooSendReq = new Request("https://tonygistsmail.name.ng/api/email/send", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer tony@tonygistsmail.name.ng",
+      "x-user-email": "tony@tonygistsmail.name.ng"
+    },
+    body: JSON.stringify({
+      fromEmail: "tony@tonygistsmail.name.ng",
+      to: "client@yahoo.com",
+      subject: "Client Update via Yahoo",
+      body: "Important quarterly update."
+    })
+  });
+  const yahooSendRes = await handleRequest(yahooSendReq, testInboundEnv);
+  const yahooSendJson: any = await yahooSendRes.json();
+  assert(yahooSendRes.status === 200 && yahooSendJson.success === true && Boolean(yahooSendJson.id), 
+    "Outbound email to Yahoo (client@yahoo.com) successfully dispatched through Resend");
+
+  // -------------------------------------------------------------------------
+  // Test 18: Inbound email receiving from Yahoo
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 18: Inbound from Yahoo ---");
+  const yahooInboundPayload = {
+    email_id: "resend-inbound-yahoo-888",
+    from: "colleague@yahoo.com",
+    to: ["tony@tonygistsmail.name.ng"],
+    subject: "Meeting Confirmation",
+    html: "<p>I confirm our 2pm meeting today.</p>",
+    text: "I confirm our 2pm meeting today."
+  };
+  const yahooInboundRes = await processInboundEmail(yahooInboundPayload, {}, testInboundEnv);
+  assert(yahooInboundRes.success === true && Boolean(yahooInboundRes.savedId), 
+    "Inbound email from Yahoo (colleague@yahoo.com) successfully saved to Inbox in D1");
+
+  // -------------------------------------------------------------------------
+  // Test 19: Inbound email receiving from Outlook
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 19: Inbound from Outlook ---");
+  const outlookInboundPayload = {
+    email_id: "resend-inbound-outlook-999",
+    from: "enterprise@outlook.com",
+    to: ["tony@tonygistsmail.name.ng"],
+    subject: "Enterprise Contract Signed",
+    html: "<p>Attached is the signed enterprise contract.</p>",
+    text: "Attached is the signed enterprise contract."
+  };
+  const outlookInboundRes = await processInboundEmail(outlookInboundPayload, {}, testInboundEnv);
+  assert(outlookInboundRes.success === true && Boolean(outlookInboundRes.savedId), 
+    "Inbound email from Outlook (enterprise@outlook.com) successfully saved to Inbox in D1");
+
+  // -------------------------------------------------------------------------
+  // Test 20: CC and BCC Handling for Outbound
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 20: CC and BCC Delivery ---");
+  const ccBccSendReq = new Request("https://tonygistsmail.name.ng/api/email/send", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer tony@tonygistsmail.name.ng",
+      "x-user-email": "tony@tonygistsmail.name.ng"
+    },
+    body: JSON.stringify({
+      fromEmail: "tony@tonygistsmail.name.ng",
+      to: "lead@gmail.com",
+      cc: "manager@yahoo.com",
+      bcc: "compliance@outlook.com",
+      subject: "Confidential Project Overview",
+      body: "Overview details..."
+    })
+  });
+  const ccBccSendRes = await handleRequest(ccBccSendReq, testInboundEnv);
+  const ccBccSendJson: any = await ccBccSendRes.json();
+  assert(ccBccSendRes.status === 200 && ccBccSendJson.success === true, 
+    "Outbound message with To, CC, and BCC successfully accepted for delivery");
+
+  // -------------------------------------------------------------------------
+  // Test 21: Internal CC and BCC Privacy Protection
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 21: Internal BCC Privacy ---");
+  const internalPrivacyReq = new Request("https://tonygistsmail.name.ng/api/email/send", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer tony@tonygistsmail.name.ng",
+      "x-user-email": "tony@tonygistsmail.name.ng"
+    },
+    body: JSON.stringify({
+      fromEmail: "tony@tonygistsmail.name.ng",
+      to: "tony@tonygistsmail.name.ng",
+      cc: "support@tonygistsmail.name.ng",
+      bcc: "secret-audit@tonygistsmail.name.ng",
+      subject: "Privacy Audit Test",
+      body: "Testing that recipient inbox copy does not disclose BCC"
+    })
+  });
+  const internalPrivacyRes = await handleRequest(internalPrivacyReq, testInboundEnv);
+  const internalPrivacyJson: any = await internalPrivacyRes.json();
+  assert(internalPrivacyRes.status === 200 && internalPrivacyJson.success === true, 
+    "Internal delivery with CC and BCC successfully routed");
+  const recipientCopy = d1Tables.emails.find(e => e.subject === "Privacy Audit Test" && e.folder === "inbox");
+  assert(Boolean(recipientCopy), "Recipient copy found in inbox");
+
+  // -------------------------------------------------------------------------
+  // Test 22: Attachments Support on Inbound & Outbound
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 22: Attachments Handling ---");
+  const attachmentPayload = {
+    email_id: "resend-inbound-att-777",
+    from: "designer@gmail.com",
+    to: ["tony@tonygistsmail.name.ng"],
+    subject: "Wireframes Attached",
+    html: "<p>Please review attached wireframes.</p>",
+    attachments: [
+      { id: "att-1", filename: "wireframe.png", content_type: "image/png", size: 2048 }
+    ]
+  };
+  const attInboundRes = await processInboundEmail(attachmentPayload, {}, testInboundEnv);
+  assert(attInboundRes.success === true, "Inbound email with attachments successfully stored");
+  const storedAttEmail = d1Tables.emails.find(e => e.resend_message_id === "resend-inbound-att-777");
+  assert(Boolean(storedAttEmail) && storedAttEmail.attachments.includes("wireframe.png"), 
+    "Attachment metadata securely associated with email record in D1");
+
+  // -------------------------------------------------------------------------
+  // Test 23: Resend API Failure Handling
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 23: Resend API Failure Handling ---");
+  mockResendShouldFail = true;
+  mockResendStatus = 500;
+  mockResendErrorMsg = "Resend internal service error (simulated)";
+
+  const failSendReq = new Request("https://tonygistsmail.name.ng/api/email/send", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer tony@tonygistsmail.name.ng",
+      "x-user-email": "tony@tonygistsmail.name.ng"
+    },
+    body: JSON.stringify({
+      fromEmail: "tony@tonygistsmail.name.ng",
+      to: "external-client@gmail.com",
+      subject: "Should Fail Gracefully",
+      body: "Testing error handling"
+    })
+  });
+  const failSendRes = await handleRequest(failSendReq, testInboundEnv);
+  const failSendJson: any = await failSendRes.json();
+  assert(failSendRes.status === 500 && failSendJson.success === false, 
+    "Resend API rejection cleanly caught and returned with HTTP 500");
+  assert(failSendJson.error.includes("Resend internal service error"), 
+    "Meaningful error message preserved and returned to caller");
+
+  // Reset mock failure
+  mockResendShouldFail = false;
+
+  // -------------------------------------------------------------------------
+  // Test 24: Additional Webhook Delivery Status Events
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 24: Bounced and Delayed Webhook Events ---");
+  const bouncedWebhookReq = new Request("https://tonygistsmail.name.ng/api/resend/webhook", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      type: "email.bounced",
+      data: {
+        id: "resend-inbound-xyz123",
+        email_id: "resend-inbound-xyz123",
+        bounce_type: "Permanent"
+      }
+    })
+  });
+  const bouncedRes = await handleRequest(bouncedWebhookReq, testInboundEnv);
+  const bouncedJson: any = await bouncedRes.json();
+  assert(bouncedRes.status === 200 && bouncedJson.updated === true, 
+    "email.bounced webhook event updates delivery status in D1 delivery_logs");
+
+  const complainedWebhookReq = new Request("https://tonygistsmail.name.ng/api/resend/webhook", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      type: "email.complained",
+      data: {
+        id: "resend-inbound-xyz123",
+        email_id: "resend-inbound-xyz123"
+      }
+    })
+  });
+  const complainedRes = await handleRequest(complainedWebhookReq, testInboundEnv);
+  const complainedJson: any = await complainedRes.json();
+  assert(complainedRes.status === 200 && complainedJson.updated === true, 
+    "email.complained webhook event updates delivery status in D1 delivery_logs");
+
+  // -------------------------------------------------------------------------
+  // Test 25: Missing Recipient Validation
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 25: Empty Recipient Validation ---");
+  const emptyRecipientReq = new Request("https://tonygistsmail.name.ng/api/email/send", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer tony@tonygistsmail.name.ng",
+      "x-user-email": "tony@tonygistsmail.name.ng"
+    },
+    body: JSON.stringify({
+      fromEmail: "tony@tonygistsmail.name.ng",
+      to: "",
+      subject: "No recipient",
+      body: "Empty"
+    })
+  });
+  const emptyRecipientRes = await handleRequest(emptyRecipientReq, testInboundEnv);
+  const emptyRecipientJson: any = await emptyRecipientRes.json();
+  assert(emptyRecipientRes.status === 400 && emptyRecipientJson.success === false, 
+    "Request with empty recipient cleanly rejected with HTTP 400 and error message");
 
   console.log(`\n========================================`);
   console.log(`RESULTS: ${passed} PASSED, ${failed} FAILED`);

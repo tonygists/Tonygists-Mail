@@ -24,6 +24,12 @@ database_id = "65d8f7cf-2503-4521-bb47-9320b1cf4c15"
 binding = "ATTACHMENTS_BUCKET"
 bucket_name = "tonygists-mail-attachments"
 
+# Cloudflare KV binding for session tokens
+[[kv_namespaces]]
+binding = "MAIL_KV"
+id = "tonygists-mail-kv"
+
 [observability]
 enabled = true
+
 

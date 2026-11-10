@@ -1638,9 +1638,21 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         return jsonResponse({ success: false, error: "Missing recipient (to address required)" }, 400);
       }
 
+      const PUBLIC_CONSUMER_DOMAINS = new Set([
+        "gmail.com", "googlemail.com", "yahoo.com", "ymail.com", "outlook.com",
+        "hotmail.com", "live.com", "msn.com", "icloud.com", "me.com", "mac.com",
+        "aol.com", "proton.me", "protonmail.com", "zoho.com", "mail.com"
+      ]);
+
       const isDomainHosted = (emailAddr: string): boolean => {
-        const domain = emailAddr.split("@")[1]?.toLowerCase();
-        return domain === "tonygistsmail.name.ng" || domain === "tonygists.name.ng" || Boolean(inMemoryEdgeDb.mailboxes[emailAddr]);
+        const clean = (emailAddr || "").trim().toLowerCase();
+        const domain = clean.includes("@") ? clean.split("@")[1].trim() : "";
+        if (!domain || PUBLIC_CONSUMER_DOMAINS.has(domain)) return false;
+        return domain === "tonygistsmail.name.ng" || 
+               domain === "tonygists.name.ng" || 
+               domain.endsWith(".tonygistsmail.name.ng") || 
+               domain.endsWith(".tonygists.name.ng") ||
+               (Boolean(inMemoryEdgeDb.mailboxes[emailAddr]) && !PUBLIC_CONSUMER_DOMAINS.has(domain));
       };
 
       const internalRecipients = allRecipients.filter(isDomainHosted);

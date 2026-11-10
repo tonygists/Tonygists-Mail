@@ -4749,10 +4749,17 @@ async function handleSendMail(req: express.Request, res: express.Response) {
       console.error("[LOCAL ROUTING] Error fetching domains:", domainsErr);
     }
 
+    const PUBLIC_CONSUMER_DOMAINS = new Set([
+      "gmail.com", "googlemail.com", "yahoo.com", "ymail.com", "outlook.com",
+      "hotmail.com", "live.com", "msn.com", "icloud.com", "me.com", "mac.com",
+      "aol.com", "proton.me", "protonmail.com", "zoho.com", "mail.com"
+    ]);
+
     const isDomainHosted = (emailAddress: string): boolean => {
       const parts = emailAddress.split("@");
       if (parts.length !== 2) return false;
       const domain = parts[1].trim().toLowerCase();
+      if (!domain || PUBLIC_CONSUMER_DOMAINS.has(domain)) return false;
       if (domain === "tonygists.name.ng" || 
           domain === "tonygistsmail.name.ng" || 
           domain.endsWith(".tonygists.name.ng") ||

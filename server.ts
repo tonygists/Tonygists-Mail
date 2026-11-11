@@ -5120,7 +5120,15 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
       
       const mbId = toSafeString(data.mailboxId);
       const ownerId = toSafeString(data.ownerId);
-      const isOwner = mbId === cleanUserEmail || ownerId === cleanUserEmail;
+      const toField = toSafeString(data.to);
+      const fromField = toSafeString(data.from);
+      const userPrefix = cleanUserEmail.split("@")[0];
+
+      const isOwner = mbId === cleanUserEmail || 
+                      ownerId === cleanUserEmail || 
+                      mbId.startsWith(userPrefix + "@") ||
+                      toField.includes(cleanUserEmail) ||
+                      fromField.includes(cleanUserEmail);
                           
       if (isOwner) {
         emails.push({

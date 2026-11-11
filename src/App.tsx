@@ -181,6 +181,7 @@ export default function App() {
   const [quotaError, setQuotaError] = useState<boolean>(false);
   const [dismissedQuotaError, setDismissedQuotaError] = useState<boolean>(false);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [isLoadingEmails, setIsLoadingEmails] = useState<boolean>(true);
 
   // Filtering states
   const [currentFolder, setCurrentFolder] = useState<string>("inbox");
@@ -362,17 +363,24 @@ export default function App() {
   // --- Active Mailbox specific subscription listener with dynamic pagination ---
   useEffect(() => {
     if (!activeMailbox) return;
+    setIsLoadingEmails(true);
 
     const unsubEmails = dbService.subscribeEmails(
       activeMailbox.id,
       (data) => {
         setEmails(data);
+        setIsLoadingEmails(false);
       },
       currentFolder,
       emailLimit
     );
 
+    const timer = setTimeout(() => {
+      setIsLoadingEmails(false);
+    }, 1000);
+
     return () => {
+      clearTimeout(timer);
       unsubEmails();
       setEmails([]);
     };
@@ -1218,6 +1226,7 @@ export default function App() {
                 hasMore={emails.length === emailLimit}
                 onManualRefresh={handleManualRefresh}
                 isRefreshing={isRefreshing}
+                isLoading={isLoadingEmails}
               />
             </div>
 

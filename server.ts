@@ -5377,54 +5377,8 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
 
     const targetFolder = (req.params.folderName || "inbox").trim().toLowerCase();
 
-    const emailsRef = collection(db, "emails");
-    const snapshot = await getDocs(emailsRef);
     let emails: any[] = [];
 
-    snapshot.forEach(docSnap => {
-      const data = docSnap.data();
-      const f = (data.folder || "inbox").trim().toLowerCase();
-      const docId = docSnap.id;
-      const messageId = data.messageId || "";
-      const resendId = data.resendMessageId || "";
-      
-      // Permanently deleted emails in deleted_emails tombstone are never shown in any folder
-      if (
-        isEmailDeletedTombstone(docId, requestedMailbox) ||
-        isEmailDeletedTombstone(docId, cleanUserEmail) ||
-        isEmailDeletedSqlite(docId, requestedMailbox) ||
-        isEmailDeletedSqlite(docId, cleanUserEmail) ||
-        (messageId && (isEmailDeletedTombstone(messageId, requestedMailbox) || isEmailDeletedTombstone(messageId, cleanUserEmail) || isEmailDeletedSqlite(messageId, requestedMailbox) || isEmailDeletedSqlite(messageId, cleanUserEmail))) ||
-        (resendId && (isEmailDeletedTombstone(resendId, requestedMailbox) || isEmailDeletedTombstone(resendId, cleanUserEmail) || isEmailDeletedSqlite(resendId, requestedMailbox) || isEmailDeletedSqlite(resendId, cleanUserEmail)))
-      ) {
-        return;
-      }
-
-      if (targetFolder === "starred") {
-        if (!data.starred || f === "trash" || data.deleted === true || data.trashedAt) return;
-      } else if (targetFolder === "flagged") {
-        if (!data.flagged || f === "trash" || data.deleted === true || data.trashedAt) return;
-      } else if (targetFolder === "trash") {
-        // Trash folder shows all items marked as trash or deleted
-        if (f !== "trash" && data.deleted !== true && !data.trashedAt) return;
-      } else {
-        // Non-trash folders: strictly exclude items marked as trash or deleted
-        if (f !== targetFolder || f === "trash" || data.deleted === true || data.trashedAt) return;
-      }
-
-      const mbId = toSafeString(data.mailboxId);
-      const ownerId = toSafeString(data.ownerId);
-      const isMatch = mbId === requestedMailbox || ownerId === requestedMailbox || mbId === cleanUserEmail || ownerId === cleanUserEmail;
-
-      if (isMatch) {
-        emails.push({
-          id: docSnap.id,
-          ...data,
-          read: typeof data.read === "boolean" ? data.read : (typeof data.isRead === "boolean" ? data.isRead : false),
-          folder: f
-        });
-      }
-    });
 
     try {
       const sqliteFolderEmails = getEmailsByFolder(targetFolder, requestedMailbox);

@@ -88,6 +88,100 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+export async function sendLoginNotificationEmail(user: any, req: Request) {
+  const ip = (req.headers["x-forwarded-for"] as string || "").split(",")[0].trim() || req.socket?.remoteAddress || "127.0.0.1";
+  const userAgent = req.headers["user-agent"] || "Unknown Device";
+  const alertId = `login-alert-${Date.now()}`;
+  const userName = user.name || user.full_name || user.email?.split("@")[0] || 'Workplace User';
+  const userEmail = user.email;
+
+  const emailHtml = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; padding: 24px; color: #1e293b; max-width: 560px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05); border-top: 5px solid #ffa800;">
+      <div style="text-align: center; margin-bottom: 24px;">
+        <h2 style="color: #0f172a; margin: 0 0 8px 0; font-size: 20px; font-weight: 800; letter-spacing: -0.5px;">New Sign-In Detected</h2>
+        <p style="margin: 0; font-size: 13px; color: #64748b;">Security Notification</p>
+      </div>
+      
+      <p style="font-size: 14px; line-height: 1.6; color: #334155; margin-top: 0;">Hello <strong>${userName}</strong>,</p>
+      <p style="font-size: 14px; line-height: 1.6; color: #475569;">A new sign-in was successfully completed on your TonyGists Mail Workplace account.</p>
+      
+      <div style="background-color: #f8fafc; border: 1px solid #f1f5f9; border-radius: 12px; padding: 16px; margin: 24px 0;">
+        <table style="width: 100%; border-collapse: collapse; font-size: 13px; color: #334155;">
+          <tr>
+            <td style="padding: 6px 0; font-weight: 700; color: #64748b; width: 110px; vertical-align: top;">Account:</td>
+            <td style="padding: 6px 0; font-weight: 600; color: #0f172a; word-break: break-all;">${userEmail}</td>
+          </tr>
+          <tr>
+            <td style="padding: 6px 0; font-weight: 700; color: #64748b; vertical-align: top;">Time (UTC):</td>
+            <td style="padding: 6px 0; font-weight: 600; color: #0f172a;">${new Date().toUTCString()}</td>
+          </tr>
+          <tr>
+            <td style="padding: 6px 0; font-weight: 700; color: #64748b; vertical-align: top;">IP Address:</td>
+            <td style="padding: 6px 0; font-weight: 600; color: #0f172a; font-family: monospace;">${ip}</td>
+          </tr>
+          <tr>
+            <td style="padding: 6px 0; font-weight: 700; color: #64748b; vertical-align: top;">Browser/Device:</td>
+            <td style="padding: 6px 0; font-weight: 600; color: #0f172a; font-size: 12px; line-height: 1.4;">${userAgent}</td>
+          </tr>
+        </table>
+      </div>
+      
+      <p style="font-size: 13px; line-height: 1.6; color: #64748b; margin-bottom: 24px;">If this was you, no action is required. If you do not recognize this sign-in activity, please change your password immediately in your account settings to secure your workspace.</p>
+      
+      <div style="border-top: 1px solid #f1f5f9; padding-top: 16px; text-align: center;">
+        <p style="font-size: 11px; color: #94a3b8; margin: 0;">&copy; 2026 TonyGists Mail Workplace. All rights reserved.</p>
+        <p style="font-size: 10px; color: #cbd5e1; margin: 4px 0 0 0;">This is an automated system security alert. Please do not reply directly to this message.</p>
+      </div>
+    </div>
+  `;
+
+  const mailboxId = user.mailbox_id || user.mailboxId || user.email;
+  try {
+    saveEmail({
+      id: alertId,
+      from_addr: "security@tonygistsmail.name.ng",
+      from_name: "TonyGists Security Team",
+      to_addr: mailboxId,
+      subject: "Security Alert: New Sign-In Detected",
+      body: emailHtml,
+      timestamp: Date.now(),
+      read: 0,
+      starred: 0,
+      flagged: 0,
+      folder: "inbox",
+      ownerId: mailboxId,
+      mailboxId: mailboxId
+    });
+    console.log(`[AUTH] Saved login security alert to internal mailbox ${mailboxId}`);
+  } catch (saveErr) {
+    console.error("[AUTH] Error saving login alert to local email table:", saveErr);
+  }
+
+  const apiKey = process.env.RESEND_API_KEY_TONYGISTSMAIL || process.env.RESEND_API_KEY;
+  if (apiKey && userEmail && userEmail.includes("@")) {
+    try {
+      fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${apiKey}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          from: "TonyGists Security Team <security@tonygistsmail.name.ng>",
+          to: userEmail,
+          subject: "Security Alert: New Sign-In Detected on TonyGists Mail",
+          html: emailHtml
+        })
+      }).then(async (resp) => {
+        if (!resp.ok) {
+          const errText = await resp.text();
+          console.warn(`[AUTH] Resend sign-in notification warning: ${errText}`);
+        }
+      }).catch(() => {});
+    } catch (e) {}
+  }
+}
+
 // Register user
 export async function registerUserHandler(req: Request, res: Response) {
   try {
@@ -120,6 +214,7 @@ export async function registerUserHandler(req: Request, res: Response) {
       const updatedUser = sanitizeUser(findUserById(existing.id));
       const token = createSession(existing.id, cleanEmail);
       res.cookie(COOKIE_NAME, token, COOKIE_OPTIONS);
+      await sendLoginNotificationEmail(updatedUser, req);
       return res.json({ success: true, token, user: updatedUser });
     }
 
@@ -200,6 +295,8 @@ export async function registerUserHandler(req: Request, res: Response) {
       targetEmail: cleanEmail
     });
 
+    await sendLoginNotificationEmail(created, req);
+
     // Issue session
     const token = createSession(created.id, cleanEmail);
     res.cookie(COOKIE_NAME, token, COOKIE_OPTIONS);
@@ -250,113 +347,7 @@ export async function loginUserHandler(req: Request, res: Response) {
     updateUser(user.id, { last_login: Date.now() });
     addActivity(cleanEmail, "Logged In", `${user.name || cleanEmail} authenticated successfully.`);
 
-    // Send security login alert email
-    const ip = (req.headers["x-forwarded-for"] as string || "").split(",")[0].trim() || req.socket.remoteAddress || "127.0.0.1";
-    const userAgent = req.headers["user-agent"] || "Unknown Device";
-    const alertId = `login-alert-${Date.now()}`;
-    
-    const emailHtml = `
-      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; padding: 24px; color: #1e293b; max-width: 560px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05); border-top: 5px solid #ffa800;">
-        <div style="text-align: center; margin-bottom: 24px;">
-          <h2 style="color: #0f172a; margin: 0 0 8px 0; font-size: 20px; font-weight: 800; letter-spacing: -0.5px;">New Sign-In Detected</h2>
-          <p style="margin: 0; font-size: 13px; color: #64748b;">Security Notification</p>
-        </div>
-        
-        <p style="font-size: 14px; line-height: 1.6; color: #334155; margin-top: 0;">Hello <strong>${user.name || user.full_name || 'Workplace User'}</strong>,</p>
-        <p style="font-size: 14px; line-height: 1.6; color: #475569;">A new sign-in was successfully completed on your TonyGists Mail Workplace account.</p>
-        
-        <div style="background-color: #f8fafc; border: 1px solid #f1f5f9; border-radius: 12px; padding: 16px; margin: 24px 0;">
-          <table style="width: 100%; border-collapse: collapse; font-size: 13px; color: #334155;">
-            <tr>
-              <td style="padding: 6px 0; font-weight: 700; color: #64748b; width: 110px; vertical-align: top;">Account:</td>
-              <td style="padding: 6px 0; font-weight: 600; color: #0f172a; word-break: break-all;">${user.email}</td>
-            </tr>
-            <tr>
-              <td style="padding: 6px 0; font-weight: 700; color: #64748b; vertical-align: top;">Time (UTC):</td>
-              <td style="padding: 6px 0; font-weight: 600; color: #0f172a;">${new Date().toUTCString()}</td>
-            </tr>
-            <tr>
-              <td style="padding: 6px 0; font-weight: 700; color: #64748b; vertical-align: top;">IP Address:</td>
-              <td style="padding: 6px 0; font-weight: 600; color: #0f172a; font-family: monospace;">${ip}</td>
-            </tr>
-            <tr>
-              <td style="padding: 6px 0; font-weight: 700; color: #64748b; vertical-align: top;">Browser/Device:</td>
-              <td style="padding: 6px 0; font-weight: 600; color: #0f172a; font-size: 12px; line-height: 1.4;">${userAgent}</td>
-            </tr>
-          </table>
-        </div>
-        
-        <p style="font-size: 13px; line-height: 1.6; color: #64748b; margin-bottom: 24px;">If this was you, no action is required. If you do not recognize this sign-in activity, please change your password immediately in your account settings to secure your workspace.</p>
-        
-        <div style="border-top: 1px solid #f1f5f9; padding-top: 16px; text-align: center;">
-          <p style="font-size: 11px; color: #94a3b8; margin: 0;">&copy; 2026 TonyGists Mail Workplace. All rights reserved.</p>
-          <p style="font-size: 10px; color: #cbd5e1; margin: 4px 0 0 0;">This is an automated system security alert. Please do not reply directly to this message.</p>
-        </div>
-      </div>
-    `;
-
-    // 1. Deliver to internal mailbox if available
-    const mailboxId = user.mailbox_id || user.email;
-    try {
-      saveEmail({
-        id: alertId,
-        from_addr: "security@tonygistsmail.name.ng",
-        from_name: "TonyGists Security Team",
-        to_addr: mailboxId,
-        subject: "Security Alert: New Sign-In Detected",
-        body: emailHtml,
-        timestamp: Date.now(),
-        read: 0,
-        starred: 0,
-        flagged: 0,
-        folder: "inbox",
-        ownerId: mailboxId,
-        mailboxId: mailboxId
-      });
-      console.log(`[AUTH] Saved login security alert to internal mailbox ${mailboxId}`);
-    } catch (saveErr) {
-      console.error("[AUTH] Error saving login alert to local email table:", saveErr);
-    }
-
-    // 2. Dispatch real external email to registered user's email via Resend if API key is present
-    const apiKey = process.env.RESEND_API_KEY_TONYGISTSMAIL || process.env.RESEND_API_KEY;
-    if (apiKey) {
-      fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${apiKey}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          from: "TonyGists Security Team <security@tonygistsmail.name.ng>",
-          to: user.email,
-          subject: "Security Alert: New Sign-In Detected on TonyGists Mail",
-          html: emailHtml
-        })
-      }).then(async (resp) => {
-        if (resp.ok) {
-          console.log(`[AUTH] Sent external sign-in notification to ${user.email}`);
-        } else {
-          const errText = await resp.text();
-          console.warn(`[AUTH] Primary Resend send failed, attempting fallback to onboarding@resend.dev... Error: ${errText}`);
-          fetch("https://api.resend.com/emails", {
-            method: "POST",
-            headers: {
-              "Authorization": `Bearer ${apiKey}`,
-              "Content-Type": "application/json"
-            },
-            body: JSON.stringify({
-              from: "TonyGists Security Team <onboarding@resend.dev>",
-              to: user.email,
-              subject: "Security Alert: New Sign-In Detected on TonyGists Mail",
-              html: emailHtml
-            })
-          }).catch(() => {});
-        }
-      }).catch(err => {
-        console.error("[AUTH] Failed to dispatch login alert via Resend:", err);
-      });
-    }
+    await sendLoginNotificationEmail(user, req);
 
     const token = createSession(user.id, cleanEmail);
     res.cookie(COOKIE_NAME, token, COOKIE_OPTIONS);

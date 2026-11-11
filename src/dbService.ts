@@ -191,8 +191,8 @@ export function purgeLocalCachesForEmails(ids: string[], targetFolder?: string) 
   if (typeof window === "undefined" || !window.localStorage) return;
   try {
     const targetSet = new Set(ids.map(id => String(id).trim().toLowerCase()));
-    const allKeys = Object.keys(localStorage);
-    for (const key of allKeys) {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
       if (key && (key.startsWith("tg_mail_emails") || key === "tg_mail_emails")) {
         try {
           const raw = localStorage.getItem(key);
@@ -227,38 +227,6 @@ export function purgeLocalCachesForEmails(ids: string[], targetFolder?: string) 
         } catch (e) {}
       }
     }
-
-    // Also update tg_store_emails (used by firebase_mock_db)
-    try {
-      const storeRaw = localStorage.getItem("tg_store_emails");
-      if (storeRaw) {
-        const store = JSON.parse(storeRaw);
-        if (store && typeof store === "object") {
-          let storeChanged = false;
-          for (const [id, e] of Object.entries(store)) {
-            const eid = String((e as any)?.id || id).trim().toLowerCase();
-            const mid = String((e as any)?.messageId || "").trim().toLowerCase();
-            const rid = String((e as any)?.resendMessageId || "").trim().toLowerCase();
-            if (targetSet.has(eid) || (mid && targetSet.has(mid)) || (rid && targetSet.has(rid))) {
-              storeChanged = true;
-              if (targetFolder) {
-                store[id] = {
-                  ...(e as any),
-                  folder: targetFolder,
-                  deleted: targetFolder === "trash",
-                  trashedAt: targetFolder === "trash" ? ((e as any).trashedAt || Date.now()) : null
-                };
-              } else {
-                delete store[id];
-              }
-            }
-          }
-          if (storeChanged) {
-            localStorage.setItem("tg_store_emails", JSON.stringify(store));
-          }
-        }
-      }
-    } catch (e) {}
   } catch (e) {}
 }
 
@@ -266,44 +234,12 @@ export function mutateLocalEmails(deletedIds: string[] = [], updatesMap?: Record
   if (typeof window !== "undefined") {
     fetch("/api/mail/mutate", {
       method: "POST",
-      headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${localStorage.getItem("tg_session_token") || ""}`
+      },
       body: JSON.stringify({ deletedIds, updatesMap, addedItems })
     }).catch(err => console.warn("Failed to sync local mutation with server:", err));
-
-    // Update tg_store_emails (firebase_mock_db cache)
-    try {
-      const storeRaw = localStorage.getItem("tg_store_emails");
-      if (storeRaw) {
-        const store = JSON.parse(storeRaw);
-        if (store && typeof store === "object") {
-          let storeChanged = false;
-          if (deletedIds.length > 0) {
-            const delSet = new Set(deletedIds.map(d => String(d).trim().toLowerCase()));
-            for (const [sId, item] of Object.entries(store)) {
-              const eid = String((item as any)?.id || sId).trim().toLowerCase();
-              if (delSet.has(eid)) {
-                delete store[sId];
-                storeChanged = true;
-              }
-            }
-          }
-          if (updatesMap) {
-            for (const [uId, up] of Object.entries(updatesMap)) {
-              const lowerUId = String(uId).toLowerCase().trim();
-              for (const [sId, item] of Object.entries(store)) {
-                if (sId.toLowerCase() === lowerUId || String((item as any)?.id).toLowerCase() === lowerUId) {
-                  store[sId] = { ...(item as any), ...up };
-                  storeChanged = true;
-                }
-              }
-            }
-          }
-          if (storeChanged) {
-            localStorage.setItem("tg_store_emails", JSON.stringify(store));
-          }
-        }
-      }
-    } catch (e) {}
   }
 
   const delSet = new Set(deletedIds.map(d => String(d).trim().toLowerCase()));
@@ -324,14 +260,9 @@ export function mutateLocalEmails(deletedIds: string[] = [], updatesMap?: Record
           });
         }
         if (updatesMap) {
-          const lowerUpdates = new Map<string, any>();
-          Object.entries(updatesMap).forEach(([k, v]) => lowerUpdates.set(String(k).trim().toLowerCase(), v));
           newData = newData.map(e => {
             if (!e) return e;
-            const eid = String(e.id || "").trim().toLowerCase();
-            const mid = String(e.messageId || "").trim().toLowerCase();
-            const rid = String(e.resendMessageId || "").trim().toLowerCase();
-            const match = updatesMap[e.id] || lowerUpdates.get(eid) || (mid && lowerUpdates.get(mid)) || (rid && lowerUpdates.get(rid));
+            const match = updatesMap[e.id] || (e.messageId && updatesMap[e.messageId]) || (e.resendMessageId && updatesMap[e.resendMessageId]);
             return match ? { ...e, ...match } : e;
           });
         }
@@ -2091,69 +2022,88 @@ export const dbService = {
   subscribeEmails(mailboxId: string, onUpdate: (emails: Email[]) => void, folderName: string = "inbox", limitCount: number = 20, realtime: boolean = false) {
     const cleanMailboxId = mailboxId.trim().toLowerCase();
     const cleanFolder = folderName.trim().toLowerCase();
+
     const mailboxIdsToQuery = [cleanMailboxId];
+
+    let q;
+    let fallbackQ;
+    if (cleanFolder === "starred") {
+      q = query(
+        collection(db, EMAILS_COL),
+        where("mailboxId", "in", mailboxIdsToQuery),
+        where("starred", "==", true),
+        orderBy("timestamp", "desc"),
+        limit(limitCount)
+      );
+      fallbackQ = query(
+        collection(db, EMAILS_COL),
+        where("mailboxId", "in", mailboxIdsToQuery),
+        where("starred", "==", true),
+        limit(limitCount)
+      );
+    } else if (cleanFolder === "flagged") {
+      q = query(
+        collection(db, EMAILS_COL),
+        where("mailboxId", "in", mailboxIdsToQuery),
+        where("flagged", "==", true),
+        orderBy("timestamp", "desc"),
+        limit(limitCount)
+      );
+      fallbackQ = query(
+        collection(db, EMAILS_COL),
+        where("mailboxId", "in", mailboxIdsToQuery),
+        where("flagged", "==", true),
+        limit(limitCount)
+      );
+    } else {
+      q = query(
+        collection(db, EMAILS_COL),
+        where("mailboxId", "in", mailboxIdsToQuery),
+        where("folder", "==", cleanFolder),
+        orderBy("timestamp", "desc"),
+        limit(limitCount)
+      );
+      fallbackQ = query(
+        collection(db, EMAILS_COL),
+        where("mailboxId", "in", mailboxIdsToQuery),
+        where("folder", "==", cleanFolder),
+        limit(limitCount)
+      );
+    }
 
     let latestApiEmails: Email[] = [];
     let latestFirestoreEmails: Email[] = [];
     let initialCachedEmails: Email[] = [];
     let hasFetchedApi = false;
 
-    // Dummy queries to satisfy safeSubscribe signature
-    const q = query(collection(db, EMAILS_COL), limit(0));
-    const fallbackQ = query(collection(db, EMAILS_COL), limit(0));
-
-    // Using API instead of Firestore queries to avoid slow loading
-    const fetchEmails = async () => {
-      try {
-        const response = await fetch(`/api/mail/folder/${cleanFolder}?mailboxId=${encodeURIComponent(cleanMailboxId)}`, {
-          headers: getAuthHeaders()
-        });
-        if (response.ok) {
-          const data = await response.json();
-          latestApiEmails = Array.isArray(data) ? data : (data.emails || []);
-          hasFetchedApi = true;
-          notifyMerged();
-        }
-      } catch (err) {
-        console.error("Failed to fetch emails via API:", err);
-      }
-    };
-    fetchEmails();
-
-
     const cacheKey = `tg_mail_emails_${cleanMailboxId}_${cleanFolder}_l${limitCount}`;
-    const loadCached = async () => {
-      if (typeof window !== "undefined" && window.localStorage) {
-        try {
-          const cached = localStorage.getItem(cacheKey);
-          if (cached) {
-            const parsed = JSON.parse(cached);
-            if (Array.isArray(parsed)) {
-              const tombstones = getClientTombstones();
-              const trashedIds = getClientTrashedIds();
-              initialCachedEmails = parsed.filter((item: any) => {
-                if (!item) return false;
-                const eid = String(item.id || "").trim().toLowerCase();
-                const mid = String(item.messageId || "").trim().toLowerCase();
-                const rid = String(item.resendMessageId || "").trim().toLowerCase();
-                if (tombstones.has(eid) || (mid && tombstones.has(mid)) || (rid && tombstones.has(rid))) return false;
-                
-                const isTrashed = item.folder === "trash" || item.deleted === true || !!item.trashedAt ||
-                                  trashedIds.has(eid) || (mid && trashedIds.has(mid)) || (rid && trashedIds.has(rid));
-                if (cleanFolder === "trash") {
-                  return isTrashed;
-                } else {
-                  return !isTrashed;
-                }
-              });
-              notifyMerged();
-            }
+    if (typeof window !== "undefined" && window.localStorage) {
+      try {
+        const cached = localStorage.getItem(cacheKey);
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed)) {
+            const tombstones = getClientTombstones();
+            const trashedIds = getClientTrashedIds();
+            initialCachedEmails = parsed.filter((item: any) => {
+              if (!item) return false;
+              const eid = String(item.id || "").trim().toLowerCase();
+              const mid = String(item.messageId || "").trim().toLowerCase();
+              const rid = String(item.resendMessageId || "").trim().toLowerCase();
+              if (tombstones.has(eid) || (mid && tombstones.has(mid)) || (rid && tombstones.has(rid))) return false;
+              
+              const isTrashed = item.folder === "trash" || item.deleted === true || !!item.trashedAt ||
+                                trashedIds.has(eid) || (mid && trashedIds.has(mid)) || (rid && trashedIds.has(rid));
+              if (cleanFolder === "trash") {
+                return isTrashed;
+              } else {
+                return !isTrashed;
+              }
+            });
           }
-        } catch (e) {}
-      }
-    };
-    loadCached();
-
+        }
+      } catch (e) {}
+    }
 
     const notifyMerged = () => {
       const map = new Map<string, Email>();
@@ -2264,8 +2214,9 @@ export const dbService = {
       onUpdate(filtered);
     };
 
-    // Asynchronously notified via loadCached
-
+    if (initialCachedEmails.length > 0) {
+      notifyMerged();
+    }
 
     const handleFirestoreUpdate = (firestoreItems: Email[]) => {
       latestFirestoreEmails = firestoreItems || [];
@@ -2332,14 +2283,9 @@ export const dbService = {
           latestFirestoreEmails = latestFirestoreEmails.filter(e => !isTargetMatch(e));
         }
         if (updatesMap) {
-          const lowerUpdates = new Map<string, any>();
-          Object.entries(updatesMap).forEach(([k, v]) => lowerUpdates.set(String(k).trim().toLowerCase(), v));
           const applyUpdates = (e: any) => {
             if (!e) return e;
-            const eid = String(e.id || "").trim().toLowerCase();
-            const mid = String(e.messageId || "").trim().toLowerCase();
-            const rid = String(e.resendMessageId || "").trim().toLowerCase();
-            const match = updatesMap[e.id] || lowerUpdates.get(eid) || (mid && lowerUpdates.get(mid)) || (rid && lowerUpdates.get(rid));
+            const match = updatesMap[e.id] || (e.messageId && updatesMap[e.messageId]) || (e.resendMessageId && updatesMap[e.resendMessageId]);
             return match ? { ...e, ...match } : e;
           };
           initialCachedEmails = initialCachedEmails.map(applyUpdates);
@@ -2759,7 +2705,7 @@ export const dbService = {
     }, 50);
   },
 
-  async updateEmailReadStatus(emailId: string, read: boolean, mailboxId?: string) {
+  async updateEmailReadStatus(emailId: string, read: boolean) {
     mutateLocalEmails([], { [emailId]: { read, isRead: read } });
     try {
       await updateDoc(doc(db, EMAILS_COL, emailId), { read, isRead: read });
@@ -2768,7 +2714,7 @@ export const dbService = {
     }
   },
 
-  async bulkUpdateEmailReadStatus(emailIds: string[], read: boolean, mailboxId?: string) {
+  async bulkUpdateEmailReadStatus(emailIds: string[], read: boolean) {
     if (emailIds.length === 0) return;
     const updates: Record<string, any> = {};
     emailIds.forEach((id) => { updates[id] = { read, isRead: read }; });
@@ -2784,7 +2730,7 @@ export const dbService = {
     }
   },
 
-  async toggleEmailStarred(emailId: string, starred: boolean, mailboxId?: string) {
+  async toggleEmailStarred(emailId: string, starred: boolean) {
     mutateLocalEmails([], { [emailId]: { starred } });
     try {
       await updateDoc(doc(db, EMAILS_COL, emailId), { starred });
@@ -2793,7 +2739,7 @@ export const dbService = {
     }
   },
 
-  async toggleEmailFlagged(emailId: string, flagged: boolean, mailboxId?: string) {
+  async toggleEmailFlagged(emailId: string, flagged: boolean) {
     mutateLocalEmails([], { [emailId]: { flagged } });
     try {
       await updateDoc(doc(db, EMAILS_COL, emailId), { flagged });

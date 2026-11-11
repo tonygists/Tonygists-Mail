@@ -113,8 +113,7 @@ export function getEmailsByFolder(folder: string, mailboxId?: string, limit: num
   const cleanMb = mailboxId.trim().toLowerCase();
   const isTrash = cleanFolder === "trash";
 
-  // Use a precise query targeting mailbox/owner directly
-  let query = "SELECT * FROM emails WHERE (LOWER(mailbox_id) = ? OR LOWER(owner_id) = ?)";
+  let query = "SELECT * FROM emails WHERE (LOWER(owner_id) = ? OR LOWER(mailbox_id) = ?)";
   const params: any[] = [cleanMb, cleanMb];
 
   if (isTrash) {
@@ -131,7 +130,8 @@ export function getEmailsByFolder(folder: string, mailboxId?: string, limit: num
   query += " ORDER BY timestamp DESC LIMIT ? OFFSET ?";
   params.push(limit, offset);
 
-  return sqlite.prepare(query).all(...params).map(row => formatEmail(row as unknown as DbEmail)).filter(Boolean);
+  const rows = sqlite.prepare(query).all(...params) as unknown as DbEmail[];
+  return rows.map(formatEmail);
 }
 
 export function updateEmailFolder(id: string, folder: string, isDeleted: boolean = false, trashedAt?: number | null) {

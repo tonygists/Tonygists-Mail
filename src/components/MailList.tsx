@@ -23,14 +23,12 @@ import {
 
 const getSnippet = (body: string): string => {
   if (!body) return "This email has no message content.";
-  // Only process first 2000 characters to avoid regex bottleneck on large bodies
-  const safeBody = body.length > 2000 ? body.substring(0, 2000) : body;
-  const trimmed = safeBody.trim();
+  const trimmed = body.trim();
   if (trimmed.includes("[Email Content Payload]") || trimmed.includes("[Raw Message Content / Source]") || trimmed.startsWith("{")) {
     return "This email has no message content.";
   }
-  const clean = safeBody.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
-  return clean.substring(0, 100) + (clean.length > 100 ? "..." : "");
+  const clean = body.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  return clean || "This email has no message content.";
 };
 
 interface MailListProps {
@@ -58,7 +56,6 @@ interface MailListProps {
   hasMore?: boolean;
   onManualRefresh?: () => void;
   isRefreshing?: boolean;
-  isLoading?: boolean;
 }
 
 export default function MailList({
@@ -85,8 +82,7 @@ export default function MailList({
   onNextPage,
   hasMore = false,
   onManualRefresh,
-  isRefreshing = false,
-  isLoading = false
+  isRefreshing = false
 }: MailListProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [filterType, setFilterType] = useState<"all" | "unread" | "starred" | "flagged">("all");
@@ -437,20 +433,7 @@ export default function MailList({
 
       {/* 3. Scrollable list of email items */}
       <div className="flex-1 overflow-y-auto divide-y divide-gray-100">
-        {isLoading && filteredEmails.length === 0 ? (
-          <div className="divide-y divide-gray-100 animate-pulse">
-            {[1, 2, 3, 4, 5, 6].map((n) => (
-              <div key={n} className="p-3 flex flex-col gap-2 bg-white">
-                <div className="flex items-center justify-between">
-                  <div className="h-3 bg-gray-200 rounded w-1/3" />
-                  <div className="h-2.5 bg-gray-200 rounded w-12" />
-                </div>
-                <div className="h-3.5 bg-gray-200 rounded w-3/4" />
-                <div className="h-3 bg-gray-100 rounded w-full" />
-              </div>
-            ))}
-          </div>
-        ) : filteredEmails.length === 0 ? (
+        {filteredEmails.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-48 text-gray-400 p-6 text-center">
             <Mail className="w-8 h-8 stroke-1 text-gray-300 mb-2" />
             <span className="text-xs">No emails found in this folder.</span>

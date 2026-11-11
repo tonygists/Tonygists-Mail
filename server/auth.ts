@@ -523,8 +523,6 @@ export async function googleVerifyHandler(req: Request, res: Response) {
       addActivity(googleEmail, "Logged In (Google)", `${googleName} authenticated successfully via Google Sign-In.`);
     }
 
-    await sendLoginNotificationEmail(user, req);
-
     const token = createSession(user.id, googleEmail);
     res.cookie(COOKIE_NAME, token, COOKIE_OPTIONS);
 

@@ -28,10 +28,16 @@ async function runTests() {
   let mockResendShouldFail = false;
   let mockResendStatus = 500;
   let mockResendErrorMsg = "Simulated Resend 500 error";
+  let lastResendPayload: any = null;
 
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const urlStr = typeof input === "string" ? input : (input instanceof Request ? input.url : input.toString());
     if (urlStr.includes("api.resend.com/emails")) {
+      if (init?.body && typeof init.body === "string") {
+        try {
+          lastResendPayload = JSON.parse(init.body);
+        } catch (e) {}
+      }
       if (mockResendShouldFail) {
         return new Response(JSON.stringify({ statusCode: mockResendStatus, message: mockResendErrorMsg, name: "validation_error" }), {
           status: mockResendStatus,
@@ -713,6 +719,133 @@ async function runTests() {
   const emptyRecipientJson: any = await emptyRecipientRes.json();
   assert(emptyRecipientRes.status === 400 && emptyRecipientJson.success === false, 
     "Request with empty recipient cleanly rejected with HTTP 400 and error message");
+
+  // -------------------------------------------------------------------------
+  // Test 26: Reply-To Header Verification for @tonygistsmail.name.ng
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 26: Reply-To for @tonygistsmail.name.ng ---");
+  lastResendPayload = null;
+  const replyToMailDomainReq = new Request("https://tonygistsmail.name.ng/api/email/send", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer tony@tonygistsmail.name.ng",
+      "x-user-email": "tony@tonygistsmail.name.ng"
+    },
+    body: JSON.stringify({
+      fromEmail: "tony@tonygistsmail.name.ng",
+      to: "external-client@gmail.com",
+      subject: "Reply-To Verification Test",
+      body: "Testing Reply-To header compliance"
+    })
+  });
+  const replyToMailDomainRes = await handleRequest(replyToMailDomainReq, testInboundEnv);
+  const replyToMailDomainJson: any = await replyToMailDomainRes.json();
+  assert(replyToMailDomainRes.status === 200 && replyToMailDomainJson.success === true, 
+    "Outbound email from @tonygistsmail.name.ng successfully accepted");
+  assert(lastResendPayload?.reply_to === "tonygiststv@tonygistsmail.name.ng", 
+    "Outbound Resend payload sets reply_to to tonygiststv@tonygistsmail.name.ng for @tonygistsmail.name.ng");
+  assert(lastResendPayload?.headers?.["Reply-To"] === "tonygiststv@tonygistsmail.name.ng", 
+    "Outbound Resend payload sets headers['Reply-To'] to tonygiststv@tonygistsmail.name.ng for @tonygistsmail.name.ng");
+
+  // -------------------------------------------------------------------------
+  // Test 27: Reply-To Header Verification for @tonygists.name.ng
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 27: Reply-To for @tonygists.name.ng ---");
+  lastResendPayload = null;
+  const replyToGistsDomainReq = new Request("https://tonygistsmail.name.ng/api/email/send", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer tony@tonygists.name.ng",
+      "x-user-email": "tony@tonygists.name.ng"
+    },
+    body: JSON.stringify({
+      fromEmail: "tony@tonygists.name.ng",
+      to: "partner@yahoo.com",
+      subject: "Reply-To Verification Secondary Domain",
+      body: "Testing Reply-To on tonygists.name.ng"
+    })
+  });
+  const replyToGistsDomainRes = await handleRequest(replyToGistsDomainReq, testInboundEnv);
+  const replyToGistsDomainJson: any = await replyToGistsDomainRes.json();
+  assert(replyToGistsDomainRes.status === 200 && replyToGistsDomainJson.success === true, 
+    "Outbound email from @tonygists.name.ng successfully accepted");
+  assert(lastResendPayload?.reply_to === "tonygiststv@tonygistsmail.name.ng", 
+    "Outbound Resend payload sets reply_to to tonygiststv@tonygistsmail.name.ng for @tonygists.name.ng");
+  assert(lastResendPayload?.headers?.["Reply-To"] === "tonygiststv@tonygistsmail.name.ng", 
+    "Outbound Resend payload sets headers['Reply-To'] to tonygiststv@tonygistsmail.name.ng for @tonygists.name.ng");
+
+  // -------------------------------------------------------------------------
+  // Test 28: Ensure Old Reply-To (tonygiststv@gmail.com) is NEVER Leaked
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 28: No Leakage of Old tonygiststv@gmail.com Reply-To ---");
+  lastResendPayload = null;
+  const adminSendReq = new Request("https://tonygistsmail.name.ng/api/email/send", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer tonygiststv@gmail.com",
+      "x-user-email": "tonygiststv@gmail.com"
+    },
+    body: JSON.stringify({
+      fromEmail: "tonygiststv@gmail.com", // Automatically normalized to verified domain
+      to: "external-executive@outlook.com",
+      subject: "Admin Outbound Test",
+      body: "Verifying no leak of gmail address in Reply-To"
+    })
+  });
+  const adminSendRes = await handleRequest(adminSendReq, testInboundEnv);
+  const adminSendJson: any = await adminSendRes.json();
+  assert(adminSendRes.status === 200 && adminSendJson.success === true, 
+    "Outbound email dispatched while authenticated as tonygiststv@gmail.com");
+  assert(lastResendPayload?.reply_to !== "tonygiststv@gmail.com", 
+    "Old reply_to tonygiststv@gmail.com is NOT present in Resend payload");
+  assert(lastResendPayload?.headers?.["Reply-To"] !== "tonygiststv@gmail.com", 
+    "Old Reply-To tonygiststv@gmail.com is NOT present in headers");
+  assert(lastResendPayload?.reply_to === "tonygiststv@tonygistsmail.name.ng", 
+    "Reply-To is strictly tonygiststv@tonygistsmail.name.ng");
+
+  // -------------------------------------------------------------------------
+  // Test 29: Verified Webhook Route /api/webhooks/resend
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 29: Webhook Route /api/webhooks/resend ---");
+  const webhookUrlReq = new Request("https://tonygistsmail.name.ng/api/webhooks/resend", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      type: "email.delivered",
+      data: {
+        id: "resend-inbound-xyz123",
+        email_id: "resend-inbound-xyz123"
+      }
+    })
+  });
+  const webhookUrlRes = await handleRequest(webhookUrlReq, testInboundEnv);
+  const webhookUrlJson: any = await webhookUrlRes.json();
+  assert(webhookUrlRes.status === 200 && webhookUrlJson.updated === true, 
+    "/api/webhooks/resend endpoint successfully receives and processes Resend webhook events");
+
+  // -------------------------------------------------------------------------
+  // Test 30: Delivery Delayed and Bounced Logging with Error Reason
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 30: Delivery Delayed and Bounced with Reason ---");
+  const delayedWebhookReq = new Request("https://tonygistsmail.name.ng/api/webhooks/resend", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      type: "email.delivery_delayed",
+      data: {
+        id: "resend-inbound-xyz123",
+        email_id: "resend-inbound-xyz123",
+        reason: "Greylisted by recipient mail server, retry in 300s"
+      }
+    })
+  });
+  const delayedWebhookRes = await handleRequest(delayedWebhookReq, testInboundEnv);
+  const delayedWebhookJson: any = await delayedWebhookRes.json();
+  assert(delayedWebhookRes.status === 200 && delayedWebhookJson.updated === true, 
+    "email.delivery_delayed webhook event updates delivery status in D1");
 
   console.log(`\n========================================`);
   console.log(`RESULTS: ${passed} PASSED, ${failed} FAILED`);

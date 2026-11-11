@@ -1739,7 +1739,11 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           subject,
           html: htmlContent,
           text: textContent,
-          ...(user?.email && user.email.includes("@") ? { reply_to: user.email } : {})
+          reply_to: "tonygiststv@tonygistsmail.name.ng",
+          headers: {
+            "Reply-To": "tonygiststv@tonygistsmail.name.ng",
+            "X-Entity-Ref-ID": `tg-${Date.now()}`
+          }
         };
 
         const extCc = ccList.filter(r => !isDomainHosted(r));
@@ -2094,16 +2098,23 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         });
       }
 
-      // Handle delivery status events (email.delivered, email.bounced, email.complained, email.opened, email.clicked)
+      // Handle delivery status events (email.sent, email.delivered, email.bounced, email.complained, email.delivery_delayed, email.opened, email.clicked)
       if (event?.type && typeof event.type === "string" && event.type.startsWith("email.")) {
         const eventType = event.type.replace("email.", "");
         const resendMsgId = event.data?.email_id || event.data?.id;
+        const bounceReason = event.data?.bounce?.message || event.data?.reason || event.data?.error || null;
 
         if (env.DB && resendMsgId) {
           try {
-            await env.DB.prepare(
-              `UPDATE delivery_logs SET status = ?, last_event_time = ? WHERE resend_message_id = ? OR message_id = ?`
-            ).bind(eventType, Date.now(), resendMsgId, resendMsgId).run();
+            if (bounceReason) {
+              await env.DB.prepare(
+                `UPDATE delivery_logs SET status = ?, last_event_time = ?, error_details = ? WHERE resend_message_id = ? OR message_id = ?`
+              ).bind(eventType, Date.now(), String(bounceReason), resendMsgId, resendMsgId).run();
+            } else {
+              await env.DB.prepare(
+                `UPDATE delivery_logs SET status = ?, last_event_time = ? WHERE resend_message_id = ? OR message_id = ?`
+              ).bind(eventType, Date.now(), resendMsgId, resendMsgId).run();
+            }
           } catch (logErr) {
             console.warn("[RESEND WEBHOOK LOG UPDATE ERROR]", logErr);
           }
@@ -2259,6 +2270,10 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           body: JSON.stringify({
             from: `Tonygists Admin <${fromEmail}>`,
             to: [toEmail],
+            reply_to: "tonygiststv@tonygistsmail.name.ng",
+            headers: {
+              "Reply-To": "tonygiststv@tonygistsmail.name.ng"
+            },
             subject,
             html: `<div style="font-family:sans-serif;padding:20px;background:#f8fafc;border-radius:8px;">
               <h2 style="color:#0f172a;margin-top:0;">Tonygists Mail E2E Delivery Test</h2>
@@ -2497,10 +2512,10 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
     const resendDetails = `Resend configuration: @tonygistsmail.name.ng (${keyTonyGistsMail ? "Configured" : "Missing"}), @tonygists.name.ng (${keyTonyGists ? "Configured" : "Missing"}), Default Fallback (${keyDefault ? "Configured" : "Missing"}).`;
 
     const hasWebhookSecret = Boolean(env.RESEND_WEBHOOK_SECRET || env.INBOUND_WEBHOOK_SECRET);
-    const webhookUrl = `${env.APP_URL || "https://tonygistsmail.name.ng"}/api/resend/webhook`;
+    const webhookUrl = `${env.APP_URL || "https://tonygistsmail.name.ng"}/api/webhooks/resend`;
     const webhookDetails = hasWebhookSecret
-      ? `Resend Webhook active at ${webhookUrl} with Svix signature verification enabled.`
-      : `Resend Webhook reachable at ${webhookUrl} (RESEND_WEBHOOK_SECRET recommended).`;
+      ? `Resend Webhook active at ${webhookUrl} (also accepts /api/resend/webhook) with Svix signature verification enabled.`
+      : `Resend Webhook reachable at ${webhookUrl} (also accepts /api/resend/webhook, RESEND_WEBHOOK_SECRET recommended).`;
 
     return jsonResponse({
       success: true,

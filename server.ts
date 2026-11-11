@@ -1738,10 +1738,13 @@ async function syncMailbox(mailboxId: string): Promise<{ success: boolean; count
             const fromAddr = isAllowedMailDomain(mailbox.id) ? `"${mailbox.name}" <${mailbox.id}>` : `"${mailbox.name}" <onboarding@resend.dev>`;
             await resend.emails.send({
               from: fromAddr,
-              replyTo: mailbox.id,
+              replyTo: "tonygiststv@tonygistsmail.name.ng",
               to: emailDoc.from,
               subject: autoReplySubject,
-              html: replyPayload.body
+              html: replyPayload.body,
+              headers: {
+                "Reply-To": "tonygiststv@tonygistsmail.name.ng"
+              }
             });
           }
 
@@ -1773,10 +1776,13 @@ async function syncMailbox(mailboxId: string): Promise<{ success: boolean; count
                 const fromAddr = isAllowedMailDomain(mailbox.id) ? `"${mailbox.name}" <${mailbox.id}>` : `"${mailbox.name}" <onboarding@resend.dev>`;
                 await resend.emails.send({
                   from: fromAddr,
-                  replyTo: mailbox.id,
+                  replyTo: "tonygiststv@tonygistsmail.name.ng",
                   to: rule.targetEmail,
                   subject: `[Fwd: ${emailDoc.subject}]`,
-                  html: `Forwarded message from ${emailDoc.from}:<br/><br/>` + emailDoc.body
+                  html: `Forwarded message from ${emailDoc.from}:<br/><br/>` + emailDoc.body,
+                  headers: {
+                    "Reply-To": "tonygiststv@tonygistsmail.name.ng"
+                  }
                 });
               }
             } catch (fwdErr) {
@@ -1991,11 +1997,15 @@ app.post("/api/mail/send-external", async (req, res) => {
 
       const payload: any = {
         from: finalFrom,
-        replyTo: isSystemEmail ? "no-reply@tonygistsmail.name.ng" : cleanFrom,
+        replyTo: "tonygiststv@tonygistsmail.name.ng",
         to: toRecipients,
         subject: subject || "(No Subject)",
         html: safeHtml,
         text: safeText,
+        headers: {
+          "Reply-To": "tonygiststv@tonygistsmail.name.ng",
+          "X-Entity-Ref-ID": `tg-${Date.now()}`
+        }
       };
       if (resendAttachments.length > 0) {
         payload.attachments = resendAttachments;
@@ -2013,10 +2023,13 @@ app.post("/api/mail/send-external", async (req, res) => {
           finalFrom = "onboarding@resend.dev";
           const fallbackPayload: any = {
             from: finalFrom,
-            replyTo: isSystemEmail ? "no-reply@tonygistsmail.name.ng" : cleanFrom,
+            replyTo: "tonygiststv@tonygistsmail.name.ng",
             to: toRecipients,
             subject: subject || "(No Subject)",
             html: finalBody,
+            headers: {
+              "Reply-To": "tonygiststv@tonygistsmail.name.ng"
+            }
           };
           if (resendAttachments.length > 0) {
             fallbackPayload.attachments = resendAttachments;
@@ -2039,10 +2052,13 @@ app.post("/api/mail/send-external", async (req, res) => {
         try {
           const fallbackPayload: any = {
             from: finalFrom,
-            replyTo: isSystemEmail ? "no-reply@tonygistsmail.name.ng" : cleanFrom,
+            replyTo: "tonygiststv@tonygistsmail.name.ng",
             to: toRecipients,
             subject: subject || "(No Subject)",
             html: finalBody,
+            headers: {
+              "Reply-To": "tonygiststv@tonygistsmail.name.ng"
+            }
           };
           if (resendAttachments.length > 0) {
             fallbackPayload.attachments = resendAttachments;
@@ -4871,13 +4887,13 @@ async function handleSendMail(req: express.Request, res: express.Response) {
 
           const payload: any = {
             from: finalResendFrom,
-            replyTo: activeMailboxEmail,
+            replyTo: "tonygiststv@tonygistsmail.name.ng",
             to: toRecipients,
             subject: subject || "(No Subject)",
             html: safeBodyHtml,
             text: plainTextContent,
             headers: {
-              "Reply-To": activeMailboxEmail,
+              "Reply-To": "tonygiststv@tonygistsmail.name.ng",
               "X-Mailer": "Tonygists Mail",
               "X-Entity-Ref-ID": `tg-${Date.now()}`
             }

@@ -601,11 +601,24 @@ export async function processInboundEmail(
     const bodyContent = htmlBody || textBody || "<div>(No message content)</div>";
     const originalMessageId = fetchedEmail?.message_id || rawData.message_id || inboundResendEmailId || `inbound-${Date.now()}`;
 
-    // Extract recipients
+    // Extract recipients robustly handling names, angle brackets, and multiple formats
     const parseRecipientsList = (field: any): string[] => {
       if (!field) return [];
-      if (Array.isArray(field)) return field.map(x => String(x).trim().toLowerCase()).filter(Boolean);
-      return String(field).split(/[,\s;]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
+      const list = Array.isArray(field) ? field : [field];
+      const results: string[] = [];
+      for (const item of list) {
+        if (!item) continue;
+        const str = String(item).trim();
+        const matches = str.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g);
+        if (matches && matches.length > 0) {
+          for (const m of matches) {
+            results.push(m.trim().toLowerCase());
+          }
+        } else if (str.includes("@")) {
+          results.push(str.replace(/.*<([^>]+)>.*/, "$1").trim().toLowerCase());
+        }
+      }
+      return results;
     };
 
     const rawTo = fetchedEmail?.to || rawData.to || [];
@@ -800,6 +813,79 @@ export async function processInboundEmail(
     console.error("[INBOUND PROCESSING ERROR]", err);
     return { success: false, error: err.message || "Failed to process inbound email" };
   }
+}
+
+export let lastInboundSyncTimestamp = 0;
+
+export async function syncInboundReceivingEmails(env: Env): Promise<{
+  success: boolean;
+  totalFetched: number;
+  totalSaved: number;
+  errors: string[];
+}> {
+  lastInboundSyncTimestamp = Date.now();
+  const keys = Array.from(new Set([
+    env.RESEND_API_KEY_TONYGISTSMAIL,
+    env.RESEND_API_KEY_TONYGISTS,
+    env.RESEND_API_KEY
+  ].filter(Boolean))) as string[];
+
+  if (keys.length === 0) {
+    return {
+      success: false,
+      totalFetched: 0,
+      totalSaved: 0,
+      errors: ["No Resend API keys configured for inbound receiving synchronization."]
+    };
+  }
+
+  let totalFetched = 0;
+  let totalSaved = 0;
+  const errors: string[] = [];
+
+  for (const key of keys) {
+    try {
+      const res = await fetch("https://api.resend.com/emails/receiving", {
+        headers: {
+          "Authorization": `Bearer ${key}`,
+          "User-Agent": "tonygists-mail-cloudflare"
+        }
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        errors.push(`Key ${key.substring(0, 7)}...: HTTP ${res.status} - ${errText}`);
+        continue;
+      }
+
+      const data: any = await res.json().catch(() => ({}));
+      const emails = Array.isArray(data.data) ? data.data : (Array.isArray(data) ? data : []);
+      totalFetched += emails.length;
+
+      for (const item of emails) {
+        try {
+          const resendId = item.id;
+          if (!resendId) continue;
+
+          const result = await processInboundEmail({ id: resendId, ...item }, {}, env);
+          if (result.success && !result.isDuplicate) {
+            totalSaved++;
+          }
+        } catch (itemErr: any) {
+          errors.push(`Email ${item.id}: ${itemErr.message}`);
+        }
+      }
+    } catch (keyErr: any) {
+      errors.push(keyErr.message);
+    }
+  }
+
+  return {
+    success: true,
+    totalFetched,
+    totalSaved,
+    errors
+  };
 }
 
 export async function handleRequest(request: Request, env: Env, ctx?: any): Promise<Response> {
@@ -1512,6 +1598,15 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       }
       const mbList = Array.from(targetMailboxes);
       const placeholders = mbList.map(() => "?").join(", ");
+
+      // Auto-sync from Resend Receiving API if viewing inbox and not synced in the last 15s
+      if (folderName === "inbox" && (Date.now() - lastInboundSyncTimestamp > 15000)) {
+        try {
+          await syncInboundReceivingEmails(env);
+        } catch (syncErr) {
+          console.warn("[AUTO INBOUND SYNC WARN]", syncErr);
+        }
+      }
 
       // 1. Authoritative query from Cloudflare D1
       if (env.DB) {
@@ -2362,66 +2457,13 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   // --------------------------------------------------------------------------
   // 12. Inbound Email Synchronization / Polling Endpoints
   // --------------------------------------------------------------------------
-  if (path === "/api/mail/sync-receiving" || path === "/api/inbound/sync") {
+  if (path === "/api/mail/sync-receiving" || path === "/api/inbound/sync" || path === "/api/resend/sync") {
     try {
-      const keys = Array.from(new Set([
-        env.RESEND_API_KEY_TONYGISTSMAIL,
-        env.RESEND_API_KEY_TONYGISTS,
-        env.RESEND_API_KEY
-      ].filter(Boolean))) as string[];
-
-      if (keys.length === 0) {
-        return jsonResponse({
-          success: false,
-          error: "No Resend API keys configured for inbound receiving synchronization."
-        }, 400);
-      }
-
-      let totalFetched = 0;
-      let totalSaved = 0;
-      const errors: string[] = [];
-
-      for (const key of keys) {
-        try {
-          const res = await fetch("https://api.resend.com/emails/receiving", {
-            headers: {
-              "Authorization": `Bearer ${key}`,
-              "User-Agent": "tonygists-mail-cloudflare"
-            }
-          });
-
-          if (!res.ok) {
-            const errText = await res.text();
-            errors.push(`Key ${key.substring(0, 7)}...: HTTP ${res.status} - ${errText}`);
-            continue;
-          }
-
-          const data: any = await res.json().catch(() => ({}));
-          const emails = Array.isArray(data.data) ? data.data : (Array.isArray(data) ? data : []);
-          totalFetched += emails.length;
-
-          for (const item of emails) {
-            try {
-              const resendId = item.id;
-              if (!resendId) continue;
-
-              const result = await processInboundEmail({ id: resendId, ...item }, {}, env);
-              if (result.success && !result.isDuplicate) {
-                totalSaved++;
-              }
-            } catch (itemErr: any) {
-              errors.push(`Email ${item.id}: ${itemErr.message}`);
-            }
-          }
-        } catch (keyErr: any) {
-          errors.push(keyErr.message);
-        }
-      }
-
+      const syncResult = await syncInboundReceivingEmails(env);
       return jsonResponse({
-        success: true,
-        message: `Inbound email synchronization completed. Ingested ${totalSaved} new emails out of ${totalFetched} total on Resend.`,
-        result: { totalFetched, totalSaved, errors }
+        success: syncResult.success,
+        message: `Inbound email synchronization completed. Ingested ${syncResult.totalSaved} new emails out of ${syncResult.totalFetched} total on Resend.`,
+        result: syncResult
       });
     } catch (err: any) {
       return jsonResponse({ success: false, error: err.message }, 500);

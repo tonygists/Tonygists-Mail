@@ -278,6 +278,31 @@ export default function App() {
     }
   }, [currentUser, mailboxes, activeMailbox?.id]);
 
+  // Auto-sync received emails from Resend Receiving API periodically and on mailbox load
+  useEffect(() => {
+    if (!currentUser) return;
+    const syncResend = () => {
+      fetch("/api/mail/sync-receiving", {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${localStorage.getItem("tg_session_token") || ""}` }
+      })
+        .then(r => r.json())
+        .then(res => {
+          if (res && res.result && res.result.totalSaved > 0) {
+            triggerManualRefresh();
+          }
+        })
+        .catch(() => {});
+    };
+
+    // Immediate sync on load
+    syncResend();
+
+    // Periodic sync every 25 seconds
+    const interval = setInterval(syncResend, 25000);
+    return () => clearInterval(interval);
+  }, [currentUser?.email, activeMailbox?.id]);
+
   // Listen to Firestore Quota error status
   useEffect(() => {
     return onQuotaError((err) => {
@@ -364,6 +389,10 @@ export default function App() {
   const handleManualRefresh = async () => {
     setIsRefreshing(true);
     try {
+      await fetch("/api/mail/sync-receiving", {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${localStorage.getItem("tg_session_token") || ""}` }
+      }).catch(() => {});
       await triggerManualRefresh();
     } catch (err) {
       console.error("Manual refresh error:", err);

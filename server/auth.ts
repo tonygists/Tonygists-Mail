@@ -88,22 +88,31 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
-export async function sendLoginNotificationEmail(user: any, req: Request) {
+export async function sendLoginNotificationEmail(user: any, req: Request, eventType: "login" | "signup" = "login") {
   const ip = (req.headers["x-forwarded-for"] as string || "").split(",")[0].trim() || req.socket?.remoteAddress || "127.0.0.1";
   const userAgent = req.headers["user-agent"] || "Unknown Device";
   const alertId = `login-alert-${Date.now()}`;
   const userName = user.name || user.full_name || user.email?.split("@")[0] || 'Workplace User';
   const userEmail = user.email;
 
+  const isSignup = eventType === "signup";
+  const eventTitle = isSignup ? "Welcome to TonyGists Mail" : "New Sign-In Detected";
+  const eventDescription = isSignup
+    ? "Your TonyGists Mail Workplace account has been created successfully."
+    : "A successful sign-in was detected on your TonyGists Mail Workplace account.";
+  const eventSubject = isSignup
+    ? "Welcome to your TonyGists Mail Workplace!"
+    : "Security Notification: Successful Sign-In detected";
+  const timeStr = new Date().toLocaleString("en-US", { timeZone: "Africa/Lagos" }) + " (WAT)";
   const emailHtml = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; padding: 24px; color: #1e293b; max-width: 560px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05); border-top: 5px solid #ffa800;">
       <div style="text-align: center; margin-bottom: 24px;">
-        <h2 style="color: #0f172a; margin: 0 0 8px 0; font-size: 20px; font-weight: 800; letter-spacing: -0.5px;">New Sign-In Detected</h2>
+        <h2 style="color: #0f172a; margin: 0 0 8px 0; font-size: 20px; font-weight: 800; letter-spacing: -0.5px;">${eventTitle}</h2>
         <p style="margin: 0; font-size: 13px; color: #64748b;">Security Notification</p>
       </div>
       
       <p style="font-size: 14px; line-height: 1.6; color: #334155; margin-top: 0;">Hello <strong>${userName}</strong>,</p>
-      <p style="font-size: 14px; line-height: 1.6; color: #475569;">A new sign-in was successfully completed on your TonyGists Mail Workplace account.</p>
+      <p style="font-size: 14px; line-height: 1.6; color: #475569;">${eventDescription}</p>
       
       <div style="background-color: #f8fafc; border: 1px solid #f1f5f9; border-radius: 12px; padding: 16px; margin: 24px 0;">
         <table style="width: 100%; border-collapse: collapse; font-size: 13px; color: #334155;">
@@ -112,8 +121,8 @@ export async function sendLoginNotificationEmail(user: any, req: Request) {
             <td style="padding: 6px 0; font-weight: 600; color: #0f172a; word-break: break-all;">${userEmail}</td>
           </tr>
           <tr>
-            <td style="padding: 6px 0; font-weight: 700; color: #64748b; vertical-align: top;">Time (UTC):</td>
-            <td style="padding: 6px 0; font-weight: 600; color: #0f172a;">${new Date().toUTCString()}</td>
+            <td style="padding: 6px 0; font-weight: 700; color: #64748b; vertical-align: top;">Time (Africa/Lagos):</td>
+            <td style="padding: 6px 0; font-weight: 600; color: #0f172a;">${timeStr}</td>
           </tr>
           <tr>
             <td style="padding: 6px 0; font-weight: 700; color: #64748b; vertical-align: top;">IP Address:</td>
@@ -142,7 +151,7 @@ export async function sendLoginNotificationEmail(user: any, req: Request) {
       from_addr: "security@tonygistsmail.name.ng",
       from_name: "TonyGists Security Team",
       to_addr: mailboxId,
-      subject: "Security Alert: New Sign-In Detected",
+      subject: eventSubject,
       body: emailHtml,
       timestamp: Date.now(),
       read: 0,
@@ -160,24 +169,23 @@ export async function sendLoginNotificationEmail(user: any, req: Request) {
   const apiKey = process.env.RESEND_API_KEY_TONYGISTSMAIL || process.env.RESEND_API_KEY;
   if (apiKey && userEmail && userEmail.includes("@")) {
     try {
-      fetch("https://api.resend.com/emails", {
+      const response = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: {
           "Authorization": `Bearer ${apiKey}`,
           "Content-Type": "application/json"
         },
         body: JSON.stringify({
-          from: "TonyGists Security Team <security@tonygistsmail.name.ng>",
-          to: userEmail,
-          subject: "Security Alert: New Sign-In Detected on TonyGists Mail",
+          from: "TonyGists Mail <no-reply@tonygistsmail.name.ng>",
+          to: [userEmail],
+          subject: eventSubject,
           html: emailHtml
         })
-      }).then(async (resp) => {
-        if (!resp.ok) {
-          const errText = await resp.text();
-          console.warn(`[AUTH] Resend sign-in notification warning: ${errText}`);
-        }
-      }).catch(() => {});
+      });
+      if (!response.ok) {
+        const errText = await response.text();
+        console.warn(`[AUTH] Resend ${eventType} notification warning: ${errText}`);
+      }
     } catch (e) {}
   }
 }
@@ -214,7 +222,7 @@ export async function registerUserHandler(req: Request, res: Response) {
       const updatedUser = sanitizeUser(findUserById(existing.id));
       const token = createSession(existing.id, cleanEmail);
       res.cookie(COOKIE_NAME, token, COOKIE_OPTIONS);
-      await sendLoginNotificationEmail(updatedUser, req);
+      await sendLoginNotificationEmail(updatedUser, req, "signup");
       return res.json({ success: true, token, user: updatedUser });
     }
 
@@ -295,7 +303,7 @@ export async function registerUserHandler(req: Request, res: Response) {
       targetEmail: cleanEmail
     });
 
-    await sendLoginNotificationEmail(created, req);
+    await sendLoginNotificationEmail(created, req, "signup");
 
     // Issue session
     const token = createSession(created.id, cleanEmail);
@@ -347,7 +355,7 @@ export async function loginUserHandler(req: Request, res: Response) {
     updateUser(user.id, { last_login: Date.now() });
     addActivity(cleanEmail, "Logged In", `${user.name || cleanEmail} authenticated successfully.`);
 
-    await sendLoginNotificationEmail(user, req);
+    await sendLoginNotificationEmail(user, req, "login");
 
     const token = createSession(user.id, cleanEmail);
     res.cookie(COOKIE_NAME, token, COOKIE_OPTIONS);
@@ -523,7 +531,7 @@ export async function googleVerifyHandler(req: Request, res: Response) {
       addActivity(googleEmail, "Logged In (Google)", `${googleName} authenticated successfully via Google Sign-In.`);
     }
 
-    await sendLoginNotificationEmail(user, req);
+    await sendLoginNotificationEmail(user, req, isNewUser ? "signup" : "login");
 
     const token = createSession(user.id, googleEmail);
     res.cookie(COOKIE_NAME, token, COOKIE_OPTIONS);

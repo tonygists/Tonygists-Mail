@@ -2780,28 +2780,32 @@ export const dbService = {
   },
 
   async updateEmailReadStatus(emailId: string, read: boolean, mailboxId?: string) {
-    mutateLocalEmails([], { [emailId]: { read, isRead: read } });
-    try {
-      await updateDoc(doc(db, EMAILS_COL, emailId), { read, isRead: read });
-    } catch (dbErr: any) {
-      console.warn("[QUOTA] Failed to update read status in Firestore:", dbErr);
+    const res = await fetch("/api/mail/read", {
+      method: "POST",
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ id: emailId, read, mailboxId })
+    });
+    const data = await safeParseJson(res);
+    if (!res.ok || data?.success === false) {
+      throw new Error(data?.error || data?.message || "Failed to update email read status");
     }
+    mutateLocalEmails([], { [emailId]: { read, isRead: read } });
   },
 
   async bulkUpdateEmailReadStatus(emailIds: string[], read: boolean, mailboxId?: string) {
     if (emailIds.length === 0) return;
-    const updates: Record<string, any> = {};
-    emailIds.forEach((id) => { updates[id] = { read, isRead: read }; });
-    mutateLocalEmails([], updates);
-    try {
-      const batch = writeBatch(db);
-      emailIds.forEach((id) => {
-        batch.update(doc(db, EMAILS_COL, id), { read, isRead: read });
-      });
-      await batch.commit();
-    } catch (dbErr: any) {
-      console.warn("[QUOTA] Failed to bulk update read status in Firestore:", dbErr);
+    const res = await fetch("/api/mail/read", {
+      method: "POST",
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ ids: emailIds, read, mailboxId })
+    });
+    const data = await safeParseJson(res);
+    if (!res.ok || data?.success === false) {
+      throw new Error(data?.error || data?.message || "Failed to update selected email read statuses");
     }
+    const updates: Record<string, any> = {};
+    emailIds.forEach(id => { updates[id] = { read, isRead: read }; });
+    mutateLocalEmails([], updates);
   },
 
   async toggleEmailStarred(emailId: string, starred: boolean, mailboxId?: string) {

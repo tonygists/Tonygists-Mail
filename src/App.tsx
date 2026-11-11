@@ -414,7 +414,13 @@ export default function App() {
   const handleUpdateReadStatus = async (id: string, read: boolean) => {
     setSelectedEmail(prev => prev && prev.id === id ? { ...prev, read, isRead: read } : prev);
     setEmails(prev => prev.map(e => e.id === id ? { ...e, read, isRead: read } : e));
-    await dbService.updateEmailReadStatus(id, read, activeMailbox?.id);
+    try {
+      await dbService.updateEmailReadStatus(id, read, activeMailbox?.id);
+    } catch (err: any) {
+      console.error("Read status update failed:", err);
+      alert(`Could not update read status. ${err?.message || "Please try again."}`);
+      await triggerManualRefresh();
+    }
   };
 
   const handleToggleStar = async (id: string, starred: boolean) => {
@@ -473,14 +479,9 @@ export default function App() {
         await dbService.moveEmailToFolder(id, "trash", targetMailbox);
       }
     } catch (err: any) {
-      console.warn("Delete/trash action notice:", err?.message);
-      if (isCurrentlyInTrash) {
-        mutateLocalEmails([id]);
-      } else {
-        mutateLocalEmails([], { [id]: { folder: "trash", deleted: true, trashedAt: Date.now() } });
-      }
-      setEmails(prev => prev.filter(e => e.id !== id));
-      if (selectedEmail?.id === id) setSelectedEmail(null);
+      console.error("Delete/trash action failed:", err);
+      alert(`The email could not be ${isCurrentlyInTrash ? "permanently deleted" : "moved to Trash"}. ${err?.message || "Please try again."}`);
+      await triggerManualRefresh();
     }
   };
 
@@ -535,16 +536,9 @@ export default function App() {
         await dbService.bulkMoveEmailsToFolder(ids, "trash", targetMailbox);
       }
     } catch (err: any) {
-      console.warn("Bulk delete action notice:", err?.message);
-      if (inTrash) {
-        mutateLocalEmails(ids);
-      } else {
-        const updateMap: Record<string, any> = {};
-        ids.forEach(i => { updateMap[i] = { folder: "trash", deleted: true, trashedAt: Date.now() }; });
-        mutateLocalEmails([], updateMap);
-      }
-      setEmails(prev => prev.filter(e => !idSet.has(e.id)));
-      if (selectedEmail && idSet.has(selectedEmail.id)) setSelectedEmail(null);
+      console.error("Bulk delete action failed:", err);
+      alert(`The selected emails could not be ${inTrash ? "permanently deleted" : "moved to Trash"}. ${err?.message || "Please try again."}`);
+      await triggerManualRefresh();
     }
   };
 
@@ -612,7 +606,13 @@ export default function App() {
     const idSet = new Set(ids);
     setSelectedEmail(prev => prev && idSet.has(prev.id) ? { ...prev, read, isRead: read } : prev);
     setEmails(prev => prev.map(e => idSet.has(e.id) ? { ...e, read, isRead: read } : e));
-    await dbService.bulkUpdateEmailReadStatus(ids, read, activeMailbox?.id);
+    try {
+      await dbService.bulkUpdateEmailReadStatus(ids, read, activeMailbox?.id);
+    } catch (err: any) {
+      console.error("Bulk read status update failed:", err);
+      alert(`Could not update the selected emails. ${err?.message || "Please try again."}`);
+      await triggerManualRefresh();
+    }
   };
 
   const handleUpdateLabels = async (id: string, labels: string[]) => {

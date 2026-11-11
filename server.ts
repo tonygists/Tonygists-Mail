@@ -5513,6 +5513,43 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
   }
 });
 
+// Authoritative read/unread endpoint. Persist to disk, SQLite, and in-memory mail stores.
+app.post(["/api/mail/read", "/api/mail/read/"], async (req, res) => {
+  try {
+    const user = getAuthenticatedUser(req);
+    const userEmail = getAuthenticatedUserEmail(req);
+    if (!user || !userEmail) {
+      return res.status(401).json({ success: false, error: "UNAUTHORIZED", message: "Authentication required" });
+    }
+    const { id, ids, read, mailboxId } = req.body || {};
+    const targetIds = Array.from(new Set((Array.isArray(ids) ? ids : [id]).filter(Boolean).map((value: any) => String(value))));
+    if (!targetIds.length || typeof read !== "boolean") {
+      return res.status(400).json({ success: false, error: "Expected id/ids and a boolean read value" });
+    }
+    const cleanMailboxId = String(mailboxId || userEmail).trim().toLowerCase();
+    for (const targetId of targetIds) {
+      const existing = executeGetDoc("emails", targetId)?.data() || getEmailById(targetId) || {};
+      const owner = String(existing.mailboxId || existing.ownerId || cleanMailboxId).trim().toLowerCase();
+      if (owner && !isUserAuthorizedForMailbox(user, owner)) {
+        return res.status(403).json({ success: false, error: "FORBIDDEN", message: "You are not authorized to update this email" });
+      }
+      const updateData = { read, isRead: read, updatedAt: Date.now() };
+      executeUpdateDoc("emails", targetId, updateData);
+      try { updateEmail(targetId, updateData); } catch (sqlErr) {
+        console.warn("[SQLITE READ STATUS WARNING]:", sqlErr);
+      }
+      const matches = (item: any) => [item.id, item.messageId, item.resendMessageId]
+        .some(value => value && String(value).toLowerCase() === targetId.toLowerCase());
+      inboundQueue.forEach(item => { if (matches(item)) Object.assign(item, updateData); });
+      persistentEmailsStore.forEach(item => { if (matches(item)) Object.assign(item, updateData); });
+    }
+    return res.json({ success: true, updatedIds: targetIds, read });
+  } catch (err: any) {
+    console.error("[API ERROR] in POST /api/mail/read:", err);
+    return res.status(500).json({ success: false, error: err.message || "Failed to update read status" });
+  }
+});
+
 // Authoritative Move Email Endpoint: Updates database, synchronizes in-memory queues, and IMAP
 app.all(["/api/mail/move", "/api/mail/move/"], async (req, res) => {
   try {

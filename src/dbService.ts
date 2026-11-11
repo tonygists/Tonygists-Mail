@@ -2091,88 +2091,69 @@ export const dbService = {
   subscribeEmails(mailboxId: string, onUpdate: (emails: Email[]) => void, folderName: string = "inbox", limitCount: number = 20, realtime: boolean = false) {
     const cleanMailboxId = mailboxId.trim().toLowerCase();
     const cleanFolder = folderName.trim().toLowerCase();
-
     const mailboxIdsToQuery = [cleanMailboxId];
-
-    let q;
-    let fallbackQ;
-    if (cleanFolder === "starred") {
-      q = query(
-        collection(db, EMAILS_COL),
-        where("mailboxId", "in", mailboxIdsToQuery),
-        where("starred", "==", true),
-        orderBy("timestamp", "desc"),
-        limit(limitCount)
-      );
-      fallbackQ = query(
-        collection(db, EMAILS_COL),
-        where("mailboxId", "in", mailboxIdsToQuery),
-        where("starred", "==", true),
-        limit(limitCount)
-      );
-    } else if (cleanFolder === "flagged") {
-      q = query(
-        collection(db, EMAILS_COL),
-        where("mailboxId", "in", mailboxIdsToQuery),
-        where("flagged", "==", true),
-        orderBy("timestamp", "desc"),
-        limit(limitCount)
-      );
-      fallbackQ = query(
-        collection(db, EMAILS_COL),
-        where("mailboxId", "in", mailboxIdsToQuery),
-        where("flagged", "==", true),
-        limit(limitCount)
-      );
-    } else {
-      q = query(
-        collection(db, EMAILS_COL),
-        where("mailboxId", "in", mailboxIdsToQuery),
-        where("folder", "==", cleanFolder),
-        orderBy("timestamp", "desc"),
-        limit(limitCount)
-      );
-      fallbackQ = query(
-        collection(db, EMAILS_COL),
-        where("mailboxId", "in", mailboxIdsToQuery),
-        where("folder", "==", cleanFolder),
-        limit(limitCount)
-      );
-    }
 
     let latestApiEmails: Email[] = [];
     let latestFirestoreEmails: Email[] = [];
     let initialCachedEmails: Email[] = [];
     let hasFetchedApi = false;
 
-    const cacheKey = `tg_mail_emails_${cleanMailboxId}_${cleanFolder}_l${limitCount}`;
-    if (typeof window !== "undefined" && window.localStorage) {
+    // Dummy queries to satisfy safeSubscribe signature
+    const q = query(collection(db, EMAILS_COL), limit(0));
+    const fallbackQ = query(collection(db, EMAILS_COL), limit(0));
+
+    // Using API instead of Firestore queries to avoid slow loading
+    const fetchEmails = async () => {
       try {
-        const cached = localStorage.getItem(cacheKey);
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed)) {
-            const tombstones = getClientTombstones();
-            const trashedIds = getClientTrashedIds();
-            initialCachedEmails = parsed.filter((item: any) => {
-              if (!item) return false;
-              const eid = String(item.id || "").trim().toLowerCase();
-              const mid = String(item.messageId || "").trim().toLowerCase();
-              const rid = String(item.resendMessageId || "").trim().toLowerCase();
-              if (tombstones.has(eid) || (mid && tombstones.has(mid)) || (rid && tombstones.has(rid))) return false;
-              
-              const isTrashed = item.folder === "trash" || item.deleted === true || !!item.trashedAt ||
-                                trashedIds.has(eid) || (mid && trashedIds.has(mid)) || (rid && trashedIds.has(rid));
-              if (cleanFolder === "trash") {
-                return isTrashed;
-              } else {
-                return !isTrashed;
-              }
-            });
-          }
+        const response = await fetch(`/api/mail/folder/${cleanFolder}?mailboxId=${encodeURIComponent(cleanMailboxId)}`, {
+          headers: getAuthHeaders()
+        });
+        if (response.ok) {
+          const data = await response.json();
+          latestApiEmails = Array.isArray(data) ? data : (data.emails || []);
+          hasFetchedApi = true;
+          notifyMerged();
         }
-      } catch (e) {}
-    }
+      } catch (err) {
+        console.error("Failed to fetch emails via API:", err);
+      }
+    };
+    fetchEmails();
+
+
+    const cacheKey = `tg_mail_emails_${cleanMailboxId}_${cleanFolder}_l${limitCount}`;
+    const loadCached = async () => {
+      if (typeof window !== "undefined" && window.localStorage) {
+        try {
+          const cached = localStorage.getItem(cacheKey);
+          if (cached) {
+            const parsed = JSON.parse(cached);
+            if (Array.isArray(parsed)) {
+              const tombstones = getClientTombstones();
+              const trashedIds = getClientTrashedIds();
+              initialCachedEmails = parsed.filter((item: any) => {
+                if (!item) return false;
+                const eid = String(item.id || "").trim().toLowerCase();
+                const mid = String(item.messageId || "").trim().toLowerCase();
+                const rid = String(item.resendMessageId || "").trim().toLowerCase();
+                if (tombstones.has(eid) || (mid && tombstones.has(mid)) || (rid && tombstones.has(rid))) return false;
+                
+                const isTrashed = item.folder === "trash" || item.deleted === true || !!item.trashedAt ||
+                                  trashedIds.has(eid) || (mid && trashedIds.has(mid)) || (rid && trashedIds.has(rid));
+                if (cleanFolder === "trash") {
+                  return isTrashed;
+                } else {
+                  return !isTrashed;
+                }
+              });
+              notifyMerged();
+            }
+          }
+        } catch (e) {}
+      }
+    };
+    loadCached();
+
 
     const notifyMerged = () => {
       const map = new Map<string, Email>();
@@ -2283,9 +2264,8 @@ export const dbService = {
       onUpdate(filtered);
     };
 
-    if (initialCachedEmails.length > 0) {
-      notifyMerged();
-    }
+    // Asynchronously notified via loadCached
+
 
     const handleFirestoreUpdate = (firestoreItems: Email[]) => {
       latestFirestoreEmails = firestoreItems || [];

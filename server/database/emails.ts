@@ -111,11 +111,10 @@ export function getEmailsByFolder(folder: string, mailboxId?: string, limit: num
   }
   const cleanFolder = folder.trim().toLowerCase();
   const cleanMb = mailboxId.trim().toLowerCase();
-  const userPrefix = cleanMb.split("@")[0];
   const isTrash = cleanFolder === "trash";
 
-  let query = "SELECT * FROM emails WHERE (LOWER(owner_id) = ? OR LOWER(mailbox_id) = ? OR LOWER(mailbox_id) LIKE ? OR LOWER(to_addr) LIKE ? OR LOWER(from_addr) LIKE ?)";
-  const params: any[] = [cleanMb, cleanMb, `${userPrefix}@%`, `%${cleanMb}%`, `%${cleanMb}%`];
+  let query = "SELECT * FROM emails WHERE (LOWER(owner_id) = ? OR LOWER(mailbox_id) = ?)";
+  const params: any[] = [cleanMb, cleanMb];
 
   if (isTrash) {
     query += " AND (folder = 'trash' OR deleted = 1 OR trashed_at IS NOT NULL)";

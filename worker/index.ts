@@ -245,13 +245,22 @@ async function getAuthenticatedUser(request: Request, env: Env): Promise<any | n
 export function isUserAuthorizedForMailbox(user: any, targetMailbox: string): boolean {
   if (!user || !targetMailbox) return false;
   const cleanTarget = targetMailbox.trim().toLowerCase();
-  const cleanUserEmail = (user.email || "").trim().toLowerCase();
-  const cleanMailboxId = (user.mailbox_id || user.mailboxId || "").trim().toLowerCase();
+  const cleanUserEmail = (user.email || user.id || "").trim().toLowerCase();
+  const cleanMailboxId = (user.mailbox_id || user.mailboxId || user.mailbox || "").trim().toLowerCase();
 
   const isSuperAdmin = cleanUserEmail === "tonygiststv@gmail.com" || 
+                       cleanUserEmail === "tonygists@gmail.com" ||
+                       cleanUserEmail === "tonygists2@gmail.com" ||
                        cleanUserEmail === "tonygiststv@tonygistsmail.name.ng" || 
+                       cleanUserEmail === "tony@tonygists.name.ng" ||
+                       cleanUserEmail === "tonygists@tonygists.name.ng" ||
+                       cleanUserEmail === "tony@tonygistsmail.name.ng" ||
                        cleanMailboxId === "tonygiststv@tonygistsmail.name.ng" ||
-                       user.role === "super_admin" || user.role === "admin";
+                       cleanMailboxId === "tony@tonygists.name.ng" ||
+                       cleanMailboxId === "tonygists@tonygists.name.ng" ||
+                       user.role === "super_admin" || 
+                       user.role === "superadmin" || 
+                       user.role === "admin";
   if (isSuperAdmin) return true;
 
   if (cleanTarget === cleanUserEmail || cleanTarget === cleanMailboxId) return true;
@@ -260,6 +269,10 @@ export function isUserAuthorizedForMailbox(user: any, targetMailbox: string): bo
   const targetPrefix = cleanTarget.split("@")[0];
   const userPrefix = cleanUserEmail.split("@")[0];
   if (targetPrefix && targetPrefix === userPrefix) return true;
+  if (cleanMailboxId) {
+    const mbPrefix = cleanMailboxId.split("@")[0];
+    if (targetPrefix && targetPrefix === mbPrefix) return true;
+  }
 
   const mb = inMemoryEdgeDb.mailboxes[cleanTarget];
   if (mb) {
@@ -1523,6 +1536,23 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
               delete inMemoryEdgeDb.emails[id];
               inMemoryEdgeDb.deleted_emails[id] = { id, deletedAt: Date.now() };
             }
+          } else {
+            inMemoryEdgeDb.deleted_emails[id] = { id, deletedAt: Date.now() };
+          }
+        }
+        if (env.DB) {
+          try {
+            const userMb = (user.mailbox_id || user.mailboxId || user.email || "").toLowerCase().trim();
+            for (const dId of deletedIds) {
+              await env.DB.prepare("INSERT OR REPLACE INTO deleted_emails (id, mailbox_id, deleted_at) VALUES (?, ?, ?)")
+                .bind(dId, userMb, Date.now())
+                .run();
+              await env.DB.prepare("DELETE FROM emails WHERE id = ? OR message_id = ? OR resend_message_id = ?")
+                .bind(dId, dId, dId)
+                .run();
+            }
+          } catch (d1Err) {
+            console.warn("[D1 MUTATE DELETE ERROR]", d1Err);
           }
         }
       }
@@ -1535,6 +1565,40 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
             if (isUserAuthorizedForMailbox(user, mId)) {
               Object.assign(item, up);
             }
+          }
+        }
+        if (env.DB) {
+          try {
+            for (const [id, up] of Object.entries(updatesMap)) {
+              const u: any = up;
+              if (u.read !== undefined || u.isRead !== undefined) {
+                const readVal = (u.read || u.isRead) ? 1 : 0;
+                await env.DB.prepare("UPDATE emails SET read = ?, is_read = ?, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?")
+                  .bind(readVal, readVal, Date.now(), id, id, id)
+                  .run();
+              }
+              if (u.starred !== undefined) {
+                const starVal = u.starred ? 1 : 0;
+                await env.DB.prepare("UPDATE emails SET starred = ?, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?")
+                  .bind(starVal, Date.now(), id, id, id)
+                  .run();
+              }
+              if (u.flagged !== undefined) {
+                const flagVal = u.flagged ? 1 : 0;
+                await env.DB.prepare("UPDATE emails SET flagged = ?, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?")
+                  .bind(flagVal, Date.now(), id, id, id)
+                  .run();
+              }
+              if (u.folder) {
+                const fld = String(u.folder).toLowerCase().trim();
+                const delVal = (u.deleted || fld === "trash") ? 1 : 0;
+                await env.DB.prepare("UPDATE emails SET folder = ?, deleted = ?, trashed_at = ?, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?")
+                  .bind(fld, delVal, u.trashedAt || (delVal ? Date.now() : null), Date.now(), id, id, id)
+                  .run();
+              }
+            }
+          } catch (d1UpErr) {
+            console.warn("[D1 MUTATE UPDATE ERROR]", d1UpErr);
           }
         }
       }

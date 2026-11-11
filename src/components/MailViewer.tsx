@@ -29,7 +29,9 @@ import {
   Calendar,
   RotateCw,
   RotateCcw,
-  X
+  X,
+  Mail,
+  MailOpen
 } from "lucide-react";
 
 // Robust decoder for Quoted-Printable format
@@ -1233,6 +1235,14 @@ export default function MailViewer({
           </button>
 
           <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-1.5" />
+
+          <button
+            onClick={() => onUpdateReadStatus(email.id, !email.read)}
+            className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 rounded cursor-pointer transition-all"
+            title={email.read ? "Mark as Unread" : "Mark as Read"}
+          >
+            {email.read ? <Mail className="w-3.5 h-3.5" /> : <MailOpen className="w-3.5 h-3.5" />}
+          </button>
 
           <button
             onClick={() => onDeleteEmail(email.id)}

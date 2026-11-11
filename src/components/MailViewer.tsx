@@ -875,13 +875,6 @@ export default function MailViewer({
   const [activeEmail, setActiveEmail] = useState<Email>(email);
   const [previewAttachment, setPreviewAttachment] = useState<any | null>(null);
 
-  // Opening a message marks it read immediately; the parent persists the change.
-  useEffect(() => {
-    if (email?.id && !(email.read || (email as any).isRead)) {
-      onUpdateReadStatus(email.id, true);
-    }
-  }, [email?.id, email?.read, (email as any).isRead]);
-
   // Local storage cache lookup for instant reopening
   useEffect(() => {
     const targetId = email.id || email.messageId;

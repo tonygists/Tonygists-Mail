@@ -896,6 +896,7 @@ export default function MailViewer({
   // Self-healing and database retrieval state
   const [healing, setHealing] = useState(false);
   const [healError, setHealError] = useState<string | null>(null);
+  const [isLoadingContent, setIsLoadingContent] = useState(true);
   
   // Progressive loading stages
   const [loadingStage, setLoadingStage] = useState<"idle" | "loading-email" | "retrieving-message" | "rendering-content">("idle");

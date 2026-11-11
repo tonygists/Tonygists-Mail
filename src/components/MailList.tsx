@@ -23,12 +23,14 @@ import {
 
 const getSnippet = (body: string): string => {
   if (!body) return "This email has no message content.";
-  const trimmed = body.trim();
+  // Only process first 2000 characters to avoid regex bottleneck on large bodies
+  const safeBody = body.length > 2000 ? body.substring(0, 2000) : body;
+  const trimmed = safeBody.trim();
   if (trimmed.includes("[Email Content Payload]") || trimmed.includes("[Raw Message Content / Source]") || trimmed.startsWith("{")) {
     return "This email has no message content.";
   }
-  const clean = body.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
-  return clean || "This email has no message content.";
+  const clean = safeBody.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  return clean.substring(0, 100) + (clean.length > 100 ? "..." : "");
 };
 
 interface MailListProps {

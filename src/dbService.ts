@@ -191,8 +191,8 @@ export function purgeLocalCachesForEmails(ids: string[], targetFolder?: string) 
   if (typeof window === "undefined" || !window.localStorage) return;
   try {
     const targetSet = new Set(ids.map(id => String(id).trim().toLowerCase()));
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
+    const allKeys = Object.keys(localStorage);
+    for (const key of allKeys) {
       if (key && (key.startsWith("tg_mail_emails") || key === "tg_mail_emails")) {
         try {
           const raw = localStorage.getItem(key);
@@ -227,6 +227,38 @@ export function purgeLocalCachesForEmails(ids: string[], targetFolder?: string) 
         } catch (e) {}
       }
     }
+
+    // Also update tg_store_emails (used by firebase_mock_db)
+    try {
+      const storeRaw = localStorage.getItem("tg_store_emails");
+      if (storeRaw) {
+        const store = JSON.parse(storeRaw);
+        if (store && typeof store === "object") {
+          let storeChanged = false;
+          for (const [id, e] of Object.entries(store)) {
+            const eid = String((e as any)?.id || id).trim().toLowerCase();
+            const mid = String((e as any)?.messageId || "").trim().toLowerCase();
+            const rid = String((e as any)?.resendMessageId || "").trim().toLowerCase();
+            if (targetSet.has(eid) || (mid && targetSet.has(mid)) || (rid && targetSet.has(rid))) {
+              storeChanged = true;
+              if (targetFolder) {
+                store[id] = {
+                  ...(e as any),
+                  folder: targetFolder,
+                  deleted: targetFolder === "trash",
+                  trashedAt: targetFolder === "trash" ? ((e as any).trashedAt || Date.now()) : null
+                };
+              } else {
+                delete store[id];
+              }
+            }
+          }
+          if (storeChanged) {
+            localStorage.setItem("tg_store_emails", JSON.stringify(store));
+          }
+        }
+      }
+    } catch (e) {}
   } catch (e) {}
 }
 
@@ -234,12 +266,44 @@ export function mutateLocalEmails(deletedIds: string[] = [], updatesMap?: Record
   if (typeof window !== "undefined") {
     fetch("/api/mail/mutate", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${localStorage.getItem("tg_session_token") || ""}`
-      },
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ deletedIds, updatesMap, addedItems })
     }).catch(err => console.warn("Failed to sync local mutation with server:", err));
+
+    // Update tg_store_emails (firebase_mock_db cache)
+    try {
+      const storeRaw = localStorage.getItem("tg_store_emails");
+      if (storeRaw) {
+        const store = JSON.parse(storeRaw);
+        if (store && typeof store === "object") {
+          let storeChanged = false;
+          if (deletedIds.length > 0) {
+            const delSet = new Set(deletedIds.map(d => String(d).trim().toLowerCase()));
+            for (const [sId, item] of Object.entries(store)) {
+              const eid = String((item as any)?.id || sId).trim().toLowerCase();
+              if (delSet.has(eid)) {
+                delete store[sId];
+                storeChanged = true;
+              }
+            }
+          }
+          if (updatesMap) {
+            for (const [uId, up] of Object.entries(updatesMap)) {
+              const lowerUId = String(uId).toLowerCase().trim();
+              for (const [sId, item] of Object.entries(store)) {
+                if (sId.toLowerCase() === lowerUId || String((item as any)?.id).toLowerCase() === lowerUId) {
+                  store[sId] = { ...(item as any), ...up };
+                  storeChanged = true;
+                }
+              }
+            }
+          }
+          if (storeChanged) {
+            localStorage.setItem("tg_store_emails", JSON.stringify(store));
+          }
+        }
+      }
+    } catch (e) {}
   }
 
   const delSet = new Set(deletedIds.map(d => String(d).trim().toLowerCase()));
@@ -260,9 +324,14 @@ export function mutateLocalEmails(deletedIds: string[] = [], updatesMap?: Record
           });
         }
         if (updatesMap) {
+          const lowerUpdates = new Map<string, any>();
+          Object.entries(updatesMap).forEach(([k, v]) => lowerUpdates.set(String(k).trim().toLowerCase(), v));
           newData = newData.map(e => {
             if (!e) return e;
-            const match = updatesMap[e.id] || (e.messageId && updatesMap[e.messageId]) || (e.resendMessageId && updatesMap[e.resendMessageId]);
+            const eid = String(e.id || "").trim().toLowerCase();
+            const mid = String(e.messageId || "").trim().toLowerCase();
+            const rid = String(e.resendMessageId || "").trim().toLowerCase();
+            const match = updatesMap[e.id] || lowerUpdates.get(eid) || (mid && lowerUpdates.get(mid)) || (rid && lowerUpdates.get(rid));
             return match ? { ...e, ...match } : e;
           });
         }
@@ -2283,9 +2352,14 @@ export const dbService = {
           latestFirestoreEmails = latestFirestoreEmails.filter(e => !isTargetMatch(e));
         }
         if (updatesMap) {
+          const lowerUpdates = new Map<string, any>();
+          Object.entries(updatesMap).forEach(([k, v]) => lowerUpdates.set(String(k).trim().toLowerCase(), v));
           const applyUpdates = (e: any) => {
             if (!e) return e;
-            const match = updatesMap[e.id] || (e.messageId && updatesMap[e.messageId]) || (e.resendMessageId && updatesMap[e.resendMessageId]);
+            const eid = String(e.id || "").trim().toLowerCase();
+            const mid = String(e.messageId || "").trim().toLowerCase();
+            const rid = String(e.resendMessageId || "").trim().toLowerCase();
+            const match = updatesMap[e.id] || lowerUpdates.get(eid) || (mid && lowerUpdates.get(mid)) || (rid && lowerUpdates.get(rid));
             return match ? { ...e, ...match } : e;
           };
           initialCachedEmails = initialCachedEmails.map(applyUpdates);
@@ -2705,7 +2779,7 @@ export const dbService = {
     }, 50);
   },
 
-  async updateEmailReadStatus(emailId: string, read: boolean) {
+  async updateEmailReadStatus(emailId: string, read: boolean, mailboxId?: string) {
     mutateLocalEmails([], { [emailId]: { read, isRead: read } });
     try {
       await updateDoc(doc(db, EMAILS_COL, emailId), { read, isRead: read });
@@ -2714,7 +2788,7 @@ export const dbService = {
     }
   },
 
-  async bulkUpdateEmailReadStatus(emailIds: string[], read: boolean) {
+  async bulkUpdateEmailReadStatus(emailIds: string[], read: boolean, mailboxId?: string) {
     if (emailIds.length === 0) return;
     const updates: Record<string, any> = {};
     emailIds.forEach((id) => { updates[id] = { read, isRead: read }; });
@@ -2730,7 +2804,7 @@ export const dbService = {
     }
   },
 
-  async toggleEmailStarred(emailId: string, starred: boolean) {
+  async toggleEmailStarred(emailId: string, starred: boolean, mailboxId?: string) {
     mutateLocalEmails([], { [emailId]: { starred } });
     try {
       await updateDoc(doc(db, EMAILS_COL, emailId), { starred });
@@ -2739,7 +2813,7 @@ export const dbService = {
     }
   },
 
-  async toggleEmailFlagged(emailId: string, flagged: boolean) {
+  async toggleEmailFlagged(emailId: string, flagged: boolean, mailboxId?: string) {
     mutateLocalEmails([], { [emailId]: { flagged } });
     try {
       await updateDoc(doc(db, EMAILS_COL, emailId), { flagged });

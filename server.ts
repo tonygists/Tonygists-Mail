@@ -4594,13 +4594,34 @@ export function isUserAuthorizedForMailbox(user: any, targetMailbox: string): bo
   if (!user || !targetMailbox) return false;
   const cleanTarget = targetMailbox.trim().toLowerCase();
   const userEmail = (user.email || user.id || "").trim().toLowerCase();
-  
-  if (userEmail === cleanTarget) return true;
-  if (user.role === "superadmin") return true;
-  
-  if (user.mailbox_id && user.mailbox_id.trim().toLowerCase() === cleanTarget) return true;
-  if (user.mailbox && user.mailbox.trim().toLowerCase() === cleanTarget) return true;
-  
+  const cleanUserMailboxId = (user.mailboxId || user.mailbox_id || user.mailbox || "").trim().toLowerCase();
+
+  const isSuperAdmin = userEmail === "tonygiststv@gmail.com" || 
+                       userEmail === "tonygists@gmail.com" ||
+                       userEmail === "tonygists2@gmail.com" ||
+                       userEmail === "tonygiststv@tonygistsmail.name.ng" || 
+                       userEmail === "tony@tonygists.name.ng" ||
+                       userEmail === "tonygists@tonygists.name.ng" ||
+                       userEmail === "tony@tonygistsmail.name.ng" ||
+                       cleanUserMailboxId === "tonygiststv@tonygistsmail.name.ng" ||
+                       cleanUserMailboxId === "tony@tonygists.name.ng" ||
+                       cleanUserMailboxId === "tonygists@tonygists.name.ng" ||
+                       user.role === "super_admin" || 
+                       user.role === "superadmin" || 
+                       user.role === "admin";
+  if (isSuperAdmin) return true;
+
+  if (cleanTarget === userEmail || cleanTarget === cleanUserMailboxId) return true;
+
+  // Match username/prefix across custom domains (e.g. tony or tonygists)
+  const targetPrefix = cleanTarget.split("@")[0];
+  const userPrefix = userEmail.split("@")[0];
+  if (targetPrefix && targetPrefix === userPrefix) return true;
+  if (cleanUserMailboxId) {
+    const mbPrefix = cleanUserMailboxId.split("@")[0];
+    if (targetPrefix && targetPrefix === mbPrefix) return true;
+  }
+
   try {
     const mb = getMailboxById(cleanTarget);
     if (mb) {
@@ -5337,7 +5358,8 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
     }
 
     const cleanUserEmail = userEmail.trim().toLowerCase();
-    if (!isUserAuthorizedForMailbox(user, cleanUserEmail)) {
+    const requestedMailbox = (req.query.userEmail || req.query.mailboxId || user.mailboxId || user.mailbox_id || userEmail).toString().trim().toLowerCase();
+    if (!isUserAuthorizedForMailbox(user, requestedMailbox) && !isUserAuthorizedForMailbox(user, cleanUserEmail)) {
       return res.status(403).json({
         success: false,
         error: "FORBIDDEN",
@@ -5346,16 +5368,6 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
     }
 
     const targetFolder = (req.params.folderName || "inbox").trim().toLowerCase();
-
-    const activeExists = await verifyActiveMailboxExists(cleanUserEmail);
-    if (!activeExists) {
-      console.warn(`[MAILBOX ERROR] Request for non-existent or deleted mailbox: ${cleanUserEmail}`);
-      return res.status(404).json({
-        success: false,
-        error: "MAILBOX_NOT_FOUND",
-        message: "The requested active mailbox could not be found or has been deleted."
-      });
-    }
 
     const emailsRef = collection(db, "emails");
     const snapshot = await getDocs(emailsRef);
@@ -5370,10 +5382,12 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
       
       // Permanently deleted emails in deleted_emails tombstone are never shown in any folder
       if (
+        isEmailDeletedTombstone(docId, requestedMailbox) ||
         isEmailDeletedTombstone(docId, cleanUserEmail) ||
+        isEmailDeletedSqlite(docId, requestedMailbox) ||
         isEmailDeletedSqlite(docId, cleanUserEmail) ||
-        (messageId && (isEmailDeletedTombstone(messageId, cleanUserEmail) || isEmailDeletedSqlite(messageId, cleanUserEmail))) ||
-        (resendId && (isEmailDeletedTombstone(resendId, cleanUserEmail) || isEmailDeletedSqlite(resendId, cleanUserEmail)))
+        (messageId && (isEmailDeletedTombstone(messageId, requestedMailbox) || isEmailDeletedTombstone(messageId, cleanUserEmail) || isEmailDeletedSqlite(messageId, requestedMailbox) || isEmailDeletedSqlite(messageId, cleanUserEmail))) ||
+        (resendId && (isEmailDeletedTombstone(resendId, requestedMailbox) || isEmailDeletedTombstone(resendId, cleanUserEmail) || isEmailDeletedSqlite(resendId, requestedMailbox) || isEmailDeletedSqlite(resendId, cleanUserEmail)))
       ) {
         return;
       }
@@ -5392,29 +5406,31 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
 
       const mbId = toSafeString(data.mailboxId);
       const ownerId = toSafeString(data.ownerId);
-      const isMatch = mbId === cleanUserEmail || ownerId === cleanUserEmail;
+      const isMatch = mbId === requestedMailbox || ownerId === requestedMailbox || mbId === cleanUserEmail || ownerId === cleanUserEmail;
 
       if (isMatch) {
         emails.push({
           id: docSnap.id,
           ...data,
-          read: typeof data.read === "boolean" ? data.read : false,
+          read: typeof data.read === "boolean" ? data.read : (typeof data.isRead === "boolean" ? data.isRead : false),
           folder: f
         });
       }
     });
 
     try {
-      const sqliteFolderEmails = getEmailsByFolder(targetFolder, cleanUserEmail);
+      const sqliteFolderEmails = getEmailsByFolder(targetFolder, requestedMailbox);
       for (const sqlEmail of sqliteFolderEmails) {
         const sqlId = sqlEmail.id;
         const sqlMsgId = sqlEmail.messageId || "";
         const sqlResendId = sqlEmail.resendMessageId || "";
         if (
+          isEmailDeletedTombstone(sqlId, requestedMailbox) ||
           isEmailDeletedTombstone(sqlId, cleanUserEmail) ||
+          isEmailDeletedSqlite(sqlId, requestedMailbox) ||
           isEmailDeletedSqlite(sqlId, cleanUserEmail) ||
-          (sqlMsgId && (isEmailDeletedTombstone(sqlMsgId, cleanUserEmail) || isEmailDeletedSqlite(sqlMsgId, cleanUserEmail))) ||
-          (sqlResendId && (isEmailDeletedTombstone(sqlResendId, cleanUserEmail) || isEmailDeletedSqlite(sqlResendId, cleanUserEmail)))
+          (sqlMsgId && (isEmailDeletedTombstone(sqlMsgId, requestedMailbox) || isEmailDeletedTombstone(sqlMsgId, cleanUserEmail) || isEmailDeletedSqlite(sqlMsgId, requestedMailbox) || isEmailDeletedSqlite(sqlMsgId, cleanUserEmail))) ||
+          (sqlResendId && (isEmailDeletedTombstone(sqlResendId, requestedMailbox) || isEmailDeletedTombstone(sqlResendId, cleanUserEmail) || isEmailDeletedSqlite(sqlResendId, requestedMailbox) || isEmailDeletedSqlite(sqlResendId, cleanUserEmail)))
         ) {
           continue;
         }

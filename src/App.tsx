@@ -1,6 +1,15 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { Domain, Mailbox, Email, Folder, Label, MailTab, UserAccount } from "./types";
-import { dbService, triggerManualRefresh, onQuotaError, mutateLocalEmails } from "./dbService";
+import { 
+  dbService, 
+  triggerManualRefresh, 
+  onQuotaError, 
+  mutateLocalEmails,
+  addClientTombstone,
+  removeClientTombstone,
+  addClientTrashed,
+  removeClientTrashed
+} from "./dbService";
 import Sidebar from "./components/Sidebar";
 import MailList from "./components/MailList";
 import MailViewer from "./components/MailViewer";
@@ -403,32 +412,34 @@ export default function App() {
 
   // --- Database Update Proxies for Mail list & detail operations ---
   const handleUpdateReadStatus = async (id: string, read: boolean) => {
-    await dbService.updateEmailReadStatus(id, read);
-    if (selectedEmail && selectedEmail.id === id) {
-      setSelectedEmail({ ...selectedEmail, read });
-    }
+    setSelectedEmail(prev => prev && prev.id === id ? { ...prev, read, isRead: read } : prev);
+    setEmails(prev => prev.map(e => e.id === id ? { ...e, read, isRead: read } : e));
+    await dbService.updateEmailReadStatus(id, read, activeMailbox?.id);
   };
 
   const handleToggleStar = async (id: string, starred: boolean) => {
-    await dbService.toggleEmailStarred(id, starred);
-    if (selectedEmail && selectedEmail.id === id) {
-      setSelectedEmail({ ...selectedEmail, starred });
-    }
+    setSelectedEmail(prev => prev && prev.id === id ? { ...prev, starred } : prev);
+    setEmails(prev => prev.map(e => e.id === id ? { ...e, starred } : e));
+    await dbService.toggleEmailStarred(id, starred, activeMailbox?.id);
   };
 
   const handleToggleFlag = async (id: string, flagged: boolean) => {
-    await dbService.toggleEmailFlagged(id, flagged);
-    if (selectedEmail && selectedEmail.id === id) {
-      setSelectedEmail({ ...selectedEmail, flagged });
-    }
+    setSelectedEmail(prev => prev && prev.id === id ? { ...prev, flagged } : prev);
+    setEmails(prev => prev.map(e => e.id === id ? { ...e, flagged } : e));
+    await dbService.toggleEmailFlagged(id, flagged, activeMailbox?.id);
   };
 
   const handleMoveToFolder = async (id: string, folder: string) => {
     try {
-      await dbService.moveEmailToFolder(id, folder, activeMailbox?.id);
-      if (selectedEmail && selectedEmail.id === id) {
-        setSelectedEmail(null); // Unselect if moved folder
+      const canonical = folder.toLowerCase().trim();
+      if (canonical === "trash") {
+        addClientTrashed(id);
+      } else {
+        removeClientTrashed(id);
       }
+      setEmails(prev => prev.filter(e => e.id !== id));
+      if (selectedEmail?.id === id) setSelectedEmail(null);
+      await dbService.moveEmailToFolder(id, folder, activeMailbox?.id);
     } catch (err: any) {
       console.error("Failed to move email:", err);
       alert(`Could not move email: ${err.message || "Operation failed"}`);
@@ -436,62 +447,95 @@ export default function App() {
   };
 
   const handleDeleteEmail = async (id: string) => {
-    const email = emails.find(e => e.id === id);
-    if (!email) return;
-
+    const email = emails.find(e => e.id === id) || (selectedEmail?.id === id ? selectedEmail : null);
     const targetMailbox = activeMailbox?.id || rawCurrentUser?.mailboxId || rawCurrentUser?.email;
+    const isCurrentlyInTrash = currentFolder.toLowerCase() === "trash" || email?.folder === "trash" || email?.deleted;
+
     try {
-      if (email.folder === "trash" || email.deleted) {
+      if (isCurrentlyInTrash) {
         if (confirm("Delete this email permanently? This action is irreversible.")) {
-          await dbService.deleteEmailPermanently(id, targetMailbox);
+          const tombstones = [id];
+          if (email?.messageId) tombstones.push(email.messageId);
+          if ((email as any)?.resendMessageId) tombstones.push((email as any).resendMessageId);
+          addClientTombstone(tombstones);
+          removeClientTrashed(tombstones);
+          setEmails(prev => prev.filter(e => e.id !== id));
           if (selectedEmail?.id === id) setSelectedEmail(null);
+          await dbService.deleteEmailPermanently(id, targetMailbox);
         }
       } else {
-        await dbService.moveEmailToFolder(id, "trash", targetMailbox);
+        const trashedIds = [id];
+        if (email?.messageId) trashedIds.push(email.messageId);
+        if ((email as any)?.resendMessageId) trashedIds.push((email as any).resendMessageId);
+        addClientTrashed(trashedIds);
+        setEmails(prev => prev.filter(e => e.id !== id));
         if (selectedEmail?.id === id) setSelectedEmail(null);
+        await dbService.moveEmailToFolder(id, "trash", targetMailbox);
       }
     } catch (err: any) {
-      console.warn("Server delete sync notice:", err?.message);
-      // Perform local optimistic delete so user is never blocked
-      if (email.folder === "trash" || email.deleted) {
+      console.warn("Delete/trash action notice:", err?.message);
+      if (isCurrentlyInTrash) {
         mutateLocalEmails([id]);
       } else {
         mutateLocalEmails([], { [id]: { folder: "trash", deleted: true, trashedAt: Date.now() } });
       }
+      setEmails(prev => prev.filter(e => e.id !== id));
       if (selectedEmail?.id === id) setSelectedEmail(null);
     }
   };
 
   const handleRestoreEmail = async (id: string) => {
+    const email = emails.find(e => e.id === id) || (selectedEmail?.id === id ? selectedEmail : null);
     const targetMailbox = activeMailbox?.id || rawCurrentUser?.mailboxId || rawCurrentUser?.email;
+    const ids = [id];
+    if (email?.messageId) ids.push(email.messageId);
+    if ((email as any)?.resendMessageId) ids.push((email as any).resendMessageId);
+    removeClientTombstone(ids);
+    removeClientTrashed(ids);
+    setEmails(prev => prev.filter(e => e.id !== id));
+    if (selectedEmail?.id === id) setSelectedEmail(null);
     try {
       await dbService.restoreEmailFromTrash(id, targetMailbox);
-      if (selectedEmail?.id === id) setSelectedEmail(null);
     } catch (err: any) {
-      console.warn("Server restore sync notice:", err?.message);
+      console.warn("Restore email notice:", err?.message);
       mutateLocalEmails([], { [id]: { folder: "inbox", deleted: false, trashedAt: null, restoredAt: Date.now() } });
-      if (selectedEmail?.id === id) setSelectedEmail(null);
     }
   };
 
   const handleBulkDeleteEmails = async (ids: string[]) => {
     if (ids.length === 0) return;
     const selectedEmails = emails.filter(e => ids.includes(e.id));
-    const inTrash = selectedEmails.some(e => e.folder === "trash" || e.deleted);
+    const inTrash = currentFolder.toLowerCase() === "trash" || selectedEmails.some(e => e.folder === "trash" || e.deleted);
     const targetMailbox = activeMailbox?.id || rawCurrentUser?.mailboxId || rawCurrentUser?.email;
+    const idSet = new Set(ids);
 
     try {
       if (inTrash) {
         if (confirm(`Delete the selected ${ids.length} email(s) permanently? This action is irreversible.`)) {
+          const allTombstones = [...ids];
+          selectedEmails.forEach(e => {
+            if (e.messageId) allTombstones.push(e.messageId);
+            if ((e as any).resendMessageId) allTombstones.push((e as any).resendMessageId);
+          });
+          addClientTombstone(allTombstones);
+          removeClientTrashed(allTombstones);
+          setEmails(prev => prev.filter(e => !idSet.has(e.id)));
+          if (selectedEmail && idSet.has(selectedEmail.id)) setSelectedEmail(null);
           await dbService.bulkDeleteEmailsPermanently(ids, targetMailbox);
-          if (selectedEmail && ids.includes(selectedEmail.id)) setSelectedEmail(null);
         }
       } else {
+        const allTrashed = [...ids];
+        selectedEmails.forEach(e => {
+          if (e.messageId) allTrashed.push(e.messageId);
+          if ((e as any).resendMessageId) allTrashed.push((e as any).resendMessageId);
+        });
+        addClientTrashed(allTrashed);
+        setEmails(prev => prev.filter(e => !idSet.has(e.id)));
+        if (selectedEmail && idSet.has(selectedEmail.id)) setSelectedEmail(null);
         await dbService.bulkMoveEmailsToFolder(ids, "trash", targetMailbox);
-        if (selectedEmail && ids.includes(selectedEmail.id)) setSelectedEmail(null);
       }
     } catch (err: any) {
-      console.warn("Server bulk delete sync notice:", err?.message);
+      console.warn("Bulk delete action notice:", err?.message);
       if (inTrash) {
         mutateLocalEmails(ids);
       } else {
@@ -499,38 +543,64 @@ export default function App() {
         ids.forEach(i => { updateMap[i] = { folder: "trash", deleted: true, trashedAt: Date.now() }; });
         mutateLocalEmails([], updateMap);
       }
-      if (selectedEmail && ids.includes(selectedEmail.id)) setSelectedEmail(null);
+      setEmails(prev => prev.filter(e => !idSet.has(e.id)));
+      if (selectedEmail && idSet.has(selectedEmail.id)) setSelectedEmail(null);
     }
   };
 
   const handleBulkRestoreEmails = async (ids: string[]) => {
     if (ids.length === 0) return;
+    const targetMailbox = activeMailbox?.id || rawCurrentUser?.mailboxId || rawCurrentUser?.email;
+    const idSet = new Set(ids);
+    const selectedEmails = emails.filter(e => idSet.has(e.id));
+    const allIds = [...ids];
+    selectedEmails.forEach(e => {
+      if (e.messageId) allIds.push(e.messageId);
+      if ((e as any).resendMessageId) allIds.push((e as any).resendMessageId);
+    });
+    removeClientTombstone(allIds);
+    removeClientTrashed(allIds);
+    setEmails(prev => prev.filter(e => !idSet.has(e.id)));
+    if (selectedEmail && idSet.has(selectedEmail.id)) setSelectedEmail(null);
     try {
-      await dbService.bulkRestoreEmailsFromTrash(ids, activeMailbox?.id);
-      if (selectedEmail && ids.includes(selectedEmail.id)) setSelectedEmail(null);
+      await dbService.bulkRestoreEmailsFromTrash(ids, targetMailbox);
     } catch (err: any) {
-      console.error("Failed to bulk restore emails:", err);
-      alert(`Could not restore selected emails: ${err.message || "Operation failed"}`);
+      console.warn("Bulk restore notice:", err?.message);
+      const updateMap: Record<string, any> = {};
+      ids.forEach(i => { updateMap[i] = { folder: "inbox", deleted: false, trashedAt: null, restoredAt: Date.now() }; });
+      mutateLocalEmails([], updateMap);
     }
   };
 
   const handleEmptyTrash = async () => {
+    const targetMailbox = activeMailbox?.id || rawCurrentUser?.mailboxId || rawCurrentUser?.email;
+    const trashedIds = emails.map(e => e.id);
+    addClientTombstone(trashedIds);
+    setEmails([]);
+    setSelectedEmail(null);
     try {
-      await dbService.emptyTrash(activeMailbox?.id);
-      setSelectedEmail(null);
+      await dbService.emptyTrash(targetMailbox);
       await triggerManualRefresh();
     } catch (err: any) {
-      console.error("Failed to empty trash:", err);
-      alert(`Could not empty trash: ${err.message || "Operation failed"}`);
+      console.warn("Empty trash notice:", err?.message);
+      mutateLocalEmails(trashedIds);
     }
   };
 
   const handleBulkMoveToFolder = async (ids: string[], folder: string) => {
     try {
-      await dbService.bulkMoveEmailsToFolder(ids, folder, activeMailbox?.id);
-      if (selectedEmail && ids.includes(selectedEmail.id)) {
-        setSelectedEmail(null); // Unselect if active email moved folder
+      const canonical = folder.toLowerCase().trim();
+      const idSet = new Set(ids);
+      if (canonical === "trash") {
+        addClientTrashed(ids);
+      } else {
+        removeClientTrashed(ids);
       }
+      setEmails(prev => prev.filter(e => !idSet.has(e.id)));
+      if (selectedEmail && idSet.has(selectedEmail.id)) {
+        setSelectedEmail(null);
+      }
+      await dbService.bulkMoveEmailsToFolder(ids, folder, activeMailbox?.id);
     } catch (err: any) {
       console.error("Failed to bulk move emails:", err);
       alert(`Could not move selected emails: ${err.message || "Operation failed"}`);
@@ -539,10 +609,10 @@ export default function App() {
 
   const handleBulkUpdateReadStatus = async (ids: string[], read: boolean) => {
     if (ids.length === 0) return;
-    await dbService.bulkUpdateEmailReadStatus(ids, read);
-    if (selectedEmail && ids.includes(selectedEmail.id)) {
-      setSelectedEmail({ ...selectedEmail, read });
-    }
+    const idSet = new Set(ids);
+    setSelectedEmail(prev => prev && idSet.has(prev.id) ? { ...prev, read, isRead: read } : prev);
+    setEmails(prev => prev.map(e => idSet.has(e.id) ? { ...e, read, isRead: read } : e));
+    await dbService.bulkUpdateEmailReadStatus(ids, read, activeMailbox?.id);
   };
 
   const handleUpdateLabels = async (id: string, labels: string[]) => {
@@ -1122,9 +1192,11 @@ export default function App() {
                   if (email.folder === "drafts") {
                     handleEditDraft(email);
                   } else {
-                    setSelectedEmail(email);
+                    const readEmail = { ...email, read: true, isRead: true };
+                    setSelectedEmail(readEmail);
                     setCurrentMobilePanel("viewer");
                     if (!email.read) {
+                      setEmails(prev => prev.map(e => e.id === email.id ? { ...e, read: true, isRead: true } : e));
                       handleUpdateReadStatus(email.id, true);
                     }
                   }

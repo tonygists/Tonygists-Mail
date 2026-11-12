@@ -5107,7 +5107,7 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
         emails.push({
           id: docSnap.id,
           ...data,
-          read: typeof data.read === "boolean" ? data.read : false,
+          read: Boolean(data.read === true || data.read === 1 || data.read === "1" || data.read === "true"),
           folder: "inbox"
         });
       }
@@ -5130,7 +5130,7 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
         ) {
           emails.push({
             ...sqlEmail,
-            read: typeof sqlEmail.read === "boolean" ? sqlEmail.read : false,
+            read: Boolean(sqlEmail.read),
             folder: "inbox"
           });
         }
@@ -5159,7 +5159,7 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
           emails.push({
             id: inMem.id || inMem.messageId || `inbound-${cleanUserEmail}-${emails.length}`,
             ...inMem,
-            read: typeof inMem.read === "boolean" ? inMem.read : false,
+            read: Boolean(inMem.read === true || inMem.read === 1 || inMem.read === "1" || inMem.read === "true"),
             folder: "inbox"
           });
         }
@@ -5400,7 +5400,7 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
         emails.push({
           id: docSnap.id,
           ...data,
-          read: typeof data.read === "boolean" ? data.read : false,
+          read: Boolean(data.read === true || data.read === 1 || data.read === "1" || data.read === "true"),
           folder: f
         });
       }
@@ -5423,7 +5423,7 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
 
         emails.push({
           ...sqlEmail,
-          read: typeof sqlEmail.read === "boolean" ? sqlEmail.read : false,
+          read: Boolean(sqlEmail.read),
           folder: sqlEmail.folder || targetFolder
         });
       }
@@ -5465,7 +5465,7 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
           emails.push({
             id: inMem.id || inMem.messageId || `mem-${cleanUserEmail}-${emails.length}`,
             ...inMem,
-            read: typeof inMem.read === "boolean" ? inMem.read : false,
+            read: Boolean(inMem.read === true || inMem.read === 1 || inMem.read === "1" || inMem.read === "true"),
             folder: f
           });
         }

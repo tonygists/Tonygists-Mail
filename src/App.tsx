@@ -162,10 +162,46 @@ export default function App() {
   // --- Global state variables ---
   const [domains, setDomains] = useState<Domain[]>([]);
   const [mailboxes, setMailboxes] = useState<Mailbox[]>([]);
-  const [activeMailbox, setActiveMailbox] = useState<Mailbox | null>(null);
+  const [activeMailbox, setActiveMailbox] = useState<Mailbox | null>(() => {
+    try {
+      const saved = localStorage.getItem("tg_active_mailbox");
+      if (saved) return JSON.parse(saved);
+      const userSaved = localStorage.getItem("tg_mail_user");
+      if (userSaved) {
+        const u = JSON.parse(userSaved);
+        const mbId = (u.mailboxId || u.email || "tonygiststv@tonygistsmail.name.ng").trim().toLowerCase();
+        return {
+          id: mbId,
+          name: u.name || mbId.split("@")[0],
+          domain: mbId.split("@")[1] || "tonygistsmail.name.ng",
+          ownerId: u.email || mbId,
+          avatarColor: "#007eff",
+          createdAt: Date.now()
+        };
+      }
+    } catch (e) {}
+    return {
+      id: "tonygiststv@tonygistsmail.name.ng",
+      name: "Tony Gists Mail",
+      domain: "tonygistsmail.name.ng",
+      ownerId: "tonygiststv@gmail.com",
+      avatarColor: "#007eff",
+      createdAt: Date.now()
+    };
+  });
   const [emails, setEmails] = useState<Email[]>([]);
   const [customFolders, setCustomFolders] = useState<Folder[]>([]);
   const [customLabels, setCustomLabels] = useState<Label[]>([]);
+  const [inboxUnreadCount, setInboxUnreadCount] = useState<number>(0);
+
+  // Keep activeMailbox persisted to localStorage
+  useEffect(() => {
+    if (activeMailbox) {
+      try {
+        localStorage.setItem("tg_active_mailbox", JSON.stringify(activeMailbox));
+      } catch (e) {}
+    }
+  }, [activeMailbox]);
 
   // Pagination and Refresh States
   const [emailLimit, setEmailLimit] = useState<number>(20);
@@ -365,7 +401,6 @@ export default function App() {
 
     return () => {
       unsubEmails();
-      setEmails([]);
     };
   }, [activeMailbox?.id, currentFolder, emailLimit]);
 
@@ -764,7 +799,16 @@ export default function App() {
     return true;
   });
 
-  const unreadCount = emails.filter(e => e && (e.folder || "inbox").trim().toLowerCase() === "inbox" && !e.read).length;
+  useEffect(() => {
+    if (currentFolder === "inbox") {
+      const count = emails.filter(e => e && (e.folder || "inbox").trim().toLowerCase() === "inbox" && !e.read).length;
+      setInboxUnreadCount(count);
+    }
+  }, [emails, currentFolder]);
+
+  const unreadCount = currentFolder === "inbox" 
+    ? emails.filter(e => e && (e.folder || "inbox").trim().toLowerCase() === "inbox" && !e.read).length
+    : inboxUnreadCount;
 
   // --- Render Profile Deleted Error Screen ---
   if (isProfileDeleted) {

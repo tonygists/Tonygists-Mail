@@ -2141,10 +2141,26 @@ export const dbService = {
         const key = getDedupeKey(item);
         if (key) {
           const existing = map.get(key);
-          if (existing && existing.id && !existing.id.startsWith("mem-") && item.id && item.id.startsWith("mem-")) {
-            map.set(key, { ...item, ...existing });
+          if (existing) {
+            // Protect optimistic user actions (read, starred, flagged) if recent (< 30s)
+            const isRecentUserAction = (existing as any)._userStatusTimestamp && (Date.now() - (existing as any)._userStatusTimestamp < 30000);
+            const merged = { ...existing, ...item };
+            if (isRecentUserAction) {
+              if ((existing as any).read !== undefined) {
+                merged.read = (existing as any).read;
+                (merged as any).isRead = (existing as any).isRead;
+              }
+              if ((existing as any).starred !== undefined) merged.starred = (existing as any).starred;
+              if ((existing as any).flagged !== undefined) merged.flagged = (existing as any).flagged;
+              (merged as any)._userStatusTimestamp = (existing as any)._userStatusTimestamp;
+            }
+            if (existing.id && !existing.id.startsWith("mem-") && item.id && item.id.startsWith("mem-")) {
+              map.set(key, { ...merged, id: existing.id });
+            } else {
+              map.set(key, merged);
+            }
           } else {
-            map.set(key, { ...(existing || {}), ...item });
+            map.set(key, item);
           }
         }
       }
@@ -2154,7 +2170,22 @@ export const dbService = {
         const key = getDedupeKey(item);
         if (key) {
           const existing = map.get(key);
-          map.set(key, { ...(existing || {}), ...item });
+          if (existing) {
+            const isRecentUserAction = (existing as any)._userStatusTimestamp && (Date.now() - (existing as any)._userStatusTimestamp < 30000);
+            const merged = { ...existing, ...item };
+            if (isRecentUserAction) {
+              if ((existing as any).read !== undefined) {
+                merged.read = (existing as any).read;
+                (merged as any).isRead = (existing as any).isRead;
+              }
+              if ((existing as any).starred !== undefined) merged.starred = (existing as any).starred;
+              if ((existing as any).flagged !== undefined) merged.flagged = (existing as any).flagged;
+              (merged as any)._userStatusTimestamp = (existing as any)._userStatusTimestamp;
+            }
+            map.set(key, merged);
+          } else {
+            map.set(key, item);
+          }
         }
       }
 
@@ -2706,7 +2737,19 @@ export const dbService = {
   },
 
   async updateEmailReadStatus(emailId: string, read: boolean) {
-    mutateLocalEmails([], { [emailId]: { read, isRead: read } });
+    mutateLocalEmails([], { [emailId]: { read, isRead: read, _userStatusTimestamp: Date.now() } });
+    
+    // Authoritatively persist to Cloudflare / Express server
+    try {
+      await fetch("/api/mail/read", {
+        method: "POST",
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ id: emailId, read, isRead: read })
+      });
+    } catch (apiErr: any) {
+      console.warn("[API] Failed to update read status on server:", apiErr);
+    }
+
     try {
       await updateDoc(doc(db, EMAILS_COL, emailId), { read, isRead: read });
     } catch (dbErr: any) {
@@ -2716,9 +2759,22 @@ export const dbService = {
 
   async bulkUpdateEmailReadStatus(emailIds: string[], read: boolean) {
     if (emailIds.length === 0) return;
+    const now = Date.now();
     const updates: Record<string, any> = {};
-    emailIds.forEach((id) => { updates[id] = { read, isRead: read }; });
+    emailIds.forEach((id) => { updates[id] = { read, isRead: read, _userStatusTimestamp: now }; });
     mutateLocalEmails([], updates);
+
+    // Single batch request to server
+    try {
+      await fetch("/api/mail/read", {
+        method: "POST",
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ ids: emailIds, read, isRead: read })
+      });
+    } catch (apiErr: any) {
+      console.warn("[API] Failed to bulk update read status on server:", apiErr);
+    }
+
     try {
       const batch = writeBatch(db);
       emailIds.forEach((id) => {
@@ -2731,7 +2787,19 @@ export const dbService = {
   },
 
   async toggleEmailStarred(emailId: string, starred: boolean) {
-    mutateLocalEmails([], { [emailId]: { starred } });
+    mutateLocalEmails([], { [emailId]: { starred, _userStatusTimestamp: Date.now() } });
+
+    // Authoritatively persist to Cloudflare / Express server
+    try {
+      await fetch("/api/mail/star", {
+        method: "POST",
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ id: emailId, starred })
+      });
+    } catch (apiErr: any) {
+      console.warn("[API] Failed to toggle star status on server:", apiErr);
+    }
+
     try {
       await updateDoc(doc(db, EMAILS_COL, emailId), { starred });
     } catch (dbErr: any) {
@@ -2740,7 +2808,19 @@ export const dbService = {
   },
 
   async toggleEmailFlagged(emailId: string, flagged: boolean) {
-    mutateLocalEmails([], { [emailId]: { flagged } });
+    mutateLocalEmails([], { [emailId]: { flagged, _userStatusTimestamp: Date.now() } });
+
+    // Authoritatively persist to Cloudflare / Express server
+    try {
+      await fetch("/api/mail/flag", {
+        method: "POST",
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ id: emailId, flagged })
+      });
+    } catch (apiErr: any) {
+      console.warn("[API] Failed to toggle flag status on server:", apiErr);
+    }
+
     try {
       await updateDoc(doc(db, EMAILS_COL, emailId), { flagged });
     } catch (dbErr: any) {
@@ -2815,17 +2895,16 @@ export const dbService = {
 
   async bulkDeleteEmailsPermanently(emailIds: string[], mailboxId?: string) {
     if (emailIds.length === 0) return;
-    const promises = emailIds.map(id =>
-      fetch("/api/mail/delete", {
-        method: "POST",
-        headers: getAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ id, mailboxId })
-      }).then(r => safeParseJson(r))
-    );
-    const results = await Promise.all(promises);
-    const failed = results.find(r => r?.success === false);
-    if (failed) {
-      throw new Error(failed.error || "Failed to permanently delete some emails on server");
+    
+    // Batch request to server endpoint
+    const res = await fetch("/api/mail/delete", {
+      method: "POST",
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ ids: emailIds, mailboxId })
+    });
+    const result = await safeParseJson(res);
+    if (!res.ok || result?.success === false) {
+      throw new Error(result?.error || result?.message || "Failed to permanently delete emails on server");
     }
 
     addClientTombstone(emailIds);
@@ -2849,17 +2928,15 @@ export const dbService = {
     const canonicalFolder = getCanonicalFolderId(folder);
     const isTrash = canonicalFolder === "trash";
 
-    const promises = emailIds.map(id => 
-      fetch("/api/mail/move", {
-        method: "POST",
-        headers: getAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ id, folder: canonicalFolder, mailboxId })
-      }).then(r => safeParseJson(r))
-    );
-    const results = await Promise.all(promises);
-    const failed = results.find(r => r?.success === false);
-    if (failed) {
-      throw new Error(failed.error || "Failed to move some emails on server");
+    // Batch request to server endpoint
+    const res = await fetch("/api/mail/move", {
+      method: "POST",
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ ids: emailIds, folder: canonicalFolder, mailboxId })
+    });
+    const result = await safeParseJson(res);
+    if (!res.ok || result?.success === false) {
+      throw new Error(result?.error || result?.message || "Failed to move emails on server");
     }
 
     if (isTrash) {
@@ -2932,17 +3009,16 @@ export const dbService = {
 
   async bulkRestoreEmailsFromTrash(emailIds: string[], mailboxId?: string, targetFolder: string = "inbox") {
     if (emailIds.length === 0) return;
-    const promises = emailIds.map(id =>
-      fetch("/api/mail/restore", {
-        method: "POST",
-        headers: getAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ id, targetFolder, mailboxId })
-      }).then(r => safeParseJson(r))
-    );
-    const results = await Promise.all(promises);
-    const failed = results.find(r => r?.success === false);
-    if (failed) {
-      throw new Error(failed.error || "Failed to restore some emails on server");
+    
+    // Batch request to server endpoint
+    const res = await fetch("/api/mail/restore", {
+      method: "POST",
+      headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ ids: emailIds, targetFolder, mailboxId })
+    });
+    const result = await safeParseJson(res);
+    if (!res.ok || result?.success === false) {
+      throw new Error(result?.error || result?.message || "Failed to restore emails on server");
     }
 
     removeClientTombstone(emailIds);

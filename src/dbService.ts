@@ -2142,8 +2142,8 @@ export const dbService = {
         if (key) {
           const existing = map.get(key);
           if (existing) {
-            // Protect optimistic user actions (read, starred, flagged) if recent (< 30s)
-            const isRecentUserAction = (existing as any)._userStatusTimestamp && (Date.now() - (existing as any)._userStatusTimestamp < 30000);
+            // Protect user status actions permanently once performed
+            const isRecentUserAction = !!(existing as any)._userStatusTimestamp;
             const merged = { ...existing, ...item };
             if (isRecentUserAction) {
               if ((existing as any).read !== undefined) {
@@ -2171,7 +2171,7 @@ export const dbService = {
         if (key) {
           const existing = map.get(key);
           if (existing) {
-            const isRecentUserAction = (existing as any)._userStatusTimestamp && (Date.now() - (existing as any)._userStatusTimestamp < 30000);
+            const isRecentUserAction = !!(existing as any)._userStatusTimestamp;
             const merged = { ...existing, ...item };
             if (isRecentUserAction) {
               if ((existing as any).read !== undefined) {

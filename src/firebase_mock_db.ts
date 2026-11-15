@@ -237,32 +237,136 @@ function saveClientStore(colName: string, map: Record<string, any>) {
   } catch (e) {}
 }
 
+function getRpcAuthHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (typeof window === "undefined" || !window.localStorage) return headers;
+
+  let token = localStorage.getItem("tg_session_token");
+  let userEmail = "";
+  try {
+    const rawUser = localStorage.getItem("tg_mail_user");
+    if (rawUser) {
+      const u = JSON.parse(rawUser);
+      userEmail = String(u.email || u.id || u.mailboxId || "").trim().toLowerCase();
+      if (!token || token.startsWith("cf-token-")) {
+        token = u.sessionToken || u.token || userEmail;
+      }
+    }
+  } catch (e) {}
+
+  const effectiveToken = token || userEmail;
+  if (effectiveToken) {
+    headers["Authorization"] = `Bearer ${effectiveToken}`;
+    headers["x-session-token"] = effectiveToken;
+  }
+  if (userEmail) {
+    headers["x-user-email"] = userEmail;
+  }
+  return headers;
+}
+
+function getLocalTombstoneSet(): Set<string> {
+  if (typeof window === "undefined" || !window.localStorage) return new Set();
+  try {
+    const raw = localStorage.getItem("tg_mail_deleted_tombstones");
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return new Set(arr.map((s: any) => String(s || "").trim().toLowerCase()).filter(Boolean));
+    }
+  } catch (e) {}
+  return new Set();
+}
+
+function updateMatchingStoreRecords(store: Record<string, any>, id: string, data: Record<string, any>) {
+  const target = String(id || "").trim().toLowerCase();
+  if (!target) return;
+  if (store[id]) {
+    store[id] = { ...store[id], ...data };
+  }
+  Object.keys(store).forEach((k) => {
+    const item = store[k];
+    if (!item) return;
+    const itemId = String(item.id || k).trim().toLowerCase();
+    const mid = String(item.messageId || "").trim().toLowerCase();
+    const rid = String(item.resendMessageId || "").trim().toLowerCase();
+    if (itemId === target || mid === target || rid === target) {
+      store[k] = { ...item, ...data };
+    }
+  });
+}
+
+function deleteMatchingStoreRecords(store: Record<string, any>, id: string) {
+  const target = String(id || "").trim().toLowerCase();
+  if (!target) return;
+  delete store[id];
+  Object.keys(store).forEach((k) => {
+    const item = store[k];
+    if (!item) return;
+    const itemId = String(item.id || k).trim().toLowerCase();
+    const mid = String(item.messageId || "").trim().toLowerCase();
+    const rid = String(item.resendMessageId || "").trim().toLowerCase();
+    if (k.trim().toLowerCase() === target || itemId === target || mid === target || rid === target) {
+      delete store[k];
+    }
+  });
+}
+
 // Helper to call backend RPC endpoint with automatic client cache fallback
 async function executeDbRpc(action: string, payload: any): Promise<any> {
   const colName = payload?.colName || payload?.path || "";
 
   try {
-    const token = typeof window !== "undefined" ? localStorage.getItem("tg_session_token") : null;
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-    }
-
     const response = await fetch("/api/local-db", {
       method: "POST",
-      headers,
+      headers: getRpcAuthHeaders(),
       body: JSON.stringify({ action, ...payload })
     });
 
     if (response.ok) {
       const data = await response.json();
-      // On success, update local store with fresh remote data
-      if (action === "getDocs" && Array.isArray(data.docs) && colName) {
+      // On success, sync local fallback store cleanly with fresh remote data
+      if (colName) {
         const store = getClientStore(colName);
-        data.docs.forEach((d: any) => {
-          if (d && d.id) store[d.id] = d;
-        });
-        saveClientStore(colName, store);
+        if (action === "getDocs" && Array.isArray(data.docs)) {
+          const tombstones = colName === "emails" ? getLocalTombstoneSet() : new Set<string>();
+          if (colName === "emails" && tombstones.size > 0) {
+            Object.keys(store).forEach((k) => {
+              const item = store[k];
+              if (!item) return;
+              const eid = String(item.id || k).trim().toLowerCase();
+              const mid = String(item.messageId || "").trim().toLowerCase();
+              const rid = String(item.resendMessageId || "").trim().toLowerCase();
+              if (tombstones.has(eid) || (mid && tombstones.has(mid)) || (rid && tombstones.has(rid))) {
+                delete store[k];
+              }
+            });
+          }
+          data.docs.forEach((d: any) => {
+            if (d && d.id) store[d.id] = d;
+          });
+          saveClientStore(colName, store);
+        } else if (action === "updateDoc" && payload.id) {
+          updateMatchingStoreRecords(store, payload.id, payload.data || {});
+          saveClientStore(colName, store);
+        } else if (action === "setDoc" && payload.id) {
+          store[payload.id] = { ...(store[payload.id] || {}), ...(payload.data || {}), id: payload.id };
+          saveClientStore(colName, store);
+        } else if (action === "deleteDoc" && payload.id) {
+          deleteMatchingStoreRecords(store, payload.id);
+          saveClientStore(colName, store);
+        } else if (action === "commitBatch" && Array.isArray(payload.operations)) {
+          for (const op of payload.operations) {
+            const opStore = getClientStore(op.colName);
+            if (op.action === "setDoc") {
+              opStore[op.id] = { ...(opStore[op.id] || {}), ...op.data, id: op.id };
+            } else if (op.action === "updateDoc") {
+              updateMatchingStoreRecords(opStore, op.id, op.data || {});
+            } else if (op.action === "deleteDoc") {
+              deleteMatchingStoreRecords(opStore, op.id);
+            }
+            saveClientStore(op.colName, opStore);
+          }
+        }
       }
       return data;
     }
@@ -281,19 +385,57 @@ async function executeDbRpc(action: string, payload: any): Promise<any> {
 
   if (action === "getDocs") {
     let items = Object.values(store);
+    if (colName === "emails") {
+      const tombstones = getLocalTombstoneSet();
+      items = items.filter((it: any) => {
+        if (!it) return false;
+        const eid = String(it.id || "").trim().toLowerCase();
+        const mid = String(it.messageId || "").trim().toLowerCase();
+        const rid = String(it.resendMessageId || "").trim().toLowerCase();
+        return !tombstones.has(eid) && (!mid || !tombstones.has(mid)) && (!rid || !tombstones.has(rid));
+      });
+    }
     // Apply constraints if present
+    let limitVal: number | null = null;
     if (Array.isArray(payload.constraints)) {
       for (const c of payload.constraints) {
-        if (c.type === "where" && c.field && c.op === "==") {
-          items = items.filter((it: any) => it[c.field] === c.val);
+        if (c.type === "where" && c.field) {
+          const normalizeVal = (v: any) => typeof v === "string" ? v.trim().toLowerCase() : v;
+          if (c.op === "==") {
+            const target = normalizeVal(c.val);
+            items = items.filter((it: any) => normalizeVal(it?.[c.field]) === target);
+          } else if (c.op === "!=") {
+            const target = normalizeVal(c.val);
+            items = items.filter((it: any) => normalizeVal(it?.[c.field]) !== target);
+          } else if (c.op === "in" && Array.isArray(c.val)) {
+            const allowed = c.val.map(normalizeVal);
+            items = items.filter((it: any) => allowed.includes(normalizeVal(it?.[c.field])));
+          } else if (c.op === "array-contains") {
+            const target = normalizeVal(c.val);
+            items = items.filter((it: any) => Array.isArray(it?.[c.field]) && it[c.field].some((el: any) => normalizeVal(el) === target));
+          }
+        } else if (c.type === "orderBy" && c.field) {
+          const dir = c.dir === "desc" ? -1 : 1;
+          items.sort((a: any, b: any) => {
+            const av = a?.[c.field] ?? 0;
+            const bv = b?.[c.field] ?? 0;
+            if (av < bv) return -1 * dir;
+            if (av > bv) return 1 * dir;
+            return 0;
+          });
+        } else if (c.type === "limit" && typeof c.limitValue === "number") {
+          limitVal = c.limitValue;
         }
       }
+    }
+    if (limitVal !== null && limitVal >= 0) {
+      items = items.slice(0, limitVal);
     }
     return { docs: items };
   }
 
   if (action === "setDoc") {
-    store[payload.id] = { ...payload.data, id: payload.id };
+    store[payload.id] = { ...(store[payload.id] || {}), ...payload.data, id: payload.id };
     saveClientStore(colName, store);
     return { success: true, id: payload.id };
   }
@@ -306,15 +448,13 @@ async function executeDbRpc(action: string, payload: any): Promise<any> {
   }
 
   if (action === "updateDoc") {
-    if (store[payload.id]) {
-      store[payload.id] = { ...store[payload.id], ...payload.data };
-      saveClientStore(colName, store);
-    }
+    updateMatchingStoreRecords(store, payload.id, payload.data || {});
+    saveClientStore(colName, store);
     return { success: true };
   }
 
   if (action === "deleteDoc") {
-    delete store[payload.id];
+    deleteMatchingStoreRecords(store, payload.id);
     saveClientStore(colName, store);
     return { success: true };
   }
@@ -324,11 +464,11 @@ async function executeDbRpc(action: string, payload: any): Promise<any> {
       for (const op of payload.operations) {
         const opStore = getClientStore(op.colName);
         if (op.action === "setDoc") {
-          opStore[op.id] = { ...op.data, id: op.id };
-        } else if (op.action === "updateDoc" && opStore[op.id]) {
-          opStore[op.id] = { ...opStore[op.id], ...op.data };
+          opStore[op.id] = { ...(opStore[op.id] || {}), ...op.data, id: op.id };
+        } else if (op.action === "updateDoc") {
+          updateMatchingStoreRecords(opStore, op.id, op.data || {});
         } else if (op.action === "deleteDoc") {
-          delete opStore[op.id];
+          deleteMatchingStoreRecords(opStore, op.id);
         }
         saveClientStore(op.colName, opStore);
       }

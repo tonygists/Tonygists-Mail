@@ -308,7 +308,7 @@ export default function MailList({
           <button 
             onClick={handleSelectAll}
             className="text-gray-500 hover:text-gray-800 cursor-pointer"
-            title="Select All"
+            title={selectedIds.length === filteredEmails.length && filteredEmails.length > 0 ? "Deselect All" : "Select All"}
           >
             {selectedIds.length === filteredEmails.length && filteredEmails.length > 0 ? (
               <CheckSquare className="w-4 h-4 text-blue-600" />
@@ -476,7 +476,7 @@ export default function MailList({
                   <div className="flex items-center gap-1.5 overflow-hidden">
                     <button
                       onClick={(e) => handleToggleSelect(email.id, e)}
-                      className="text-gray-300 hover:text-gray-600 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                      className={`text-gray-300 hover:text-gray-600 focus:opacity-100 transition-opacity cursor-pointer ${isChecked ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
                     >
                       {isChecked ? (
                         <CheckSquare className="w-3.5 h-3.5 text-blue-600" />

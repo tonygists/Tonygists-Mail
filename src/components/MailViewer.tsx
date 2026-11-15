@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { Email, Folder, Label } from "../types";
 import { safeParseJson } from "../lib/safeFetch";
 import { callGeminiApi } from "../lib/geminiClient";
+import { getAuthHeaders } from "../dbService";
 import { 
   Reply, 
   CornerUpLeft, 
@@ -978,7 +979,10 @@ export default function MailViewer({
 
     let retryCount = 0;
     const attemptFetch = () => {
-      fetch(`/api/mail/message/${encodeURIComponent(targetId)}?userEmail=${userEmailParam}`)
+      fetch(`/api/mail/message/${encodeURIComponent(targetId)}?userEmail=${userEmailParam}`, {
+        headers: getAuthHeaders(),
+        cache: "no-store"
+      })
         .then(res => res.ok ? res.json() : null)
         .then(data => {
           if (data && data.success && data.email) {
@@ -1003,11 +1007,18 @@ export default function MailViewer({
           }
 
           console.log(`[SELF-HEALING] DB record has no body. Attempting Resend heal for ID: ${targetId}`);
-          return fetch(`/api/mail/heal/${encodeURIComponent(targetId)}`, { method: "POST" })
+          return fetch(`/api/mail/heal/${encodeURIComponent(targetId)}`, {
+            method: "POST",
+            headers: getAuthHeaders(),
+            cache: "no-store"
+          })
             .then(res => res.ok ? res.json() : null)
             .then(healData => {
               if (healData && healData.success) {
-                return fetch(`/api/mail/message/${encodeURIComponent(targetId)}?userEmail=${userEmailParam}`)
+                return fetch(`/api/mail/message/${encodeURIComponent(targetId)}?userEmail=${userEmailParam}`, {
+                  headers: getAuthHeaders(),
+                  cache: "no-store"
+                })
                   .then(res => res.ok ? res.json() : null)
                   .then(finalDbData => {
                     if (finalDbData && finalDbData.success && finalDbData.email) {
@@ -1129,7 +1140,7 @@ export default function MailViewer({
     setZiaSummary(null);
     try {
       const data = await callGeminiApi("/api/gemini/zia-summary", {
-        emailBody: finalHtmlBody || extracted.text || email.body,
+        emailBody: finalHtmlBody || extracted.text || activeEmail.body || email.body,
         subject: extracted.subject,
         sender: `${extracted.fromName} <${extracted.from}>`
       });
@@ -1168,13 +1179,18 @@ export default function MailViewer({
         promptText += ` Keep this specific user request in mind: "${customZiaPrompt.trim()}"`;
       }
 
+      const rawEmailContent = finalHtmlBody || extracted.text || activeEmail.body || email.body || "";
+      const plainEmailContent = rawEmailContent.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 6000);
+
       const data = await callGeminiApi("/api/gemini/zia-compose", {
         action: "generate",
         prompt: promptText,
+        emailBody: plainEmailContent,
         context: {
           from: extracted.to,
           to: extracted.from,
-          subject: `Re: ${extracted.subject}`
+          subject: `Re: ${extracted.subject}`,
+          body: plainEmailContent
         }
       });
 
@@ -1538,8 +1554,8 @@ export default function MailViewer({
                         setHealing(true);
                         const targetId = activeEmail.id || activeEmail.messageId;
                         const userEmailParam = encodeURIComponent(currentUserEmail || activeEmail.mailboxId || activeEmail.ownerId || activeEmail.to || activeEmail.from || "");
-                        fetch(`/api/mail/heal/${encodeURIComponent(targetId)}`, { method: "POST" })
-                          .then(() => fetch(`/api/mail/message/${encodeURIComponent(targetId)}?userEmail=${userEmailParam}`))
+                        fetch(`/api/mail/heal/${encodeURIComponent(targetId)}`, { method: "POST", headers: getAuthHeaders(), cache: "no-store" })
+                          .then(() => fetch(`/api/mail/message/${encodeURIComponent(targetId)}?userEmail=${userEmailParam}`, { headers: getAuthHeaders(), cache: "no-store" }))
                           .then(r => r.ok ? r.json() : null)
                           .then(d => {
                             if (d && d.success && d.email) setActiveEmail(prev => ({ ...prev, ...d.email }));

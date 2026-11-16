@@ -367,18 +367,37 @@ app.post("/api/auth/logout", logoutUserHandler);
 app.post("/api/auth/password-reset", passwordResetHandler);
 app.post("/api/auth/google/verify", googleVerifyHandler);
 
-// Client-to-Server Local DB RPC Endpoint
+// Client-to-Server Local DB RPC Endpoint (Protected)
 app.post("/api/local-db", async (req, res) => {
   try {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    const authUser = getAuthenticatedUser(req);
+    if (!authUser) {
+      return res.status(401).json({ success: false, error: "UNAUTHORIZED", message: "Authentication required" });
+    }
     const { action, colName, id, data, options, constraints, operations } = req.body;
     
     if (action === "getDoc") {
       const docRes = executeGetDoc(colName, id);
-      return res.json({ exists: docRes.exists, data: docRes.data() });
+      const docData = docRes.data();
+      if (colName === "emails" && docData) {
+        const mb = String(docData.mailboxId || docData.ownerId || "").toLowerCase();
+        if (mb && !isUserAuthorizedForMailbox(authUser, mb)) {
+          return res.status(403).json({ error: "Forbidden" });
+        }
+      }
+      return res.json({ exists: docRes.exists, data: docData });
     }
     
     if (action === "getDocs") {
-      const items = executeGetDocs(colName, constraints);
+      let items = executeGetDocs(colName, constraints);
+      if (colName === "emails" && Array.isArray(items)) {
+        items = items.filter((e: any) => {
+          if (!e) return false;
+          const mb = String(e.mailboxId || e.ownerId || "").toLowerCase();
+          return !mb || isUserAuthorizedForMailbox(authUser, mb);
+        });
+      }
       return res.json({ docs: items });
     }
     
@@ -1224,7 +1243,7 @@ export async function executeGeminiContentWithRetry(
   }
 ): Promise<string> {
   const ai = getAIClient();
-  const model = params.model || "gemini-3.8-flash";
+  const model = params.model || "gemini-4-hydrogen";
   const contents = params.contents;
   const config = params.config || {};
   const endpoint = params.endpointName || "Gemini";
@@ -1812,15 +1831,24 @@ async function syncMailbox(mailboxId: string): Promise<{ success: boolean; count
 // 1. Zia Email Composition / Modification Assistance
 app.post("/api/gemini/zia-compose", async (req, res) => {
   try {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    const authUser = getAuthenticatedUser(req);
+    if (!authUser) {
+      return res.status(401).json({ success: false, error: "Unauthorized: Please log in" });
+    }
+
     const { action = "generate", text = "", prompt = "", tone = "professional", context = {}, emailBody = "" } = req.body;
 
     const systemInstruction = "You are Tonygists AI, the smart assistant for Tonygists Mail. You assist users in composing and polishing email responses with precision, clarity, and professionalism.";
     let userPrompt = "";
 
-    const originalContent = emailBody || context.body || text;
+    const originalContent = String(emailBody || context?.body || text || "").slice(0, 12000);
 
     if (action === "generate") {
-      userPrompt = `Generate a complete, professional email based on this user instruction: "${prompt}".\n`;
+      if (!prompt && !originalContent) {
+        return res.status(400).json({ error: "A prompt or original email content is required to compose a draft." });
+      }
+      userPrompt = `Generate a complete, professional email based on this user instruction: "${prompt || "Draft a thoughtful, polite reply"}".\n`;
       if (context) {
         userPrompt += `Context:\n- From: ${context.from || "Sender"}\n- To: ${context.to || "Recipient"}\n- Subject: ${context.subject || "No Subject"}\n`;
       }
@@ -1829,19 +1857,23 @@ app.post("/api/gemini/zia-compose", async (req, res) => {
       }
       userPrompt += `Ensure the email has a clear Subject line (if not specified, generate a creative one), formal salutation, body paragraphs, and a closing signature. Return ONLY the Subject (prefixed with "Subject: ") and the Body separated by double newlines.`;
     } else if (action === "improve") {
+      if (!String(text).trim()) return res.status(400).json({ error: "Draft text is required for improvement." });
       userPrompt = `Improve the grammar, flow, and overall writing quality of this draft email while preserving its exact intent:\n\n"""\n${text}\n"""\n\nReturn ONLY the improved email text.`;
     } else if (action === "shorten") {
+      if (!String(text).trim()) return res.status(400).json({ error: "Draft text is required to shorten." });
       userPrompt = `Shorten this email draft, making it concise and direct, without losing the essential message and details:\n\n"""\n${text}\n"""\n\nReturn ONLY the shortened email text.`;
     } else if (action === "expand") {
+      if (!String(text).trim()) return res.status(400).json({ error: "Draft text is required to expand." });
       userPrompt = `Expand this email draft, adding polite details, proper structure, and professional expressions while preserving the core points:\n\n"""\n${text}\n"""\n\nReturn ONLY the expanded email text.`;
     } else if (action === "changeTone") {
+      if (!String(text).trim()) return res.status(400).json({ error: "Draft text is required to change tone." });
       userPrompt = `Rewrite this email draft to have a distinct ${tone || "professional"} tone:\n\n"""\n${text}\n"""\n\nReturn ONLY the rewritten email text.`;
     } else {
       return res.status(400).json({ error: "Invalid Zia action specified." });
     }
 
     const resultText = await executeGeminiContentWithRetry({
-      model: "gemini-3.8-flash",
+      model: "gemini-4-hydrogen",
       contents: userPrompt,
       config: {
         systemInstruction,
@@ -1849,10 +1881,10 @@ app.post("/api/gemini/zia-compose", async (req, res) => {
       endpointName: "zia-compose"
     });
 
-    res.json({ text: resultText.trim(), action });
+    res.json({ success: true, text: resultText.trim(), action });
   } catch (error: any) {
     console.error("Zia Compose Error:", error);
-    const status = error.status === 429 || error.isRateLimit ? 429 : 500;
+    const status = error.status === 429 || error.isRateLimit ? 429 : (String(error?.message || "").includes("GEMINI_API_KEY") ? 503 : 500);
     const errorMsg = status === 429
       ? "Rate limit reached. Please wait a moment and try again."
       : (error.message || "Failed to process writing request");
@@ -1863,16 +1895,24 @@ app.post("/api/gemini/zia-compose", async (req, res) => {
 // 2. Zia Email Summary
 app.post("/api/gemini/zia-summary", async (req, res) => {
   try {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    const authUser = getAuthenticatedUser(req);
+    if (!authUser) {
+      return res.status(401).json({ success: false, error: "Unauthorized: Please log in" });
+    }
+
     const { emailBody, subject, sender } = req.body;
-    if (!emailBody) {
+    const rawBody = (emailBody || req.body?.body || req.body?.text || "").toString().trim();
+    if (!rawBody) {
       return res.status(400).json({ error: "Email body is required for summary" });
     }
 
-    const systemInstruction = "You are Tonygists AI, the executive AI assistant for Tonygists Mail. Provide an authoritative, structured, and action-oriented summary of the email with clear bullet points. Highlight the main objective, essential facts, action items, and deadlines.";
-    const userPrompt = `Summarize the following email details into 2-3 structured, executive bullet points. Focus on key information, deadlines, questions, or action items.\n\nSender: ${sender || "Unknown"}\nSubject: ${subject || "No Subject"}\nContent:\n"""\n${emailBody}\n"""`;
+    const cleanBody = rawBody.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 12000) || rawBody.slice(0, 12000);
+    const systemInstruction = "You are Tonygists AI, the executive AI assistant for Tonygists Mail. Provide an authoritative, structured, and action-oriented summary of the email with clear sections: Main Objective, Key Information, and Action Items / Deadlines.";
+    const userPrompt = `Summarize the following email concisely with structured bullet points covering:\n- Main objective\n- Key facts and details\n- Action items, questions, or deadlines (if any)\n\nSender: ${sender || "Unknown"}\nSubject: ${subject || "No Subject"}\nContent:\n"""\n${cleanBody}\n"""`;
 
     const summaryText = await executeGeminiContentWithRetry({
-      model: "gemini-3.8-flash",
+      model: "gemini-4-hydrogen",
       contents: userPrompt,
       config: {
         systemInstruction,
@@ -1880,10 +1920,10 @@ app.post("/api/gemini/zia-summary", async (req, res) => {
       endpointName: "zia-summary"
     });
 
-    res.json({ summary: summaryText ? summaryText.trim() : "Unable to generate summary." });
+    res.json({ success: true, summary: summaryText ? summaryText.trim() : "Unable to generate summary." });
   } catch (error: any) {
     console.error("Zia Summary Error:", error);
-    const status = error.status === 429 || error.isRateLimit ? 429 : 500;
+    const status = error.status === 429 || error.isRateLimit ? 429 : (String(error?.message || "").includes("GEMINI_API_KEY") ? 503 : 500);
     const errorMsg = status === 429
       ? "Rate limit reached. Please wait a moment and try again."
       : (error.message || "Failed to generate summary");
@@ -1891,9 +1931,15 @@ app.post("/api/gemini/zia-summary", async (req, res) => {
   }
 });
 
-// 3. AI Client / User Auto-Reply Simulator (For sending mock external email addresses)
+// 3. AI Client / User Auto-Reply Simulator
 app.post("/api/gemini/ai-reply", async (req, res) => {
   try {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    const authUser = getAuthenticatedUser(req);
+    if (!authUser) {
+      return res.status(401).json({ success: false, error: "Unauthorized: Please log in" });
+    }
+
     const { sender, recipient, subject, body } = req.body;
     if (!body) {
       return res.status(400).json({ error: "Email body is required to draft a response" });
@@ -1903,7 +1949,7 @@ app.post("/api/gemini/ai-reply", async (req, res) => {
     const userPrompt = `Write a realistic, standard-length reply email to the message below. Since you are replying as "${sender}" to "${recipient}", make sure your tone is appropriate (e.g., a customer service agent, business manager, client, or friend depending on the email content).\n\nOriginal Email Subject: ${subject}\nOriginal Email Content:\n"""\n${body}\n"""\n\nReturn the reply body text. Start directly with the greeting.`;
 
     const replyText = await executeGeminiContentWithRetry({
-      model: "gemini-3.8-flash",
+      model: "gemini-4-hydrogen",
       contents: userPrompt,
       config: {
         systemInstruction,
@@ -1911,10 +1957,10 @@ app.post("/api/gemini/ai-reply", async (req, res) => {
       endpointName: "ai-reply"
     });
 
-    res.json({ replyText: replyText ? replyText.trim() : "Auto-response could not be created." });
+    res.json({ success: true, replyText: replyText ? replyText.trim() : "Auto-response could not be created." });
   } catch (error: any) {
     console.error("AI Auto-Reply Error:", error);
-    const status = error.status === 429 || error.isRateLimit ? 429 : 500;
+    const status = error.status === 429 || error.isRateLimit ? 429 : (String(error?.message || "").includes("GEMINI_API_KEY") ? 503 : 500);
     const errorMsg = status === 429
       ? "Rate limit reached. Please wait a moment and try again."
       : (error.message || "Failed to generate auto-reply");
@@ -4551,59 +4597,21 @@ async function runAutoSync() {
 
 export const persistentEmailsStore: any[] = [];
 
-// Helper to extract authenticated user email from request
-function getAuthenticatedUserEmail(req: express.Request): string | null {
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith("Bearer ")) {
-    const token = authHeader.substring(7).trim();
-    if (token && token !== "null" && token !== "undefined") {
-      if (token.includes("@")) return token.toLowerCase();
-      try {
-        const u = validateSession(token);
-        if (u && u.email) return u.email.toLowerCase();
-      } catch (e) {}
-    }
-  }
-  const xUserEmail = req.headers["x-user-email"];
-  if (xUserEmail && typeof xUserEmail === "string") {
-    const clean = xUserEmail.trim().toLowerCase();
-    if (clean) return clean;
-  }
-  const queryEmail = req.query.userEmail || req.query.mailboxId || req.query.email;
-  if (queryEmail && typeof queryEmail === "string") {
-    const clean = queryEmail.trim().toLowerCase();
-    if (clean) return clean;
-  }
-  const bodyEmail = req.body?.loggedInUserEmail || req.body?.userEmail || req.body?.mailboxId || req.body?.fromEmail;
-  if (bodyEmail && typeof bodyEmail === "string") {
-    const clean = bodyEmail.trim().toLowerCase();
-    if (clean) return clean;
-  }
+// Strict session-based authentication (never trust unverified query params or raw emails)
+export function getAuthenticatedUser(req: express.Request): any | null {
+  const token = extractToken(req);
+  if (!token || token === "null" || token === "undefined") return null;
+  try {
+    const user = validateSession(token);
+    if (user) return user;
+  } catch (e) {}
   return null;
 }
 
-export function getAuthenticatedUser(req: express.Request): any | null {
-  const token = extractToken(req);
-  if (token) {
-    try {
-      const user = validateSession(token);
-      if (user) return user;
-    } catch (e) {}
-  }
-  const rawEmail = getAuthenticatedUserEmail(req);
-  if (rawEmail) {
-    try {
-      const user = findUserByEmail(rawEmail);
-      if (user) return sanitizeUser(user);
-    } catch (e) {}
-    return {
-      id: rawEmail,
-      email: rawEmail,
-      role: rawEmail.includes("admin") || rawEmail.startsWith("tony") ? "superadmin" : "user",
-      status: "active"
-    };
-  }
-  return null;
+function getAuthenticatedUserEmail(req: express.Request): string | null {
+  const user = getAuthenticatedUser(req);
+  if (!user || !user.email) return null;
+  return String(user.email).trim().toLowerCase();
 }
 
 export function isUserAuthorizedForMailbox(user: any, targetMailbox: string): boolean {
@@ -5271,6 +5279,63 @@ function persistServerEmailPatch(
   return persistedIds;
 }
 
+function buildPaginatedFolderPayloadServer(allMatched: any[], req: express.Request, folderName: string) {
+  const rawLimit = Number(req.query.limit);
+  const rawOffset = Number(req.query.offset);
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 200) : 20;
+  const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
+
+  const total = allMatched.length;
+  const sliced = allMatched.slice(offset, offset + limit);
+  const hasMore = offset + sliced.length < total;
+
+  const listEmails = sliced.map((item: any) => {
+    const lightweightAtts = Array.isArray(item.attachments)
+      ? item.attachments.map((a: any) => ({
+          id: a?.id,
+          filename: a?.filename || a?.name || "attachment",
+          contentType: a?.contentType || "application/octet-stream",
+          size: a?.size || 0,
+          url: a?.url || a?.downloadUrl || undefined,
+          r2Key: a?.r2Key || undefined
+        }))
+      : [];
+    const rawBodyStr = typeof item.body === "string" ? item.body : "";
+    const rawHtmlStr = typeof item.html === "string" ? item.html : "";
+    const isHeavyBody = rawBodyStr.length > 24000 || rawHtmlStr.length > 24000;
+    const plainPreview = (item.snippet || item.text || rawBodyStr.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim()).slice(0, 260);
+
+    if (isHeavyBody) {
+      return {
+        ...item,
+        body: plainPreview,
+        html: undefined,
+        htmlBody: undefined,
+        textBody: plainPreview,
+        snippet: plainPreview,
+        bodyTruncated: true,
+        attachments: lightweightAtts
+      };
+    }
+    return {
+      ...item,
+      snippet: item.snippet || plainPreview,
+      attachments: lightweightAtts
+    };
+  });
+
+  return {
+    success: true,
+    folder: folderName,
+    count: listEmails.length,
+    total,
+    limit,
+    offset,
+    hasMore,
+    emails: listEmails
+  };
+}
+
 // GET /api/mail/inbox
 app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
   try {
@@ -5310,7 +5375,11 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
     }
 
     const uniqueEmails = await queryAllEmailsForFolderServer("inbox", requestedMailbox, user);
-    return res.json({ success: true, count: uniqueEmails.length, emails: uniqueEmails });
+    const payload = buildPaginatedFolderPayloadServer(uniqueEmails, req, "inbox");
+    return res.json({
+      ...payload,
+      inboxUnreadCount: uniqueEmails.filter((e: any) => !e.read).length
+    });
   } catch (err: any) {
     console.error("[API ERROR] Error in GET /api/mail/inbox:", err);
     return res.status(500).json({ success: false, error: err.message || "Failed to fetch inbox emails" });
@@ -5354,7 +5423,7 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
     }
 
     const uniqueEmails = await queryAllEmailsForFolderServer("sent", requestedMailbox, user);
-    return res.json({ success: true, count: uniqueEmails.length, emails: uniqueEmails });
+    return res.json(buildPaginatedFolderPayloadServer(uniqueEmails, req, "sent"));
   } catch (err: any) {
     console.error("[API ERROR] Error in GET /api/mail/sent:", err);
     return res.status(500).json({ success: false, error: err.message || "Failed to fetch sent emails" });
@@ -5397,8 +5466,16 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
       });
     }
 
-    const uniqueEmails = await queryAllEmailsForFolderServer(targetFolder, requestedMailbox, user);
-    return res.json({ success: true, folder: targetFolder, count: uniqueEmails.length, emails: uniqueEmails });
+    const [uniqueEmails, inboxEmails] = await Promise.all([
+      queryAllEmailsForFolderServer(targetFolder, requestedMailbox, user),
+      targetFolder === "inbox" ? Promise.resolve(null) : queryAllEmailsForFolderServer("inbox", requestedMailbox, user)
+    ]);
+    const payload = buildPaginatedFolderPayloadServer(uniqueEmails, req, targetFolder);
+    const inboxList = inboxEmails ?? uniqueEmails;
+    return res.json({
+      ...payload,
+      inboxUnreadCount: inboxList.filter((e: any) => !e.read).length
+    });
   } catch (err: any) {
     console.error("[API ERROR] Error in GET /api/mail/folder:", err);
     return res.status(500).json({ success: false, error: err.message || "Failed to fetch folder emails" });
@@ -5899,6 +5976,7 @@ app.post(["/api/mail/mutate", "/api/mail/mutate/"], async (req, res) => {
 // GET /api/mail/message/:id
 app.get(["/api/mail/message/:id", "/api/mail/message/:id/"], async (req, res) => {
   try {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     const user = getAuthenticatedUser(req);
     const userEmail = getAuthenticatedUserEmail(req);
     if (!user || !userEmail) {
@@ -5919,7 +5997,6 @@ app.get(["/api/mail/message/:id", "/api/mail/message/:id/"], async (req, res) =>
     let docSnap = await getDoc(doc(db, "emails", messageId));
     
     if (!docSnap.exists()) {
-      // Query by messageId field or resendMessageId if doc ID didn't match directly
       const q = query(collection(db, "emails"), where("messageId", "==", messageId));
       const qSnap = await getDocs(q);
       if (!qSnap.empty) {
@@ -5935,12 +6012,22 @@ app.get(["/api/mail/message/:id", "/api/mail/message/:id/"], async (req, res) =>
       }
     }
 
-    if (!docSnap || !docSnap.exists()) {
+    let emailData: any = docSnap && docSnap.exists() ? docSnap.data() : null;
+    if (!emailData) {
+      emailData = getEmailById(messageId) || inboundQueue.find((m: any) => m?.id === messageId || m?.messageId === messageId) || persistentEmailsStore.find((m: any) => m?.id === messageId || m?.messageId === messageId) || null;
+    }
+
+    if (!emailData) {
       console.log(`[EMAIL DB LOOKUP] Message ID ${messageId} not found in database.`);
       return res.status(404).json({ success: false, error: "MESSAGE_NOT_FOUND", message: "Email message not found in database." });
     }
 
-    let emailData = docSnap.data();
+    emailData = normalizeServerEmail(emailData);
+    const mbList = buildMailboxAliasList(user, emailData.mailboxId || emailData.ownerId || userEmail);
+    if (isEmailTombstonedAnyMailbox(emailData, mbList)) {
+      return res.status(404).json({ success: false, error: "MESSAGE_NOT_FOUND", message: "Email message has been deleted." });
+    }
+
     const emailMb = (emailData.mailboxId || emailData.ownerId || "").toString().trim().toLowerCase();
     if (emailMb && !isUserAuthorizedForMailbox(user, emailMb)) {
       console.warn(`[AUTH ERROR] User ${user.email} not authorized to view email ${messageId} owned by ${emailMb}`);
@@ -6091,6 +6178,11 @@ app.get(["/api/mail/message/:id", "/api/mail/message/:id/"], async (req, res) =>
 
 // Self-healing Endpoint to retrieve email body and attachments dynamically from Resend
 app.post("/api/mail/heal/:id", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  const authUser = getAuthenticatedUser(req);
+  if (!authUser) {
+    return res.status(401).json({ success: false, error: "UNAUTHORIZED", message: "Authentication required" });
+  }
   const { id } = req.params;
   console.log(`[SELF-HEALING] Attempting to self-heal email body for document: ${id}`);
   
@@ -6327,6 +6419,11 @@ app.get(["/api/r2/status", "/api/storage/status"], async (req, res) => {
 // GET /api/r2/download - Securely stream attachment from Cloudflare R2
 app.get("/api/r2/download", async (req, res) => {
   try {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    const authUser = getAuthenticatedUser(req);
+    if (!authUser) {
+      return res.status(401).json({ success: false, error: "UNAUTHORIZED", message: "Authentication required" });
+    }
     const key = (req.query.key || req.query.r2Key) as string;
     if (!key) {
       return res.status(400).json({ success: false, error: "Missing required query parameter 'key'." });

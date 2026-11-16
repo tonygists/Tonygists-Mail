@@ -242,22 +242,27 @@ function getRpcAuthHeaders(): Record<string, string> {
   if (typeof window === "undefined" || !window.localStorage) return headers;
 
   let token = localStorage.getItem("tg_session_token");
+  if (token && token.startsWith("cf-token-")) {
+    token = null;
+  }
   let userEmail = "";
   try {
     const rawUser = localStorage.getItem("tg_mail_user");
     if (rawUser) {
       const u = JSON.parse(rawUser);
       userEmail = String(u.email || u.id || u.mailboxId || "").trim().toLowerCase();
-      if (!token || token.startsWith("cf-token-")) {
-        token = u.sessionToken || u.token || userEmail;
+      if (!token) {
+        const candidate = u.sessionToken || u.token || "";
+        if (candidate && !String(candidate).startsWith("cf-token-")) {
+          token = String(candidate);
+        }
       }
     }
   } catch (e) {}
 
-  const effectiveToken = token || userEmail;
-  if (effectiveToken) {
-    headers["Authorization"] = `Bearer ${effectiveToken}`;
-    headers["x-session-token"] = effectiveToken;
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+    headers["x-session-token"] = token;
   }
   if (userEmail) {
     headers["x-user-email"] = userEmail;

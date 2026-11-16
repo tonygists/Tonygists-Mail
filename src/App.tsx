@@ -128,9 +128,16 @@ export default function App() {
             setRawCurrentUser(data.user);
             localStorage.setItem("tg_mail_user", JSON.stringify(data.user));
           }
+        } else if (res.status === 401) {
+          const tok = localStorage.getItem("tg_session_token");
+          if (!tok || tok.startsWith("cf-token-")) {
+            localStorage.removeItem("tg_session_token");
+            localStorage.removeItem("tg_mail_user");
+            setRawCurrentUser(null);
+          }
         }
       } catch (e) {
-        // Session check error or not logged in
+        // Session check error or offline
       } finally {
         setIsAuthReady(true);
       }
@@ -202,6 +209,8 @@ export default function App() {
 
   // Pagination and Refresh States
   const [emailLimit, setEmailLimit] = useState<number>(20);
+  const [emailsHasMore, setEmailsHasMore] = useState<boolean>(false);
+  const [emailsError, setEmailsError] = useState<string | null>(null);
   const [quotaError, setQuotaError] = useState<boolean>(false);
   const [dismissedQuotaError, setDismissedQuotaError] = useState<boolean>(false);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -248,19 +257,17 @@ export default function App() {
     const isSuperAdmin = currentUser.email.trim().toLowerCase() === "tonygiststv@gmail.com" || (currentUser.mailboxId && currentUser.mailboxId.trim().toLowerCase() === "tonygiststv@tonygistsmail.name.ng");
     const userDomain = currentUser.mailboxId ? currentUser.mailboxId.split("@")[1] : undefined;
 
-    const initializeApp = async () => {
-      try {
-        // 1. Clean local caches & seed initial data idempotently if empty
-        dbService.cleanLocalStorageFolders();
-        await dbService.seedInitialDataIfEmpty(currentUser.email);
-        // 2. Perform safe background migration & deduplication of legacy folders
-        await dbService.cleanupDuplicateFoldersAndMigrateEmails(currentUser.mailboxId || currentUser.email);
-      } catch (err) {
+    let cancelled = false;
+    const initTimer = setTimeout(() => {
+      if (cancelled) return;
+      dbService.cleanLocalStorageFolders();
+      dbService.seedInitialDataIfEmpty(currentUser.email).catch((err) => {
         console.error("Failed to seed initial data:", err);
-      }
-    };
-
-    initializeApp();
+      });
+      dbService.cleanupDuplicateFoldersAndMigrateEmails(currentUser.mailboxId || currentUser.email).catch((err) => {
+        console.warn("Background folder cleanup warning:", err);
+      });
+    }, 1500);
 
     // 2. Subscribe to general collections (optimized to restrict scope based on permissions)
     const unsubDomains = dbService.subscribeDomains(
@@ -280,6 +287,8 @@ export default function App() {
     );
 
     return () => {
+      cancelled = true;
+      clearTimeout(initTimer);
       unsubDomains();
       unsubMailboxes();
     };
@@ -399,6 +408,7 @@ export default function App() {
   useEffect(() => {
     if (!activeMailbox) return;
     setIsEmailsLoading(true);
+    setEmailsError(null);
 
     const unsubEmails = dbService.subscribeEmails(
       activeMailbox.id,
@@ -422,7 +432,19 @@ export default function App() {
       currentFolder,
       emailLimit,
       false,
-      () => setIsEmailsLoading(false)
+      () => setIsEmailsLoading(false),
+      {
+        onMeta: ({ hasMore, inboxUnreadCount: srvUnread }) => {
+          setEmailsHasMore(hasMore);
+          if (typeof srvUnread === "number") {
+            setInboxUnreadCount(srvUnread);
+          }
+          setEmailsError(null);
+        },
+        onError: (errMsg) => {
+          setEmailsError(errMsg);
+        }
+      }
     );
 
     return () => {
@@ -681,13 +703,18 @@ export default function App() {
           </blockquote>
         </div>`;
 
+    const rawToAddr = (originalEmail.to || "").split(",")[0]?.trim() || "";
+    const angleMatch = rawToAddr.match(/<([^>]+)>/);
+    const extractedToEmail = (angleMatch ? angleMatch[1] : rawToAddr).trim().toLowerCase();
+    const replyFromAddress = (activeMailbox?.id || extractedToEmail || currentUser?.mailboxId || "").trim().toLowerCase();
+
     const newTabId = `compose-${Date.now()}`;
     const newTab: MailTab = {
       id: newTabId,
       type: "compose",
       title: `Reply: ${originalEmail.subject.substring(0, 15)}...`,
       draftData: {
-        from: originalEmail.to, // reply from the mailbox that received it
+        from: replyFromAddress,
         to,
         cc,
         subject,
@@ -1233,10 +1260,12 @@ export default function App() {
                 onEmptyTrash={handleEmptyTrash}
                 currentFolderName={globalSearchQuery ? `SEARCH: "${globalSearchQuery}"` : currentFolder.toUpperCase()}
                 onNextPage={() => setEmailLimit(prev => prev + 20)}
-                hasMore={emails.length === emailLimit}
+                hasMore={emailsHasMore}
                 onManualRefresh={handleManualRefresh}
                 isRefreshing={isRefreshing}
                 isLoading={isEmailsLoading}
+                error={emailsError}
+                onRetry={handleManualRefresh}
               />
             </div>
 

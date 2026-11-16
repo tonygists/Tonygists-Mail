@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Domain, Mailbox, Alias, MailingList, UserAccount, Activity, Email, AuditLog, AdminNotification, VisitorLog, AnalyticsStats } from "../types";
-import { dbService } from "../dbService";
+import { dbService, getAuthHeaders } from "../dbService";
 import { 
   Globe, 
   UserPlus, 
@@ -463,10 +463,8 @@ export default function AdminConsole({
       setLoadingCatchAll(true);
       const email = currentUserEmail || "tonygiststv@gmail.com";
       const res = await fetch(`/api/admin/users?userEmail=${encodeURIComponent(email)}`, {
-        headers: {
-          "Authorization": `Bearer ${email}`,
-          "x-user-email": email
-        }
+        headers: getAuthHeaders(),
+        cache: "no-store"
       });
       const data = await res.json();
       if (data.success) {

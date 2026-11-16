@@ -1,4 +1,5 @@
 import { safeParseJson } from "./safeFetch";
+import { getAuthHeaders } from "../dbService";
 
 /**
  * Client-side Gemini API Manager:
@@ -28,7 +29,6 @@ export async function callGeminiApi<T = any>(endpoint: string, payload: any, opt
   if (!options.skipCache) {
     const memCached = memoryAiResponseCache.get(cacheKey);
     if (memCached && (Date.now() - memCached.timestamp) < CACHE_TTL_MS) {
-      console.log(`[CLIENT GEMINI CACHE HIT - MEMORY] Returning cached AI output for ${endpoint}. Conserving API quota.`);
       return memCached.data as T;
     }
 
@@ -39,7 +39,6 @@ export async function callGeminiApi<T = any>(endpoint: string, payload: any, opt
         if (stored) {
           const parsed = JSON.parse(stored);
           if (parsed && parsed.data && (Date.now() - parsed.timestamp) < CACHE_TTL_MS) {
-            console.log(`[CLIENT GEMINI CACHE HIT - STORAGE] Returning cached AI output for ${endpoint}. Conserving API quota.`);
             memoryAiResponseCache.set(cacheKey, parsed);
             return parsed.data as T;
           }
@@ -52,30 +51,32 @@ export async function callGeminiApi<T = any>(endpoint: string, payload: any, opt
 
   // Deduplicate identical in-flight requests on the client
   if (clientInFlightRequests.has(requestKey)) {
-    console.log(`[CLIENT GEMINI DEDUPLICATION] In-flight request detected for ${endpoint}. Reusing pending promise.`);
     return clientInFlightRequests.get(requestKey)!;
   }
-
-  console.log(`[CLIENT GEMINI REQUEST] Sending payload to ${endpoint} (User Action Triggered):`, payload);
 
   const fetchPromise = (async () => {
     try {
       const response = await fetch(endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(payload),
+        cache: "no-store"
       });
 
       if (response.status === 429) {
-        console.warn(`[CLIENT GEMINI RATE LIMIT] Endpoint ${endpoint} returned 429 Rate Limit Exceeded.`);
-        throw new Error("Rate limit reached. Please wait a moment and try again.");
+        const rateErr = await safeParseJson<any>(response).catch(() => null);
+        throw new Error(rateErr?.error || "Rate limit reached. Please wait a moment and try again.");
       }
 
-      const data = await safeParseJson<T>(response);
-      console.log(`[CLIENT GEMINI SUCCESS] Received response from ${endpoint}:`, data);
+      const data = await safeParseJson<any>(response).catch(() => null);
 
-      // Save to cache on success
-      if (data && !(data as any).error) {
+      if (!response.ok || (data && data.error && data.success === false)) {
+        const errMsg = data?.error || data?.message || `Tonygists AI request failed (HTTP ${response.status})`;
+        throw new Error(errMsg);
+      }
+
+      // Save to cache only on verified success
+      if (data && !data.error) {
         const cacheEntry = { data, timestamp: Date.now() };
         memoryAiResponseCache.set(cacheKey, cacheEntry);
         try {
@@ -85,15 +86,12 @@ export async function callGeminiApi<T = any>(endpoint: string, payload: any, opt
         } catch (e) {}
       }
 
-      return data;
+      return data as T;
     } catch (error: any) {
       const msg = error?.message || "Failed to communicate with AI server.";
-      const isRateLimit = responseErrorIsRateLimit(msg);
-      if (isRateLimit) {
-        console.warn(`[CLIENT GEMINI ERROR - RATE LIMIT] ${endpoint}: ${msg}`);
+      if (responseErrorIsRateLimit(msg)) {
         throw new Error("Rate limit reached. Please wait a moment and try again.");
       }
-      console.error(`[CLIENT GEMINI ERROR] ${endpoint}:`, error);
       throw error;
     }
   })();

@@ -137,6 +137,22 @@
       "avatarColor": "#8b5cf6",
       "createdAt": 1792858388708,
       "ownerId": "nandera@tonygistsmail.name.ng"
+    },
+    "testuser_1794824492171@tonygistsmail.name.ng": {
+      "id": "testuser_1794824492171@tonygistsmail.name.ng",
+      "name": "Test User",
+      "domain": "tonygistsmail.name.ng",
+      "avatarColor": "#007eff",
+      "createdAt": 1794824492590,
+      "ownerId": "testuser_1794824492171@gmail.com"
+    },
+    "testuser_1794824492171@gmail.com": {
+      "id": "testuser_1794824492171@gmail.com",
+      "name": "Test User",
+      "domain": "gmail.com",
+      "avatarColor": "#007eff",
+      "createdAt": 1794824492810,
+      "ownerId": "testuser_1794824492171@gmail.com"
     }
   },
   "users": {
@@ -155,7 +171,7 @@
       "status": "active",
       "disabled": false,
       "emailVerified": true,
-      "lastLogin": 1788444068693,
+      "lastLogin": 1794824493400,
       "createdAt": 1788443671686
     },
     "adedapoabdazeez@gmail.com": {
@@ -282,6 +298,29 @@
       "storageUsed": 0,
       "createdAt": 1792858388708,
       "lastLogin": 1792858388708,
+      "status": "active",
+      "disabled": false,
+      "role": "user",
+      "emailVerified": true,
+      "avatar": "",
+      "provider": "password"
+    },
+    "testuser_1794824492171@gmail.com": {
+      "id": "testuser_1794824492171@gmail.com",
+      "uid": "testuser_1794824492171@gmail.com",
+      "email": "testuser_1794824492171@gmail.com",
+      "name": "Test User",
+      "fullName": "Test User",
+      "username": "testuser_1794824492171",
+      "phone": "+2348030000001",
+      "mailboxId": "testuser_1794824492171@tonygistsmail.name.ng",
+      "customEmail": "testuser_1794824492171@tonygistsmail.name.ng",
+      "domain": "gmail.com",
+      "plan": "free",
+      "storageLimit": 4294967296,
+      "storageUsed": 0,
+      "createdAt": 1794824492328,
+      "lastLogin": 1794824492328,
       "status": "active",
       "disabled": false,
       "role": "user",
@@ -4553,5 +4592,16 @@
       "id": "log-1794736475869-baebb"
     }
   },
-  "deleted_emails": {}
+  "deleted_emails": {
+    "express-verify-1": {
+      "id": "express-verify-1",
+      "messageId": "",
+      "resendMessageId": "",
+      "resendEmailId": "",
+      "mailboxId": "tonygiststv@tonygistsmail.name.ng",
+      "ownerId": "testuser_1794824492171@gmail.com",
+      "subject": "Express Verification Email",
+      "deletedAt": 1794824494719
+    }
+  }
 }

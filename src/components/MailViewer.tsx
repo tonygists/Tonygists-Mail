@@ -858,7 +858,9 @@ export default function MailViewer({
   // Zia AI States
   const [ziaLoading, setZiaLoading] = useState(false);
   const [ziaSummary, setZiaSummary] = useState<string | null>(null);
+  const [ziaSummaryError, setZiaSummaryError] = useState<string | null>(null);
   const [ziaReplyDraft, setZiaReplyDraft] = useState<string | null>(null);
+  const [ziaDraftError, setZiaDraftError] = useState<string | null>(null);
   const [ziaReplyTone, setZiaReplyTone] = useState<"positive" | "negative" | "clarify">("positive");
   const [customZiaPrompt, setCustomZiaPrompt] = useState("");
 
@@ -919,6 +921,11 @@ export default function MailViewer({
     setHealing(false);
     setHealError(null);
     setLoadingStage("idle");
+    setZiaSummary(null);
+    setZiaSummaryError(null);
+    setZiaReplyDraft(null);
+    setZiaDraftError(null);
+    setCustomZiaPrompt("");
   }, [activeEmail.id]);
 
   // Check and extract meeting structures
@@ -964,16 +971,20 @@ export default function MailViewer({
     });
   }
 
-  // Database retrieval & self-healing effect
-  useEffect(() => {
-    if (hasContentToDisplay) return;
+  const hydratedFullIdsRef = useRef<Set<string>>(new Set());
 
+  // Database retrieval & self-healing effect (also hydrates truncated large bodies & on-demand attachments)
+  useEffect(() => {
     const targetId = activeEmail.id || activeEmail.messageId;
     if (!targetId || healing) return;
+    if (hydratedFullIdsRef.current.has(targetId)) return;
 
+    const isBodyTruncated = Boolean((activeEmail as any).bodyTruncated);
+    if (hasContentToDisplay && !isBodyTruncated) return;
+
+    hydratedFullIdsRef.current.add(targetId);
     setHealing(true);
     setLoadingStage("retrieving-message");
-    console.log(`[EMAIL DB FETCH] Body missing in activeEmail. Querying database for ID: ${targetId}...`);
 
     const userEmailParam = encodeURIComponent(currentUserEmail || activeEmail.mailboxId || activeEmail.ownerId || activeEmail.to || activeEmail.from || "");
 
@@ -990,8 +1001,7 @@ export default function MailViewer({
             const fetchedHtml = fetchedExtracted.html || data.email.html || data.email.htmlBody || data.email.body || "";
             const fetchedText = fetchedExtracted.text || data.email.text || data.email.textBody || "";
             if (fetchedHtml || fetchedText || data.email.body) {
-              console.log("[EMAIL DB FETCH] Successfully retrieved email body from database!");
-              setActiveEmail(prev => ({ ...prev, ...data.email }));
+              setActiveEmail(prev => ({ ...prev, ...data.email, bodyTruncated: false }));
               setHealing(false);
               setLoadingStage("idle");
               setHealError(null);
@@ -1001,12 +1011,10 @@ export default function MailViewer({
 
           if (retryCount < 2) {
             retryCount++;
-            console.log(`[SELF-HEALING] Retrying DB fetch (Attempt ${retryCount + 1})...`);
             setTimeout(attemptFetch, 1000);
             return;
           }
 
-          console.log(`[SELF-HEALING] DB record has no body. Attempting Resend heal for ID: ${targetId}`);
           return fetch(`/api/mail/heal/${encodeURIComponent(targetId)}`, {
             method: "POST",
             headers: getAuthHeaders(),
@@ -1022,8 +1030,7 @@ export default function MailViewer({
                   .then(res => res.ok ? res.json() : null)
                   .then(finalDbData => {
                     if (finalDbData && finalDbData.success && finalDbData.email) {
-                      console.log("[SELF-HEALING] Successfully updated activeEmail with healed content from DB!");
-                      setActiveEmail(prev => ({ ...prev, ...finalDbData.email }));
+                      setActiveEmail(prev => ({ ...prev, ...finalDbData.email, bodyTruncated: false }));
                       setHealError(null);
                       return;
                     }
@@ -1137,24 +1144,28 @@ export default function MailViewer({
   const handleZiaSummarize = async () => {
     if (ziaLoading) return;
     setZiaLoading(true);
-    setZiaSummary(null);
+    setZiaSummaryError(null);
     try {
-      const data = await callGeminiApi("/api/gemini/zia-summary", {
-        emailBody: finalHtmlBody || extracted.text || activeEmail.body || email.body,
-        subject: extracted.subject,
-        sender: `${extracted.fromName} <${extracted.from}>`
-      });
+      const data = await callGeminiApi(
+        "/api/gemini/zia-summary",
+        {
+          emailBody: finalHtmlBody || extracted.text || activeEmail.body || email.body,
+          subject: extracted.subject,
+          sender: `${extracted.fromName} <${extracted.from}>`
+        },
+        { skipCache: Boolean(ziaSummaryError) }
+      );
       if (data && data.summary) {
         setZiaSummary(data.summary);
       } else {
-        setZiaSummary("Tonygists AI could not formulate a summary for this content.");
+        setZiaSummaryError("Tonygists AI could not formulate a summary for this content.");
       }
     } catch (err: any) {
       const isRateLimit = err.message?.toLowerCase().includes("rate limit") || err.message?.toLowerCase().includes("429");
       const displayMsg = isRateLimit
         ? "Rate limit reached. Please wait a moment and try again."
-        : `Tonygists AI error: ${err.message || "Failed to reach server."}`;
-      setZiaSummary(displayMsg);
+        : (err.message || "Failed to reach Tonygists AI server.");
+      setZiaSummaryError(displayMsg);
     } finally {
       setZiaLoading(false);
     }
@@ -1164,7 +1175,7 @@ export default function MailViewer({
   const handleZiaDraftReply = async () => {
     if (ziaLoading) return;
     setZiaLoading(true);
-    setZiaReplyDraft(null);
+    setZiaDraftError(null);
     try {
       let promptText = "";
       if (ziaReplyTone === "positive") {
@@ -1182,17 +1193,21 @@ export default function MailViewer({
       const rawEmailContent = finalHtmlBody || extracted.text || activeEmail.body || email.body || "";
       const plainEmailContent = rawEmailContent.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 6000);
 
-      const data = await callGeminiApi("/api/gemini/zia-compose", {
-        action: "generate",
-        prompt: promptText,
-        emailBody: plainEmailContent,
-        context: {
-          from: extracted.to,
-          to: extracted.from,
-          subject: `Re: ${extracted.subject}`,
-          body: plainEmailContent
-        }
-      });
+      const data = await callGeminiApi(
+        "/api/gemini/zia-compose",
+        {
+          action: "generate",
+          prompt: promptText,
+          emailBody: plainEmailContent,
+          context: {
+            from: extracted.to,
+            to: extracted.from,
+            subject: `Re: ${extracted.subject}`,
+            body: plainEmailContent
+          }
+        },
+        { skipCache: Boolean(ziaReplyDraft || ziaDraftError) }
+      );
 
       if (data && data.text) {
         let cleanText = data.text;
@@ -1205,14 +1220,14 @@ export default function MailViewer({
         }
         setZiaReplyDraft(cleanText);
       } else {
-        setZiaReplyDraft("Failed to generate draft. Try again.");
+        setZiaDraftError("Failed to generate draft. Please try again.");
       }
     } catch (err: any) {
       const isRateLimit = err.message?.toLowerCase().includes("rate limit") || err.message?.toLowerCase().includes("429");
       const displayMsg = isRateLimit
         ? "Rate limit reached. Please wait a moment and try again."
-        : `Tonygists AI draft error: ${err.message}`;
-      setZiaReplyDraft(displayMsg);
+        : (err.message || "Failed to reach Tonygists AI server.");
+      setZiaDraftError(displayMsg);
     } finally {
       setZiaLoading(false);
     }
@@ -1821,7 +1836,11 @@ export default function MailViewer({
                 Let Tonygists AI analyze and summarize the core objectives or action items of this email.
               </p>
               
-              {ziaSummary ? (
+              {ziaSummaryError ? (
+                <div className="p-2.5 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/60 rounded-lg text-[11px] text-red-700 dark:text-red-300 leading-snug">
+                  {ziaSummaryError}
+                </div>
+              ) : ziaSummary ? (
                 <div className="p-3 bg-blue-50/50 dark:bg-blue-950/20 border border-blue-100 dark:border-blue-900/50 rounded-lg text-xs text-blue-900 dark:text-blue-300 whitespace-pre-line leading-relaxed shadow-3xs">
                   {ziaSummary}
                 </div>
@@ -1873,7 +1892,11 @@ export default function MailViewer({
                 className="w-full bg-white dark:bg-slate-900 p-2 border border-slate-300 dark:border-slate-700 rounded-lg text-[11px] placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 text-slate-800 dark:text-slate-100"
               />
 
-              {ziaReplyDraft && (
+              {ziaDraftError ? (
+                <div className="p-2.5 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/60 rounded-lg text-[11px] text-red-700 dark:text-red-300 leading-snug">
+                  {ziaDraftError}
+                </div>
+              ) : ziaReplyDraft ? (
                 <div className="p-2.5 bg-blue-50/50 dark:bg-blue-950/20 border border-blue-100 dark:border-blue-900/50 rounded-lg text-xs text-blue-900 dark:text-blue-300 space-y-1.5 max-h-40 overflow-y-auto">
                   <div className="font-semibold text-[9px] text-blue-600 dark:text-blue-400 uppercase">Tonygists AI Draft Response:</div>
                   <div className="whitespace-pre-wrap leading-normal font-sans text-[11px]">{ziaReplyDraft}</div>
@@ -1884,7 +1907,7 @@ export default function MailViewer({
                     Open in Composer Tab
                   </button>
                 </div>
-              )}
+              ) : null}
 
               <button
                 disabled={ziaLoading}

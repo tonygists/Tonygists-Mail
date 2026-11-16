@@ -2105,48 +2105,6 @@ export const dbService = {
       } catch (e) {}
     }
 
-    if (initialCachedEmails.length === 0) {
-      initialCachedEmails = [
-        {
-          id: `welcome-${cleanMailboxId}-1`,
-          from: `support@${cleanMailboxId.split("@")[1] || "tonygistsmail.name.ng"}`,
-          fromName: "Tonygists Mail Support",
-          to: cleanMailboxId,
-          subject: "Welcome to your new Tonygists Mail Workspace!",
-          body: `<div style="padding: 24px; font-family: sans-serif;"><h2 style="color: #0f172a; margin-bottom: 12px;">Welcome to Tonygists Mail!</h2><p style="color: #475569; line-height: 1.6;">Your mailbox <strong>${cleanMailboxId}</strong> is fully active. You can now send, receive, and manage your emails instantly.</p></div>`,
-          timestamp: Date.now() - 3600000,
-          read: false,
-          starred: true,
-          flagged: false,
-          folder: "inbox",
-          labels: ["Urgent"],
-          ownerId: cleanMailboxId,
-          mailboxId: cleanMailboxId
-        },
-        {
-          id: `welcome-${cleanMailboxId}-2`,
-          from: `admin@${cleanMailboxId.split("@")[1] || "tonygistsmail.name.ng"}`,
-          fromName: "Tonygists Mail Administrator",
-          to: cleanMailboxId,
-          subject: "Custom Domain & Workspace Active",
-          body: `<div style="padding: 24px; font-family: sans-serif;"><h2 style="color: #0f172a; margin-bottom: 12px;">Workspace Active</h2><p style="color: #475569; line-height: 1.6;">Your workspace has been successfully provisioned. Enjoy seamless messaging and Tonygists AI integration.</p></div>`,
-          timestamp: Date.now() - 1800000,
-          read: false,
-          starred: false,
-          flagged: true,
-          folder: "inbox",
-          labels: ["Important"],
-          ownerId: cleanMailboxId,
-          mailboxId: cleanMailboxId
-        }
-      ];
-      if (typeof window !== "undefined" && window.localStorage) {
-        try {
-          localStorage.setItem(cacheKey, JSON.stringify(initialCachedEmails));
-        } catch (e) {}
-      }
-    }
-
     const notifyMerged = () => {
       const map = new Map<string, Email>();
 
@@ -2277,10 +2235,19 @@ export const dbService = {
         } catch (e) {}
       }
 
+      console.log("inbox query result count", filtered.length);
+      console.log("[INBOX QUERY RESULT COUNT]", {
+        mailboxId: cleanMailboxId,
+        folder: cleanFolder,
+        count: filtered.length
+      });
+
       onUpdate(filtered);
     };
 
-    notifyMerged();
+    if (initialCachedEmails.length > 0) {
+      notifyMerged();
+    }
 
     const handleFirestoreUpdate = (firestoreItems: Email[]) => {
       latestFirestoreEmails = firestoreItems || [];

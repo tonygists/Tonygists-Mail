@@ -134,14 +134,6 @@ export function getEmailsByFolder(folder: string, mailboxId?: string, limit: num
   return sqlite.prepare(query).all(...params).map(row => formatEmail(row as unknown as DbEmail)).filter(Boolean);
 }
 
-export function getAllEmailsForMailboxAliases(mailboxIds: string[]) {
-  const cleanList = Array.from(new Set(mailboxIds.map(m => String(m || "").trim().toLowerCase()).filter(Boolean)));
-  if (cleanList.length === 0) return [];
-  const placeholders = cleanList.map(() => "?").join(", ");
-  const query = `SELECT * FROM emails WHERE (LOWER(mailbox_id) IN (${placeholders}) OR LOWER(owner_id) IN (${placeholders})) ORDER BY timestamp DESC`;
-  return sqlite.prepare(query).all(...cleanList, ...cleanList).map(row => formatEmail(row as unknown as DbEmail)).filter(Boolean);
-}
-
 export function updateEmailFolder(id: string, folder: string, isDeleted: boolean = false, trashedAt?: number | null) {
   const cleanFolder = folder.trim().toLowerCase();
   const delVal = isDeleted || cleanFolder === "trash" ? 1 : 0;
@@ -194,10 +186,8 @@ export function updateEmail(id: string, updates: any) {
 
   if (fields.length === 0) return getEmailById(id);
 
-  if (updates.updatedAt === undefined && updates.updated_at === undefined) {
-    fields.push("updated_at = ?");
-    values.push(Date.now());
-  }
+  fields.push("updated_at = ?");
+  values.push(Date.now());
 
   values.push(id, id, id);
   sqlite.prepare(`UPDATE emails SET ${fields.join(", ")} WHERE id = ? OR message_id = ? OR resend_message_id = ?`).run(...values);

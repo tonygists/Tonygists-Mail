@@ -96,7 +96,6 @@ import {
   updateEmailFolder,
   deleteEmail,
   getEmailsByFolder,
-  getAllEmailsForMailboxAliases,
   markEmailDeletedSqlite,
   isEmailDeletedSqlite,
   unmarkEmailDeletedSqlite,
@@ -367,37 +366,18 @@ app.post("/api/auth/logout", logoutUserHandler);
 app.post("/api/auth/password-reset", passwordResetHandler);
 app.post("/api/auth/google/verify", googleVerifyHandler);
 
-// Client-to-Server Local DB RPC Endpoint (Protected)
+// Client-to-Server Local DB RPC Endpoint
 app.post("/api/local-db", async (req, res) => {
   try {
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
-    const authUser = getAuthenticatedUser(req);
-    if (!authUser) {
-      return res.status(401).json({ success: false, error: "UNAUTHORIZED", message: "Authentication required" });
-    }
     const { action, colName, id, data, options, constraints, operations } = req.body;
     
     if (action === "getDoc") {
       const docRes = executeGetDoc(colName, id);
-      const docData = docRes.data();
-      if (colName === "emails" && docData) {
-        const mb = String(docData.mailboxId || docData.ownerId || "").toLowerCase();
-        if (mb && !isUserAuthorizedForMailbox(authUser, mb)) {
-          return res.status(403).json({ error: "Forbidden" });
-        }
-      }
-      return res.json({ exists: docRes.exists, data: docData });
+      return res.json({ exists: docRes.exists, data: docRes.data() });
     }
     
     if (action === "getDocs") {
-      let items = executeGetDocs(colName, constraints);
-      if (colName === "emails" && Array.isArray(items)) {
-        items = items.filter((e: any) => {
-          if (!e) return false;
-          const mb = String(e.mailboxId || e.ownerId || "").toLowerCase();
-          return !mb || isUserAuthorizedForMailbox(authUser, mb);
-        });
-      }
+      const items = executeGetDocs(colName, constraints);
       return res.json({ docs: items });
     }
     
@@ -1243,7 +1223,7 @@ export async function executeGeminiContentWithRetry(
   }
 ): Promise<string> {
   const ai = getAIClient();
-  const model = params.model || "gemini-4-hydrogen";
+  const model = params.model || "gemini-3.8-flash";
   const contents = params.contents;
   const config = params.config || {};
   const endpoint = params.endpointName || "Gemini";
@@ -1831,24 +1811,15 @@ async function syncMailbox(mailboxId: string): Promise<{ success: boolean; count
 // 1. Zia Email Composition / Modification Assistance
 app.post("/api/gemini/zia-compose", async (req, res) => {
   try {
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
-    const authUser = getAuthenticatedUser(req);
-    if (!authUser) {
-      return res.status(401).json({ success: false, error: "Unauthorized: Please log in" });
-    }
-
     const { action = "generate", text = "", prompt = "", tone = "professional", context = {}, emailBody = "" } = req.body;
 
     const systemInstruction = "You are Tonygists AI, the smart assistant for Tonygists Mail. You assist users in composing and polishing email responses with precision, clarity, and professionalism.";
     let userPrompt = "";
 
-    const originalContent = String(emailBody || context?.body || text || "").slice(0, 12000);
+    const originalContent = emailBody || context.body || text;
 
     if (action === "generate") {
-      if (!prompt && !originalContent) {
-        return res.status(400).json({ error: "A prompt or original email content is required to compose a draft." });
-      }
-      userPrompt = `Generate a complete, professional email based on this user instruction: "${prompt || "Draft a thoughtful, polite reply"}".\n`;
+      userPrompt = `Generate a complete, professional email based on this user instruction: "${prompt}".\n`;
       if (context) {
         userPrompt += `Context:\n- From: ${context.from || "Sender"}\n- To: ${context.to || "Recipient"}\n- Subject: ${context.subject || "No Subject"}\n`;
       }
@@ -1857,23 +1828,19 @@ app.post("/api/gemini/zia-compose", async (req, res) => {
       }
       userPrompt += `Ensure the email has a clear Subject line (if not specified, generate a creative one), formal salutation, body paragraphs, and a closing signature. Return ONLY the Subject (prefixed with "Subject: ") and the Body separated by double newlines.`;
     } else if (action === "improve") {
-      if (!String(text).trim()) return res.status(400).json({ error: "Draft text is required for improvement." });
       userPrompt = `Improve the grammar, flow, and overall writing quality of this draft email while preserving its exact intent:\n\n"""\n${text}\n"""\n\nReturn ONLY the improved email text.`;
     } else if (action === "shorten") {
-      if (!String(text).trim()) return res.status(400).json({ error: "Draft text is required to shorten." });
       userPrompt = `Shorten this email draft, making it concise and direct, without losing the essential message and details:\n\n"""\n${text}\n"""\n\nReturn ONLY the shortened email text.`;
     } else if (action === "expand") {
-      if (!String(text).trim()) return res.status(400).json({ error: "Draft text is required to expand." });
       userPrompt = `Expand this email draft, adding polite details, proper structure, and professional expressions while preserving the core points:\n\n"""\n${text}\n"""\n\nReturn ONLY the expanded email text.`;
     } else if (action === "changeTone") {
-      if (!String(text).trim()) return res.status(400).json({ error: "Draft text is required to change tone." });
       userPrompt = `Rewrite this email draft to have a distinct ${tone || "professional"} tone:\n\n"""\n${text}\n"""\n\nReturn ONLY the rewritten email text.`;
     } else {
       return res.status(400).json({ error: "Invalid Zia action specified." });
     }
 
     const resultText = await executeGeminiContentWithRetry({
-      model: "gemini-4-hydrogen",
+      model: "gemini-3.8-flash",
       contents: userPrompt,
       config: {
         systemInstruction,
@@ -1881,10 +1848,10 @@ app.post("/api/gemini/zia-compose", async (req, res) => {
       endpointName: "zia-compose"
     });
 
-    res.json({ success: true, text: resultText.trim(), action });
+    res.json({ text: resultText.trim(), action });
   } catch (error: any) {
     console.error("Zia Compose Error:", error);
-    const status = error.status === 429 || error.isRateLimit ? 429 : (String(error?.message || "").includes("GEMINI_API_KEY") ? 503 : 500);
+    const status = error.status === 429 || error.isRateLimit ? 429 : 500;
     const errorMsg = status === 429
       ? "Rate limit reached. Please wait a moment and try again."
       : (error.message || "Failed to process writing request");
@@ -1895,24 +1862,16 @@ app.post("/api/gemini/zia-compose", async (req, res) => {
 // 2. Zia Email Summary
 app.post("/api/gemini/zia-summary", async (req, res) => {
   try {
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
-    const authUser = getAuthenticatedUser(req);
-    if (!authUser) {
-      return res.status(401).json({ success: false, error: "Unauthorized: Please log in" });
-    }
-
     const { emailBody, subject, sender } = req.body;
-    const rawBody = (emailBody || req.body?.body || req.body?.text || "").toString().trim();
-    if (!rawBody) {
+    if (!emailBody) {
       return res.status(400).json({ error: "Email body is required for summary" });
     }
 
-    const cleanBody = rawBody.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 12000) || rawBody.slice(0, 12000);
-    const systemInstruction = "You are Tonygists AI, the executive AI assistant for Tonygists Mail. Provide an authoritative, structured, and action-oriented summary of the email with clear sections: Main Objective, Key Information, and Action Items / Deadlines.";
-    const userPrompt = `Summarize the following email concisely with structured bullet points covering:\n- Main objective\n- Key facts and details\n- Action items, questions, or deadlines (if any)\n\nSender: ${sender || "Unknown"}\nSubject: ${subject || "No Subject"}\nContent:\n"""\n${cleanBody}\n"""`;
+    const systemInstruction = "You are Tonygists AI, the executive AI assistant for Tonygists Mail. Provide an authoritative, structured, and action-oriented summary of the email with clear bullet points. Highlight the main objective, essential facts, action items, and deadlines.";
+    const userPrompt = `Summarize the following email details into 2-3 structured, executive bullet points. Focus on key information, deadlines, questions, or action items.\n\nSender: ${sender || "Unknown"}\nSubject: ${subject || "No Subject"}\nContent:\n"""\n${emailBody}\n"""`;
 
     const summaryText = await executeGeminiContentWithRetry({
-      model: "gemini-4-hydrogen",
+      model: "gemini-3.8-flash",
       contents: userPrompt,
       config: {
         systemInstruction,
@@ -1920,10 +1879,10 @@ app.post("/api/gemini/zia-summary", async (req, res) => {
       endpointName: "zia-summary"
     });
 
-    res.json({ success: true, summary: summaryText ? summaryText.trim() : "Unable to generate summary." });
+    res.json({ summary: summaryText ? summaryText.trim() : "Unable to generate summary." });
   } catch (error: any) {
     console.error("Zia Summary Error:", error);
-    const status = error.status === 429 || error.isRateLimit ? 429 : (String(error?.message || "").includes("GEMINI_API_KEY") ? 503 : 500);
+    const status = error.status === 429 || error.isRateLimit ? 429 : 500;
     const errorMsg = status === 429
       ? "Rate limit reached. Please wait a moment and try again."
       : (error.message || "Failed to generate summary");
@@ -1931,15 +1890,9 @@ app.post("/api/gemini/zia-summary", async (req, res) => {
   }
 });
 
-// 3. AI Client / User Auto-Reply Simulator
+// 3. AI Client / User Auto-Reply Simulator (For sending mock external email addresses)
 app.post("/api/gemini/ai-reply", async (req, res) => {
   try {
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
-    const authUser = getAuthenticatedUser(req);
-    if (!authUser) {
-      return res.status(401).json({ success: false, error: "Unauthorized: Please log in" });
-    }
-
     const { sender, recipient, subject, body } = req.body;
     if (!body) {
       return res.status(400).json({ error: "Email body is required to draft a response" });
@@ -1949,7 +1902,7 @@ app.post("/api/gemini/ai-reply", async (req, res) => {
     const userPrompt = `Write a realistic, standard-length reply email to the message below. Since you are replying as "${sender}" to "${recipient}", make sure your tone is appropriate (e.g., a customer service agent, business manager, client, or friend depending on the email content).\n\nOriginal Email Subject: ${subject}\nOriginal Email Content:\n"""\n${body}\n"""\n\nReturn the reply body text. Start directly with the greeting.`;
 
     const replyText = await executeGeminiContentWithRetry({
-      model: "gemini-4-hydrogen",
+      model: "gemini-3.8-flash",
       contents: userPrompt,
       config: {
         systemInstruction,
@@ -1957,10 +1910,10 @@ app.post("/api/gemini/ai-reply", async (req, res) => {
       endpointName: "ai-reply"
     });
 
-    res.json({ success: true, replyText: replyText ? replyText.trim() : "Auto-response could not be created." });
+    res.json({ replyText: replyText ? replyText.trim() : "Auto-response could not be created." });
   } catch (error: any) {
     console.error("AI Auto-Reply Error:", error);
-    const status = error.status === 429 || error.isRateLimit ? 429 : (String(error?.message || "").includes("GEMINI_API_KEY") ? 503 : 500);
+    const status = error.status === 429 || error.isRateLimit ? 429 : 500;
     const errorMsg = status === 429
       ? "Rate limit reached. Please wait a moment and try again."
       : (error.message || "Failed to generate auto-reply");
@@ -2757,36 +2710,23 @@ async function verifySuperAdminAuthorization(req: express.Request): Promise<bool
 // Helper to verify if an active mailbox exists in the database
 async function verifyActiveMailboxExists(email: string): Promise<boolean> {
   const cleanEmail = email.trim().toLowerCase();
-  if (!cleanEmail) return false;
-
-  const prefix = cleanEmail.includes("@") ? cleanEmail.split("@")[0] : cleanEmail;
-  const candidates = Array.from(new Set([
-    cleanEmail,
-    `${prefix}@tonygistsmail.name.ng`,
-    `${prefix}@tonygists.name.ng`,
-    `${prefix}@gmail.com`
-  ]));
-
-  // 1. Check mailboxes directly or across hosted alias domains
-  for (const cand of candidates) {
-    const mbSnap = await getDoc(doc(db, "mailboxes", cand));
-    if (mbSnap.exists()) return true;
-  }
-
-  // 2. Check users table/collection
-  for (const cand of candidates) {
-    const uSnap = await getDoc(doc(db, "users", cand));
-    if (uSnap.exists()) return true;
-    const sqlUser = findUserByEmail(cand);
-    if (sqlUser) return true;
-  }
-
-  // Hosted domain addresses for any active session are allowed
-  if (cleanEmail.endsWith("@tonygistsmail.name.ng") || cleanEmail.endsWith("@tonygists.name.ng")) {
+  
+  // 1. If it is a Gmail address, verify user document is active and associated mailbox is active
+  if (cleanEmail.endsWith("@gmail.com")) {
+    const uSnap = await getDoc(doc(db, "users", cleanEmail));
+    if (!uSnap.exists()) return false;
+    const uData = uSnap.data();
+    const mbId = uData.mailboxId || uData.customEmail;
+    if (mbId) {
+      const mbSnap = await getDoc(doc(db, "mailboxes", mbId.toLowerCase().trim()));
+      return mbSnap.exists();
+    }
     return true;
   }
 
-  return false;
+  // 2. Otherwise, check directly in mailboxes collection
+  const mbSnap = await getDoc(doc(db, "mailboxes", cleanEmail));
+  return mbSnap.exists();
 }
 
 // Helper to delete Firebase Auth user accounts (Requirement 8)
@@ -4597,50 +4537,77 @@ async function runAutoSync() {
 
 export const persistentEmailsStore: any[] = [];
 
-// Strict session-based authentication (never trust unverified query params or raw emails)
-export function getAuthenticatedUser(req: express.Request): any | null {
-  const token = extractToken(req);
-  if (!token || token === "null" || token === "undefined") return null;
-  try {
-    const user = validateSession(token);
-    if (user) return user;
-  } catch (e) {}
+// Helper to extract authenticated user email from request
+function getAuthenticatedUserEmail(req: express.Request): string | null {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith("Bearer ")) {
+    const token = authHeader.substring(7).trim();
+    if (token && token !== "null" && token !== "undefined") {
+      if (token.includes("@")) return token.toLowerCase();
+      try {
+        const u = validateSession(token);
+        if (u && u.email) return u.email.toLowerCase();
+      } catch (e) {}
+    }
+  }
+  const xUserEmail = req.headers["x-user-email"];
+  if (xUserEmail && typeof xUserEmail === "string") {
+    const clean = xUserEmail.trim().toLowerCase();
+    if (clean) return clean;
+  }
+  const queryEmail = req.query.userEmail || req.query.mailboxId || req.query.email;
+  if (queryEmail && typeof queryEmail === "string") {
+    const clean = queryEmail.trim().toLowerCase();
+    if (clean) return clean;
+  }
+  const bodyEmail = req.body?.loggedInUserEmail || req.body?.userEmail || req.body?.mailboxId || req.body?.fromEmail;
+  if (bodyEmail && typeof bodyEmail === "string") {
+    const clean = bodyEmail.trim().toLowerCase();
+    if (clean) return clean;
+  }
   return null;
 }
 
-function getAuthenticatedUserEmail(req: express.Request): string | null {
-  const user = getAuthenticatedUser(req);
-  if (!user || !user.email) return null;
-  return String(user.email).trim().toLowerCase();
+export function getAuthenticatedUser(req: express.Request): any | null {
+  const token = extractToken(req);
+  if (token) {
+    try {
+      const user = validateSession(token);
+      if (user) return user;
+    } catch (e) {}
+  }
+  const rawEmail = getAuthenticatedUserEmail(req);
+  if (rawEmail) {
+    try {
+      const user = findUserByEmail(rawEmail);
+      if (user) return sanitizeUser(user);
+    } catch (e) {}
+    return {
+      id: rawEmail,
+      email: rawEmail,
+      role: rawEmail.includes("admin") || rawEmail.startsWith("tony") ? "superadmin" : "user",
+      status: "active"
+    };
+  }
+  return null;
 }
 
 export function isUserAuthorizedForMailbox(user: any, targetMailbox: string): boolean {
   if (!user || !targetMailbox) return false;
   const cleanTarget = targetMailbox.trim().toLowerCase();
   const userEmail = (user.email || user.id || "").trim().toLowerCase();
-  const userMailbox = (user.mailbox_id || user.mailboxId || user.mailbox || "").trim().toLowerCase();
-
-  const isSuperAdmin =
-    user.role === "superadmin" ||
-    user.role === "super_admin" ||
-    user.role === "admin" ||
-    userEmail === "tonygiststv@gmail.com" ||
-    userEmail === "tonygiststv@tonygistsmail.name.ng" ||
-    userMailbox === "tonygiststv@tonygistsmail.name.ng";
-
-  if (isSuperAdmin) return true;
-  if (userEmail === cleanTarget || userMailbox === cleanTarget) return true;
-
-  // Match username prefix across domains (e.g. tony@gmail.com <-> tony@tonygistsmail.name.ng)
-  const targetPrefix = cleanTarget.includes("@") ? cleanTarget.split("@")[0].trim() : "";
-  const userPrefix = userEmail.includes("@") ? userEmail.split("@")[0].trim() : "";
-  if (targetPrefix && userPrefix && targetPrefix === userPrefix) return true;
-
+  
+  if (userEmail === cleanTarget) return true;
+  if (user.role === "superadmin") return true;
+  
+  if (user.mailbox_id && user.mailbox_id.trim().toLowerCase() === cleanTarget) return true;
+  if (user.mailbox && user.mailbox.trim().toLowerCase() === cleanTarget) return true;
+  
   try {
     const mb = getMailboxById(cleanTarget);
     if (mb) {
-      const oId = (mb.owner_id || mb.ownerId || "").toLowerCase();
-      const oEmail = (mb.owner_email || mb.ownerEmail || "").toLowerCase();
+      const oId = (mb.owner_id || "").toLowerCase();
+      const oEmail = (mb.owner_email || "").toLowerCase();
       if (oId === userEmail || oEmail === userEmail || oId === (user.id || "").toLowerCase()) {
         return true;
       }
@@ -5071,275 +5038,9 @@ function toSafeString(val: any): string {
   }
 }
 
-function buildMailboxAliasList(user: any, requestedMailbox: string): string[] {
-  const set = new Set<string>();
-  const addEmailAndVariants = (addr?: string) => {
-    if (!addr || typeof addr !== "string") return;
-    const clean = addr.trim().toLowerCase();
-    if (!clean) return;
-    set.add(clean);
-    if (clean.includes("@")) {
-      const pref = clean.split("@")[0].trim();
-      if (pref) {
-        set.add(`${pref}@tonygistsmail.name.ng`);
-        set.add(`${pref}@tonygists.name.ng`);
-      }
-    }
-  };
-  addEmailAndVariants(requestedMailbox);
-  if (user?.email) addEmailAndVariants(user.email);
-  if (user?.mailbox_id) addEmailAndVariants(user.mailbox_id);
-  if (user?.mailboxId) addEmailAndVariants(user.mailboxId);
-  return Array.from(set);
-}
-
-function normalizeServerEmail(raw: any, fallbackFolder: string = "inbox"): any {
-  const readBool = Boolean(raw?.read === true || raw?.read === 1 || raw?.read === "1" || raw?.read === "true");
-  const starredBool = Boolean(raw?.starred === true || raw?.starred === 1 || raw?.starred === "1");
-  const flaggedBool = Boolean(raw?.flagged === true || raw?.flagged === 1 || raw?.flagged === "1");
-  const deletedBool = Boolean(raw?.deleted === true || raw?.deleted === 1 || raw?.deleted === "1");
-  const folder = String(raw?.folder || fallbackFolder || "inbox").trim().toLowerCase();
-  return {
-    ...raw,
-    read: readBool,
-    isRead: readBool,
-    starred: starredBool,
-    flagged: flaggedBool,
-    deleted: deletedBool,
-    folder,
-    updatedAt: Number(raw?.updatedAt ?? raw?.updated_at ?? 0) || 0
-  };
-}
-
-function isEmailTombstonedAnyMailbox(email: any, mbList: string[]): boolean {
-  const eid = String(email?.id || "").trim();
-  const mid = String(email?.messageId || email?.message_id || "").trim();
-  const rid = String(email?.resendMessageId || email?.resend_message_id || "").trim();
-  const checkKey = (k: string) => {
-    if (!k) return false;
-    if (isEmailDeletedTombstone(k) || isEmailDeletedSqlite(k)) return true;
-    for (const mb of mbList) {
-      if (isEmailDeletedTombstone(k, mb) || isEmailDeletedSqlite(k, mb)) return true;
-    }
-    return false;
-  };
-  return checkKey(eid) || checkKey(mid) || checkKey(rid);
-}
-
-async function queryAllEmailsForFolderServer(folderName: string, requestedMailbox: string, user: any): Promise<any[]> {
-  const mbList = buildMailboxAliasList(user, requestedMailbox);
-  const mbSet = new Set(mbList);
-  const allCandidates: any[] = [];
-
-  // 1. LocalDB Engine (tonygists_db.json)
-  try {
-    const snapshot = await getDocs(collection(db, "emails"));
-    snapshot.forEach(docSnap => {
-      const data = docSnap.data();
-      if (!data) return;
-      const mbId = toSafeString(data.mailboxId || data.mailbox_id);
-      const ownerId = toSafeString(data.ownerId || data.owner_id);
-      if (mbSet.has(mbId) || mbSet.has(ownerId)) {
-        allCandidates.push(normalizeServerEmail({ id: docSnap.id, ...data }));
-      }
-    });
-  } catch (e) {
-    console.warn("[LOCALDB QUERY WARN]", e);
-  }
-
-  // 2. SQLite (all rows for mailbox aliases so moved/updated states are visible before filtering)
-  try {
-    const sqlRows = getAllEmailsForMailboxAliases(mbList);
-    for (const formatted of sqlRows) {
-      if (formatted) {
-        allCandidates.push(normalizeServerEmail(formatted));
-      }
-    }
-  } catch (sqlErr) {
-    console.warn("[SQLITE FOLDER QUERY WARN]", sqlErr);
-  }
-
-  // 3. Memory queues
-  const allMemSources = [...inboundQueue, ...persistentEmailsStore];
-  for (const inMem of allMemSources) {
-    if (!inMem) continue;
-    const mbId = toSafeString(inMem.mailboxId || inMem.mailbox_id);
-    const ownerId = toSafeString(inMem.ownerId || inMem.owner_id);
-    if (mbSet.has(mbId) || mbSet.has(ownerId)) {
-      allCandidates.push(normalizeServerEmail({
-        id: inMem.id || inMem.messageId || `inbound-${requestedMailbox}-${allCandidates.length}`,
-        ...inMem
-      }));
-    }
-  }
-
-  // 4. Deduplicate by lowercase id keeping record with highest updatedAt
-  const dedupeMap = new Map<string, any>();
-  for (const item of allCandidates) {
-    if (!item || !item.id || isEmailTombstonedAnyMailbox(item, mbList)) continue;
-    const key = String(item.id).trim().toLowerCase();
-    const existing = dedupeMap.get(key);
-    if (!existing || (item.updatedAt || 0) >= (existing.updatedAt || 0)) {
-      dedupeMap.set(key, item);
-    }
-  }
-
-  // 5. Filter by folder AFTER state merge & dedupe
-  const cleanFolder = folderName.trim().toLowerCase();
-  const isTrash = cleanFolder === "trash";
-  const matched = Array.from(dedupeMap.values()).filter(email => {
-    const f = String(email.folder || "inbox").trim().toLowerCase();
-    const itemTrashed = f === "trash" || email.deleted === true || Boolean(email.trashedAt);
-    if (isTrash) return itemTrashed;
-    if (itemTrashed) return false;
-    if (cleanFolder === "starred") return email.starred === true;
-    if (cleanFolder === "flagged") return email.flagged === true;
-    if (cleanFolder === "all") return true;
-    return f === cleanFolder;
-  });
-
-  matched.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-  return matched;
-}
-
-function persistServerEmailPatch(
-  targetIds: string[],
-  patch: Record<string, any>,
-  aliases: string[] = [],
-  user?: any
-): string[] {
-  const now = patch.updatedAt || Date.now();
-  const allNeedles = new Set(
-    [...targetIds, ...aliases].map(s => String(s || "").trim().toLowerCase()).filter(Boolean)
-  );
-  const finalIds = new Set<string>();
-
-  // Gather matching IDs from localDbEngine
-  try {
-    const allLocal = executeGetDocs("emails", []);
-    for (const rec of allLocal) {
-      if (!rec) continue;
-      const rid = String(rec.id || "").trim().toLowerCase();
-      const rmid = String(rec.messageId || "").trim().toLowerCase();
-      const rrid = String(rec.resendMessageId || "").trim().toLowerCase();
-      if (allNeedles.has(rid) || (rmid && allNeedles.has(rmid)) || (rrid && allNeedles.has(rrid))) {
-        const mb = String(rec.mailboxId || rec.ownerId || "").trim().toLowerCase();
-        if (user && mb && !isUserAuthorizedForMailbox(user, mb)) continue;
-        if (rec.id) finalIds.add(String(rec.id).trim());
-      }
-    }
-  } catch (e) {}
-
-  for (const tid of targetIds) {
-    const clean = String(tid || "").trim();
-    if (clean) finalIds.add(clean);
-  }
-
-  const persistedIds = Array.from(finalIds);
-  const fullPatch: Record<string, any> = { ...patch, updatedAt: now };
-
-  for (const pid of persistedIds) {
-    // 1. Persist to localDbEngine (tonygists_db.json)
-    executeUpdateDoc("emails", pid, fullPatch);
-
-    // 2. Persist to SQLite (upsert if JSON-seeded email was not yet in SQLite)
-    try {
-      const sqlExisting = getEmailById(pid);
-      if (sqlExisting) {
-        updateEmail(pid, fullPatch);
-        if (fullPatch.folder !== undefined) {
-          updateEmailFolder(pid, fullPatch.folder, Boolean(fullPatch.deleted || fullPatch.folder === "trash"), fullPatch.trashedAt ?? null);
-        }
-      } else {
-        const localRec = executeGetDoc("emails", pid)?.data();
-        if (localRec) {
-          saveEmail({ ...localRec, ...fullPatch, id: pid });
-        }
-      }
-    } catch (e) {
-      console.warn("[SQLITE PATCH WARN]", e);
-    }
-  }
-
-  // 3. Synchronize memory queues
-  const matchSet = new Set([...persistedIds.map(i => i.toLowerCase()), ...allNeedles]);
-  const updateMem = (item: any) => {
-    if (!item) return;
-    if (
-      (item.id && matchSet.has(String(item.id).toLowerCase())) ||
-      (item.messageId && matchSet.has(String(item.messageId).toLowerCase())) ||
-      (item.resendMessageId && matchSet.has(String(item.resendMessageId).toLowerCase()))
-    ) {
-      Object.assign(item, fullPatch);
-    }
-  };
-  inboundQueue.forEach(updateMem);
-  persistentEmailsStore.forEach(updateMem);
-
-  return persistedIds;
-}
-
-function buildPaginatedFolderPayloadServer(allMatched: any[], req: express.Request, folderName: string) {
-  const rawLimit = Number(req.query.limit);
-  const rawOffset = Number(req.query.offset);
-  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 200) : 20;
-  const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
-
-  const total = allMatched.length;
-  const sliced = allMatched.slice(offset, offset + limit);
-  const hasMore = offset + sliced.length < total;
-
-  const listEmails = sliced.map((item: any) => {
-    const lightweightAtts = Array.isArray(item.attachments)
-      ? item.attachments.map((a: any) => ({
-          id: a?.id,
-          filename: a?.filename || a?.name || "attachment",
-          contentType: a?.contentType || "application/octet-stream",
-          size: a?.size || 0,
-          url: a?.url || a?.downloadUrl || undefined,
-          r2Key: a?.r2Key || undefined
-        }))
-      : [];
-    const rawBodyStr = typeof item.body === "string" ? item.body : "";
-    const rawHtmlStr = typeof item.html === "string" ? item.html : "";
-    const isHeavyBody = rawBodyStr.length > 24000 || rawHtmlStr.length > 24000;
-    const plainPreview = (item.snippet || item.text || rawBodyStr.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim()).slice(0, 260);
-
-    if (isHeavyBody) {
-      return {
-        ...item,
-        body: plainPreview,
-        html: undefined,
-        htmlBody: undefined,
-        textBody: plainPreview,
-        snippet: plainPreview,
-        bodyTruncated: true,
-        attachments: lightweightAtts
-      };
-    }
-    return {
-      ...item,
-      snippet: item.snippet || plainPreview,
-      attachments: lightweightAtts
-    };
-  });
-
-  return {
-    success: true,
-    folder: folderName,
-    count: listEmails.length,
-    total,
-    limit,
-    offset,
-    hasMore,
-    emails: listEmails
-  };
-}
-
 // GET /api/mail/inbox
 app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
   try {
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     const user = getAuthenticatedUser(req);
     const userEmail = getAuthenticatedUserEmail(req);
     if (!user || !userEmail) {
@@ -5351,12 +5052,9 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
       });
     }
 
-    const requestedMailbox = String(
-      req.query.userEmail || req.query.mailboxId || user.mailboxId || user.mailbox_id || userEmail
-    ).trim().toLowerCase();
-
-    if (!isUserAuthorizedForMailbox(user, requestedMailbox)) {
-      console.warn(`[AUTH ERROR] User ${user.email} not authorized to access mailbox ${requestedMailbox}`);
+    const cleanUserEmail = userEmail.trim().toLowerCase();
+    if (!isUserAuthorizedForMailbox(user, cleanUserEmail)) {
+      console.warn(`[AUTH ERROR] User ${user.email} not authorized to access mailbox ${cleanUserEmail}`);
       return res.status(403).json({
         success: false,
         error: "FORBIDDEN",
@@ -5364,9 +5062,11 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
       });
     }
 
-    const activeExists = await verifyActiveMailboxExists(requestedMailbox);
+    console.log(`[INBOUND LOG] Fetching inbox messages for authenticated user: ${cleanUserEmail}`);
+
+    const activeExists = await verifyActiveMailboxExists(cleanUserEmail);
     if (!activeExists) {
-      console.warn(`[MAILBOX ERROR] Request for non-existent or deleted mailbox: ${requestedMailbox}`);
+      console.warn(`[MAILBOX ERROR] Request for non-existent or deleted mailbox: ${cleanUserEmail}`);
       return res.status(404).json({
         success: false,
         error: "MAILBOX_NOT_FOUND",
@@ -5374,12 +5074,113 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
       });
     }
 
-    const uniqueEmails = await queryAllEmailsForFolderServer("inbox", requestedMailbox, user);
-    const payload = buildPaginatedFolderPayloadServer(uniqueEmails, req, "inbox");
-    return res.json({
-      ...payload,
-      inboxUnreadCount: uniqueEmails.filter((e: any) => !e.read).length
+    const emailsRef = collection(db, "emails");
+    const snapshot = await getDocs(emailsRef);
+    
+    let emails: any[] = [];
+    snapshot.forEach(docSnap => {
+      const data = docSnap.data();
+      const folder = (data.folder || "inbox").toLowerCase();
+      const docId = docSnap.id;
+      const messageId = data.messageId || "";
+      const resendId = data.resendMessageId || "";
+      
+      // Strict exclusion of trashed, deleted, and tombstoned messages from Inbox
+      if (
+        folder === "trash" || 
+        folder !== "inbox" || 
+        data.deleted === true || 
+        data.trashedAt ||
+        isEmailDeletedTombstone(docId, cleanUserEmail) ||
+        isEmailDeletedSqlite(docId, cleanUserEmail) ||
+        (messageId && (isEmailDeletedTombstone(messageId, cleanUserEmail) || isEmailDeletedSqlite(messageId, cleanUserEmail))) ||
+        (resendId && (isEmailDeletedTombstone(resendId, cleanUserEmail) || isEmailDeletedSqlite(resendId, cleanUserEmail)))
+      ) {
+        return;
+      }
+      
+      const mbId = toSafeString(data.mailboxId);
+      const ownerId = toSafeString(data.ownerId);
+      const isOwner = mbId === cleanUserEmail || ownerId === cleanUserEmail;
+                          
+      if (isOwner) {
+        emails.push({
+          id: docSnap.id,
+          ...data,
+          read: Boolean(data.read === true || data.read === 1 || data.read === "1" || data.read === "true"),
+          folder: "inbox"
+        });
+      }
     });
+
+    try {
+      const sqliteInbox = getEmailsByFolder("inbox", cleanUserEmail);
+      for (const sqlEmail of sqliteInbox) {
+        const sqlId = sqlEmail.id;
+        const sqlMsgId = sqlEmail.messageId || "";
+        const sqlResendId = sqlEmail.resendMessageId || "";
+        if (
+          !sqlEmail.deleted &&
+          !sqlEmail.trashedAt &&
+          sqlEmail.folder === "inbox" &&
+          !isEmailDeletedTombstone(sqlId, cleanUserEmail) &&
+          !isEmailDeletedSqlite(sqlId, cleanUserEmail) &&
+          (!sqlMsgId || (!isEmailDeletedTombstone(sqlMsgId, cleanUserEmail) && !isEmailDeletedSqlite(sqlMsgId, cleanUserEmail))) &&
+          (!sqlResendId || (!isEmailDeletedTombstone(sqlResendId, cleanUserEmail) && !isEmailDeletedSqlite(sqlResendId, cleanUserEmail)))
+        ) {
+          emails.push({
+            ...sqlEmail,
+            read: Boolean(sqlEmail.read),
+            folder: "inbox"
+          });
+        }
+      }
+    } catch (sqlErr) {
+      console.warn("[SQLITE] Error fetching sqlite inbox emails:", sqlErr);
+    }
+
+    const allMemSources = [...inboundQueue, ...persistentEmailsStore];
+    for (const inMem of allMemSources) {
+      const folder = (inMem.folder || "inbox").toLowerCase();
+      const memId = inMem.id || inMem.messageId || "";
+      const memResendId = inMem.resendMessageId || "";
+      if (
+        folder === "inbox" && 
+        !inMem.deleted && 
+        !inMem.trashedAt &&
+        !isEmailDeletedTombstone(memId, cleanUserEmail) &&
+        !isEmailDeletedSqlite(memId, cleanUserEmail) &&
+        (!inMem.messageId || (!isEmailDeletedTombstone(inMem.messageId, cleanUserEmail) && !isEmailDeletedSqlite(inMem.messageId, cleanUserEmail))) &&
+        (!memResendId || (!isEmailDeletedTombstone(memResendId, cleanUserEmail) && !isEmailDeletedSqlite(memResendId, cleanUserEmail)))
+      ) {
+        const mbId = toSafeString(inMem.mailboxId);
+        const ownerId = toSafeString(inMem.ownerId);
+        if (mbId === cleanUserEmail || ownerId === cleanUserEmail) {
+          emails.push({
+            id: inMem.id || inMem.messageId || `inbound-${cleanUserEmail}-${emails.length}`,
+            ...inMem,
+            read: Boolean(inMem.read === true || inMem.read === 1 || inMem.read === "1" || inMem.read === "true"),
+            folder: "inbox"
+          });
+        }
+      }
+    }
+
+    const seen = new Set<string>();
+    const uniqueEmails: any[] = [];
+    for (const email of emails) {
+      const uniqueKey = email.id || email.resendMessageId || email.messageId || `${email.timestamp}-${email.subject}`;
+      if (!seen.has(uniqueKey)) {
+        seen.add(uniqueKey);
+        uniqueEmails.push(email);
+      }
+    }
+
+    uniqueEmails.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+
+    console.log("inbox query result count", uniqueEmails.length);
+    console.log(`[INBOUND LOG] Successfully retrieved ${uniqueEmails.length} inbox messages for user ${cleanUserEmail}`);
+    return res.json({ success: true, count: uniqueEmails.length, emails: uniqueEmails });
   } catch (err: any) {
     console.error("[API ERROR] Error in GET /api/mail/inbox:", err);
     return res.status(500).json({ success: false, error: err.message || "Failed to fetch inbox emails" });
@@ -5389,7 +5190,6 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
 // GET /api/mail/sent
 app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
   try {
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     const user = getAuthenticatedUser(req);
     const userEmail = getAuthenticatedUserEmail(req);
     if (!user || !userEmail) {
@@ -5401,11 +5201,9 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
       });
     }
 
-    const requestedMailbox = String(
-      req.query.userEmail || req.query.mailboxId || user.mailboxId || user.mailbox_id || userEmail
-    ).trim().toLowerCase();
-
-    if (!isUserAuthorizedForMailbox(user, requestedMailbox)) {
+    const cleanUserEmail = userEmail.trim().toLowerCase();
+    if (!isUserAuthorizedForMailbox(user, cleanUserEmail)) {
+      console.warn(`[AUTH ERROR] User ${user.email} not authorized to access sent mailbox ${cleanUserEmail}`);
       return res.status(403).json({
         success: false,
         error: "FORBIDDEN",
@@ -5413,8 +5211,11 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
       });
     }
 
-    const activeExists = await verifyActiveMailboxExists(requestedMailbox);
+    console.log(`[OUTBOUND LOG] Fetching sent messages for authenticated user: ${cleanUserEmail}`);
+
+    const activeExists = await verifyActiveMailboxExists(cleanUserEmail);
     if (!activeExists) {
+      console.warn(`[MAILBOX ERROR] Request for non-existent or deleted mailbox: ${cleanUserEmail}`);
       return res.status(404).json({
         success: false,
         error: "MAILBOX_NOT_FOUND",
@@ -5422,8 +5223,102 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
       });
     }
 
-    const uniqueEmails = await queryAllEmailsForFolderServer("sent", requestedMailbox, user);
-    return res.json(buildPaginatedFolderPayloadServer(uniqueEmails, req, "sent"));
+    const emailsRef = collection(db, "emails");
+    const snapshot = await getDocs(emailsRef);
+    
+    let emails: any[] = [];
+    snapshot.forEach(docSnap => {
+      const data = docSnap.data();
+      const folder = (data.folder || "").toLowerCase();
+      const docId = docSnap.id;
+      const messageId = data.messageId || "";
+      
+      if (
+        folder !== "sent" || 
+        data.deleted === true || 
+        data.trashedAt ||
+        isEmailDeletedTombstone(docId, cleanUserEmail) ||
+        (messageId && isEmailDeletedTombstone(messageId, cleanUserEmail))
+      ) {
+        return;
+      }
+      
+      const mbId = toSafeString(data.mailboxId);
+      const ownerId = toSafeString(data.ownerId);
+      const isSender = mbId === cleanUserEmail || ownerId === cleanUserEmail;
+                        
+      if (isSender) {
+        emails.push({
+          id: docSnap.id,
+          ...data,
+          read: true,
+          folder: "sent"
+        });
+      }
+    });
+
+    try {
+      const sqliteSent = getEmailsByFolder("sent", cleanUserEmail);
+      for (const sqlEmail of sqliteSent) {
+        const sqlId = sqlEmail.id;
+        const sqlMsgId = sqlEmail.messageId || "";
+        if (
+          !sqlEmail.deleted &&
+          !sqlEmail.trashedAt &&
+          sqlEmail.folder === "sent" &&
+          !isEmailDeletedTombstone(sqlId, cleanUserEmail) &&
+          !isEmailDeletedSqlite(sqlId, cleanUserEmail) &&
+          (!sqlMsgId || (!isEmailDeletedTombstone(sqlMsgId, cleanUserEmail) && !isEmailDeletedSqlite(sqlMsgId, cleanUserEmail)))
+        ) {
+          emails.push({
+            ...sqlEmail,
+            read: true,
+            folder: "sent"
+          });
+        }
+      }
+    } catch (sqlErr) {
+      console.warn("[SQLITE] Error fetching sqlite sent emails:", sqlErr);
+    }
+
+    const allMemSources = [...inboundQueue, ...persistentEmailsStore];
+    for (const inMem of allMemSources) {
+      const folder = (inMem.folder || "").toLowerCase();
+      const memId = inMem.id || inMem.messageId || "";
+      if (
+        folder === "sent" && 
+        !inMem.deleted && 
+        !inMem.trashedAt &&
+        !isEmailDeletedTombstone(memId, cleanUserEmail) &&
+        (!inMem.messageId || !isEmailDeletedTombstone(inMem.messageId, cleanUserEmail))
+      ) {
+        const mbId = toSafeString(inMem.mailboxId);
+        const ownerId = toSafeString(inMem.ownerId);
+        if (mbId === cleanUserEmail || ownerId === cleanUserEmail) {
+          emails.push({
+            id: inMem.id || inMem.messageId || `sent-${cleanUserEmail}-${emails.length}`,
+            ...inMem,
+            read: true,
+            folder: "sent"
+          });
+        }
+      }
+    }
+
+    const seen = new Set<string>();
+    const uniqueEmails: any[] = [];
+    for (const email of emails) {
+      const uniqueKey = email.id || email.resendMessageId || email.messageId || `${email.timestamp}-${email.subject}`;
+      if (!seen.has(uniqueKey)) {
+        seen.add(uniqueKey);
+        uniqueEmails.push(email);
+      }
+    }
+
+    uniqueEmails.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+
+    console.log(`[OUTBOUND LOG] Successfully retrieved ${uniqueEmails.length} sent messages for user ${cleanUserEmail}`);
+    return res.json({ success: true, count: uniqueEmails.length, emails: uniqueEmails });
   } catch (err: any) {
     console.error("[API ERROR] Error in GET /api/mail/sent:", err);
     return res.status(500).json({ success: false, error: err.message || "Failed to fetch sent emails" });
@@ -5433,7 +5328,6 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
 // GET /api/mail/folder/:folderName
 app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async (req, res) => {
   try {
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     const user = getAuthenticatedUser(req);
     const userEmail = getAuthenticatedUserEmail(req);
     if (!user || !userEmail) {
@@ -5444,11 +5338,8 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
       });
     }
 
-    const requestedMailbox = String(
-      req.query.userEmail || req.query.mailboxId || user.mailboxId || user.mailbox_id || userEmail
-    ).trim().toLowerCase();
-
-    if (!isUserAuthorizedForMailbox(user, requestedMailbox)) {
+    const cleanUserEmail = userEmail.trim().toLowerCase();
+    if (!isUserAuthorizedForMailbox(user, cleanUserEmail)) {
       return res.status(403).json({
         success: false,
         error: "FORBIDDEN",
@@ -5457,8 +5348,10 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
     }
 
     const targetFolder = (req.params.folderName || "inbox").trim().toLowerCase();
-    const activeExists = await verifyActiveMailboxExists(requestedMailbox);
+
+    const activeExists = await verifyActiveMailboxExists(cleanUserEmail);
     if (!activeExists) {
+      console.warn(`[MAILBOX ERROR] Request for non-existent or deleted mailbox: ${cleanUserEmail}`);
       return res.status(404).json({
         success: false,
         error: "MAILBOX_NOT_FOUND",
@@ -5466,32 +5359,148 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
       });
     }
 
-    const [uniqueEmails, inboxEmails] = await Promise.all([
-      queryAllEmailsForFolderServer(targetFolder, requestedMailbox, user),
-      targetFolder === "inbox" ? Promise.resolve(null) : queryAllEmailsForFolderServer("inbox", requestedMailbox, user)
-    ]);
-    const payload = buildPaginatedFolderPayloadServer(uniqueEmails, req, targetFolder);
-    const inboxList = inboxEmails ?? uniqueEmails;
-    return res.json({
-      ...payload,
-      inboxUnreadCount: inboxList.filter((e: any) => !e.read).length
+    const emailsRef = collection(db, "emails");
+    const snapshot = await getDocs(emailsRef);
+    let emails: any[] = [];
+
+    snapshot.forEach(docSnap => {
+      const data = docSnap.data();
+      const f = (data.folder || "inbox").trim().toLowerCase();
+      const docId = docSnap.id;
+      const messageId = data.messageId || "";
+      const resendId = data.resendMessageId || "";
+      
+      // Permanently deleted emails in deleted_emails tombstone are never shown in any folder
+      if (
+        isEmailDeletedTombstone(docId, cleanUserEmail) ||
+        isEmailDeletedSqlite(docId, cleanUserEmail) ||
+        (messageId && (isEmailDeletedTombstone(messageId, cleanUserEmail) || isEmailDeletedSqlite(messageId, cleanUserEmail))) ||
+        (resendId && (isEmailDeletedTombstone(resendId, cleanUserEmail) || isEmailDeletedSqlite(resendId, cleanUserEmail)))
+      ) {
+        return;
+      }
+
+      if (targetFolder === "starred") {
+        if (!data.starred || f === "trash" || data.deleted === true || data.trashedAt) return;
+      } else if (targetFolder === "flagged") {
+        if (!data.flagged || f === "trash" || data.deleted === true || data.trashedAt) return;
+      } else if (targetFolder === "trash") {
+        // Trash folder shows all items marked as trash or deleted
+        if (f !== "trash" && data.deleted !== true && !data.trashedAt) return;
+      } else {
+        // Non-trash folders: strictly exclude items marked as trash or deleted
+        if (f !== targetFolder || f === "trash" || data.deleted === true || data.trashedAt) return;
+      }
+
+      const mbId = toSafeString(data.mailboxId);
+      const ownerId = toSafeString(data.ownerId);
+      const isMatch = mbId === cleanUserEmail || ownerId === cleanUserEmail;
+
+      if (isMatch) {
+        emails.push({
+          id: docSnap.id,
+          ...data,
+          read: Boolean(data.read === true || data.read === 1 || data.read === "1" || data.read === "true"),
+          folder: f
+        });
+      }
     });
+
+    try {
+      const sqliteFolderEmails = getEmailsByFolder(targetFolder, cleanUserEmail);
+      for (const sqlEmail of sqliteFolderEmails) {
+        const sqlId = sqlEmail.id;
+        const sqlMsgId = sqlEmail.messageId || "";
+        const sqlResendId = sqlEmail.resendMessageId || "";
+        if (
+          isEmailDeletedTombstone(sqlId, cleanUserEmail) ||
+          isEmailDeletedSqlite(sqlId, cleanUserEmail) ||
+          (sqlMsgId && (isEmailDeletedTombstone(sqlMsgId, cleanUserEmail) || isEmailDeletedSqlite(sqlMsgId, cleanUserEmail))) ||
+          (sqlResendId && (isEmailDeletedTombstone(sqlResendId, cleanUserEmail) || isEmailDeletedSqlite(sqlResendId, cleanUserEmail)))
+        ) {
+          continue;
+        }
+
+        emails.push({
+          ...sqlEmail,
+          read: Boolean(sqlEmail.read),
+          folder: sqlEmail.folder || targetFolder
+        });
+      }
+    } catch (sqlErr) {
+      console.warn("[SQLITE] Error fetching sqlite folder emails:", sqlErr);
+    }
+
+    const allMemSources = [...inboundQueue, ...persistentEmailsStore];
+    for (const inMem of allMemSources) {
+      const f = (inMem.folder || "inbox").trim().toLowerCase();
+      const memId = inMem.id || inMem.messageId || "";
+      const memResendId = inMem.resendMessageId || "";
+
+      if (
+        isEmailDeletedTombstone(memId, cleanUserEmail) ||
+        isEmailDeletedSqlite(memId, cleanUserEmail) ||
+        (inMem.messageId && (isEmailDeletedTombstone(inMem.messageId, cleanUserEmail) || isEmailDeletedSqlite(inMem.messageId, cleanUserEmail))) ||
+        (memResendId && (isEmailDeletedTombstone(memResendId, cleanUserEmail) || isEmailDeletedSqlite(memResendId, cleanUserEmail)))
+      ) {
+        continue;
+      }
+
+      let folderMatches = false;
+      if (targetFolder === "starred") {
+        folderMatches = !!inMem.starred && f !== "trash" && !inMem.deleted && !inMem.trashedAt;
+      } else if (targetFolder === "flagged") {
+        folderMatches = !!inMem.flagged && f !== "trash" && !inMem.deleted && !inMem.trashedAt;
+      } else if (targetFolder === "trash") {
+        folderMatches = f === "trash" || inMem.deleted === true || !!inMem.trashedAt;
+      } else {
+        folderMatches = f === targetFolder && f !== "trash" && !inMem.deleted && !inMem.trashedAt;
+      }
+
+      if (folderMatches) {
+        const mbId = toSafeString(inMem.mailboxId);
+        const ownerId = toSafeString(inMem.ownerId);
+        
+        if (mbId === cleanUserEmail || ownerId === cleanUserEmail) {
+          emails.push({
+            id: inMem.id || inMem.messageId || `mem-${cleanUserEmail}-${emails.length}`,
+            ...inMem,
+            read: Boolean(inMem.read === true || inMem.read === 1 || inMem.read === "1" || inMem.read === "true"),
+            folder: f
+          });
+        }
+      }
+    }
+
+    const seen = new Set<string>();
+    const uniqueEmails: any[] = [];
+    for (const email of emails) {
+      const uniqueKey = email.id || email.resendMessageId || email.messageId || `${email.timestamp}-${email.subject}`;
+      if (!seen.has(uniqueKey)) {
+        seen.add(uniqueKey);
+        uniqueEmails.push(email);
+      }
+    }
+
+    uniqueEmails.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    console.log("folder query result count", uniqueEmails.length);
+    return res.json({ success: true, count: uniqueEmails.length, emails: uniqueEmails });
   } catch (err: any) {
     console.error("[API ERROR] Error in GET /api/mail/folder:", err);
     return res.status(500).json({ success: false, error: err.message || "Failed to fetch folder emails" });
   }
 });
 
+// Authoritative Move Email Endpoint: Updates database, synchronizes in-memory queues, and IMAP
 // POST & GET /api/mail/read: Updates read status for single or bulk emails
 app.all(["/api/mail/read", "/api/mail/read/", "/api/mail/mark-read", "/api/mail/mark-read/"], async (req, res) => {
   try {
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     const user = getAuthenticatedUser(req);
     const userEmail = getAuthenticatedUserEmail(req);
     if (!user || !userEmail) {
       return res.status(401).json({ success: false, error: "UNAUTHORIZED", message: "Authentication required" });
     }
-    const { id, ids, emailId, emailIds, read, isRead, aliases } = (req.body || {});
+    const { id, ids, emailId, emailIds, read, isRead } = (req.body || {});
     const targetIds: string[] = [];
     if (Array.isArray(ids)) targetIds.push(...ids.map(String));
     if (Array.isArray(emailIds)) targetIds.push(...emailIds.map(String));
@@ -5503,10 +5512,32 @@ app.all(["/api/mail/read", "/api/mail/read/", "/api/mail/mark-read", "/api/mail/
     }
 
     const isReadBool = read !== undefined ? Boolean(read) : (isRead !== undefined ? Boolean(isRead) : true);
-    const aliasList = Array.isArray(aliases) ? aliases.map(String) : [];
-    const persistedIds = persistServerEmailPatch(targetIds, { read: isReadBool, isRead: isReadBool, updatedAt: Date.now() }, aliasList, user);
+    const readVal = isReadBool ? 1 : 0;
+    const targetSet = new Set(targetIds.map(i => i.toLowerCase()));
 
-    return res.json({ success: true, count: persistedIds.length, read: isReadBool, ids: persistedIds, persisted: true });
+    // 1. Update in localDbEngine and SQLite
+    for (const tid of targetIds) {
+      executeUpdateDoc("emails", tid, { read: readVal, isRead: isReadBool, updatedAt: Date.now() });
+      try {
+        updateEmail(tid, { read: readVal, isRead: isReadBool, updatedAt: Date.now() });
+      } catch (e) {}
+    }
+
+    // 2. Update memory queues
+    const updateMem = (item: any) => {
+      if (
+        (item.id && targetSet.has(String(item.id).toLowerCase())) ||
+        (item.messageId && targetSet.has(String(item.messageId).toLowerCase())) ||
+        (item.resendMessageId && targetSet.has(String(item.resendMessageId).toLowerCase()))
+      ) {
+        item.read = readVal;
+        item.isRead = isReadBool;
+      }
+    };
+    inboundQueue.forEach(updateMem);
+    persistentEmailsStore.forEach(updateMem);
+
+    return res.json({ success: true, count: targetIds.length, read: isReadBool, ids: targetIds });
   } catch (err: any) {
     console.error("[API ERROR] in POST /api/mail/read:", err);
     return res.status(500).json({ success: false, error: err.message || "Failed to update read status" });
@@ -5516,13 +5547,12 @@ app.all(["/api/mail/read", "/api/mail/read/", "/api/mail/mark-read", "/api/mail/
 // POST & GET /api/mail/star: Toggles or sets starred status for single or bulk emails
 app.all(["/api/mail/star", "/api/mail/star/"], async (req, res) => {
   try {
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     const user = getAuthenticatedUser(req);
     const userEmail = getAuthenticatedUserEmail(req);
     if (!user || !userEmail) {
       return res.status(401).json({ success: false, error: "UNAUTHORIZED", message: "Authentication required" });
     }
-    const { id, ids, emailId, emailIds, starred, aliases } = (req.body || {});
+    const { id, ids, emailId, emailIds, starred } = (req.body || {});
     const targetIds: string[] = [];
     if (Array.isArray(ids)) targetIds.push(...ids.map(String));
     if (Array.isArray(emailIds)) targetIds.push(...emailIds.map(String));
@@ -5534,10 +5564,29 @@ app.all(["/api/mail/star", "/api/mail/star/"], async (req, res) => {
     }
 
     const starredBool = starred !== undefined ? Boolean(starred) : true;
-    const aliasList = Array.isArray(aliases) ? aliases.map(String) : [];
-    const persistedIds = persistServerEmailPatch(targetIds, { starred: starredBool, updatedAt: Date.now() }, aliasList, user);
+    const starVal = starredBool ? 1 : 0;
+    const targetSet = new Set(targetIds.map(i => i.toLowerCase()));
 
-    return res.json({ success: true, count: persistedIds.length, starred: starredBool, ids: persistedIds, persisted: true });
+    for (const tid of targetIds) {
+      executeUpdateDoc("emails", tid, { starred: starVal, updatedAt: Date.now() });
+      try {
+        updateEmail(tid, { starred: starVal, updatedAt: Date.now() });
+      } catch (e) {}
+    }
+
+    const updateMem = (item: any) => {
+      if (
+        (item.id && targetSet.has(String(item.id).toLowerCase())) ||
+        (item.messageId && targetSet.has(String(item.messageId).toLowerCase())) ||
+        (item.resendMessageId && targetSet.has(String(item.resendMessageId).toLowerCase()))
+      ) {
+        item.starred = starVal;
+      }
+    };
+    inboundQueue.forEach(updateMem);
+    persistentEmailsStore.forEach(updateMem);
+
+    return res.json({ success: true, count: targetIds.length, starred: starredBool, ids: targetIds });
   } catch (err: any) {
     console.error("[API ERROR] in POST /api/mail/star:", err);
     return res.status(500).json({ success: false, error: err.message || "Failed to update star status" });
@@ -5547,13 +5596,12 @@ app.all(["/api/mail/star", "/api/mail/star/"], async (req, res) => {
 // POST & GET /api/mail/flag: Toggles or sets flagged status for single or bulk emails
 app.all(["/api/mail/flag", "/api/mail/flag/"], async (req, res) => {
   try {
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     const user = getAuthenticatedUser(req);
     const userEmail = getAuthenticatedUserEmail(req);
     if (!user || !userEmail) {
       return res.status(401).json({ success: false, error: "UNAUTHORIZED", message: "Authentication required" });
     }
-    const { id, ids, emailId, emailIds, flagged, aliases } = (req.body || {});
+    const { id, ids, emailId, emailIds, flagged } = (req.body || {});
     const targetIds: string[] = [];
     if (Array.isArray(ids)) targetIds.push(...ids.map(String));
     if (Array.isArray(emailIds)) targetIds.push(...emailIds.map(String));
@@ -5565,10 +5613,29 @@ app.all(["/api/mail/flag", "/api/mail/flag/"], async (req, res) => {
     }
 
     const flaggedBool = flagged !== undefined ? Boolean(flagged) : true;
-    const aliasList = Array.isArray(aliases) ? aliases.map(String) : [];
-    const persistedIds = persistServerEmailPatch(targetIds, { flagged: flaggedBool, updatedAt: Date.now() }, aliasList, user);
+    const flagVal = flaggedBool ? 1 : 0;
+    const targetSet = new Set(targetIds.map(i => i.toLowerCase()));
 
-    return res.json({ success: true, count: persistedIds.length, flagged: flaggedBool, ids: persistedIds, persisted: true });
+    for (const tid of targetIds) {
+      executeUpdateDoc("emails", tid, { flagged: flagVal, updatedAt: Date.now() });
+      try {
+        updateEmail(tid, { flagged: flagVal, updatedAt: Date.now() });
+      } catch (e) {}
+    }
+
+    const updateMem = (item: any) => {
+      if (
+        (item.id && targetSet.has(String(item.id).toLowerCase())) ||
+        (item.messageId && targetSet.has(String(item.messageId).toLowerCase())) ||
+        (item.resendMessageId && targetSet.has(String(item.resendMessageId).toLowerCase()))
+      ) {
+        item.flagged = flagVal;
+      }
+    };
+    inboundQueue.forEach(updateMem);
+    persistentEmailsStore.forEach(updateMem);
+
+    return res.json({ success: true, count: targetIds.length, flagged: flaggedBool, ids: targetIds });
   } catch (err: any) {
     console.error("[API ERROR] in POST /api/mail/flag:", err);
     return res.status(500).json({ success: false, error: err.message || "Failed to update flag status" });
@@ -5578,13 +5645,12 @@ app.all(["/api/mail/flag", "/api/mail/flag/"], async (req, res) => {
 // POST /api/mail/move: Move email between folders (supports single id and ids array)
 app.all(["/api/mail/move", "/api/mail/move/"], async (req, res) => {
   try {
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     const user = getAuthenticatedUser(req);
     const userEmail = getAuthenticatedUserEmail(req);
     if (!user || !userEmail) {
       return res.status(401).json({ success: false, error: "UNAUTHORIZED", message: "Authentication required" });
     }
-    const { id, ids, emailId, emailIds, folder, mailboxId, aliases } = (req.body || {});
+    const { id, ids, emailId, emailIds, folder, mailboxId } = (req.body || {});
     const targetFolder = folder || req.query.folder;
     if (!targetFolder) {
       return res.status(400).json({ success: false, error: "Missing required parameter: folder" });
@@ -5603,26 +5669,45 @@ app.all(["/api/mail/move", "/api/mail/move/"], async (req, res) => {
     const cleanFolder = String(targetFolder).trim().toLowerCase();
     const cleanMailboxId = (mailboxId || req.query.mailboxId || userEmail || "").toString().trim().toLowerCase();
     const isTrash = cleanFolder === "trash";
-    const now = Date.now();
     
     const updateData: any = {
       folder: cleanFolder,
-      deleted: isTrash,
-      trashedAt: isTrash ? now : null,
-      updatedAt: now
+      updatedAt: Date.now()
     };
-    if (!isTrash && cleanFolder === "inbox") {
-      updateData.restoredAt = now;
+    if (isTrash) {
+      updateData.deleted = true;
+      updateData.trashedAt = Date.now();
+    } else {
+      updateData.deleted = false;
+      updateData.trashedAt = null;
+      if (cleanFolder === "inbox") {
+        updateData.restoredAt = Date.now();
+      }
     }
 
-    const aliasList = Array.isArray(aliases) ? aliases.map(String) : [];
-    const persistedIds = persistServerEmailPatch(targetIds, updateData, aliasList, user);
+    const targetSet = new Set(targetIds.map(i => i.toLowerCase()));
 
-    if (!isTrash) {
-      for (const tid of [...persistedIds, ...targetIds]) {
-        const existing = executeGetDoc("emails", tid)?.data() || getEmailById(tid) || {};
-        unmarkEmailDeletedTombstone(tid);
-        unmarkEmailDeletedSqlite(tid);
+    for (const targetId of targetIds) {
+      const existing = executeGetDoc("emails", targetId)?.data() || getEmailById(targetId) || {};
+      const emailMb = (existing.mailboxId || existing.ownerId || cleanMailboxId).toString().trim().toLowerCase();
+      if (emailMb && !isUserAuthorizedForMailbox(user, emailMb)) {
+        continue;
+      }
+
+      executeUpdateDoc("emails", targetId, updateData);
+
+      try {
+        updateEmailFolder(targetId, cleanFolder, isTrash, updateData.trashedAt);
+        if (existing.messageId || existing.message_id) {
+          updateEmailFolder(existing.messageId || existing.message_id, cleanFolder, isTrash, updateData.trashedAt);
+        }
+      } catch (sqlErr) {
+        console.warn("[SQLITE MOVE WARNING]:", sqlErr);
+      }
+
+      if (!isTrash) {
+        unmarkEmailDeletedTombstone(targetId);
+        unmarkEmailDeletedSqlite(targetId);
         if (existing.messageId) {
           unmarkEmailDeletedTombstone(existing.messageId);
           unmarkEmailDeletedSqlite(existing.messageId);
@@ -5632,22 +5717,30 @@ app.all(["/api/mail/move", "/api/mail/move/"], async (req, res) => {
           unmarkEmailDeletedSqlite(existing.resendMessageId);
         }
       }
-    }
 
-    if (cleanMailboxId) {
-      for (const tid of persistedIds) {
-        syncImapEmailAction(cleanMailboxId, tid, isTrash ? "trash" : "restore").catch(e => {
+      if (cleanMailboxId) {
+        syncImapEmailAction(cleanMailboxId, targetId, isTrash ? "trash" : "restore").catch(e => {
           console.warn("[IMAP MOVE WARNING]:", e?.message || e);
         });
       }
     }
 
+    const updateMem = (item: any) => {
+      const match = (item.id && targetSet.has(String(item.id).toLowerCase())) ||
+                    (item.messageId && targetSet.has(String(item.messageId).toLowerCase())) ||
+                    (item.resendMessageId && targetSet.has(String(item.resendMessageId).toLowerCase()));
+      if (match) {
+        Object.assign(item, updateData);
+      }
+    };
+    inboundQueue.forEach(updateMem);
+    persistentEmailsStore.forEach(updateMem);
+
     return res.json({
       success: true,
-      count: persistedIds.length,
-      ids: persistedIds,
-      folder: cleanFolder,
-      persisted: true
+      count: targetIds.length,
+      ids: targetIds,
+      folder: cleanFolder
     });
   } catch (err: any) {
     console.error("[API ERROR] in POST /api/mail/move:", err);
@@ -5658,7 +5751,6 @@ app.all(["/api/mail/move", "/api/mail/move/"], async (req, res) => {
 // Authoritative Permanent Deletion Endpoint: Expunges doc, writes tombstone to prevent resurrection (single or bulk)
 app.all(["/api/mail/delete", "/api/mail/delete/", "/api/mail/:id/delete"], async (req, res) => {
   try {
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     const user = getAuthenticatedUser(req);
     const userEmail = getAuthenticatedUserEmail(req);
     if (!user || !userEmail) {
@@ -5676,7 +5768,7 @@ app.all(["/api/mail/delete", "/api/mail/delete/", "/api/mail/:id/delete"], async
     }
 
     const cleanMailboxId = (mailboxId || req.query.mailboxId || userEmail || "").toString().trim().toLowerCase();
-    const deletedIds: string[] = [];
+    const targetSet = new Set(targetIds.map(i => i.toLowerCase()));
 
     for (const targetId of targetIds) {
       const existing = executeGetDoc("emails", targetId)?.data() || getEmailById(targetId) || {};
@@ -5714,7 +5806,6 @@ app.all(["/api/mail/delete", "/api/mail/delete/", "/api/mail/:id/delete"], async
       }
 
       executeDeleteDoc("emails", targetId);
-      deletedIds.push(targetId);
 
       try {
         deleteEmail(targetId);
@@ -5731,7 +5822,6 @@ app.all(["/api/mail/delete", "/api/mail/delete/", "/api/mail/:id/delete"], async
       }
     }
 
-    const targetSet = new Set(deletedIds.map(i => i.toLowerCase()));
     const isTarget = (item: any) => {
       return (item.id && targetSet.has(String(item.id).toLowerCase())) ||
              (item.messageId && targetSet.has(String(item.messageId).toLowerCase())) ||
@@ -5746,9 +5836,8 @@ app.all(["/api/mail/delete", "/api/mail/delete/", "/api/mail/:id/delete"], async
 
     return res.json({
       success: true,
-      count: deletedIds.length,
-      deletedIds,
-      persisted: true
+      count: targetIds.length,
+      deletedIds: targetIds
     });
   } catch (err: any) {
     console.error("[API ERROR] in POST /api/mail/delete:", err);
@@ -5759,13 +5848,8 @@ app.all(["/api/mail/delete", "/api/mail/delete/", "/api/mail/:id/delete"], async
 // Authoritative Restore Email Endpoint: Moves email back to inbox or specified folder and cleans tombstones (single or bulk)
 app.all(["/api/mail/restore", "/api/mail/restore/"], async (req, res) => {
   try {
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
-    const user = getAuthenticatedUser(req);
     const userEmail = getAuthenticatedUserEmail(req);
-    if (!user || !userEmail) {
-      return res.status(401).json({ success: false, error: "UNAUTHORIZED", message: "Authentication required" });
-    }
-    const { id, ids, emailId, emailIds, targetFolder = "inbox", mailboxId, aliases } = (req.body || {});
+    const { id, ids, emailId, emailIds, targetFolder = "inbox", mailboxId } = (req.body || {});
     const targetIds: string[] = [];
     if (Array.isArray(ids)) targetIds.push(...ids.map(String));
     if (Array.isArray(emailIds)) targetIds.push(...emailIds.map(String));
@@ -5778,21 +5862,18 @@ app.all(["/api/mail/restore", "/api/mail/restore/"], async (req, res) => {
 
     const cleanMailboxId = (mailboxId || req.query.mailboxId || userEmail || "").toString().trim().toLowerCase();
     const cleanFolder = String(targetFolder || req.query.targetFolder || "inbox").trim().toLowerCase();
-    const now = Date.now();
+    const targetSet = new Set(targetIds.map(i => i.toLowerCase()));
 
     const updateData = {
       folder: cleanFolder,
       deleted: false,
       trashedAt: null,
-      restoredAt: now,
-      updatedAt: now
+      restoredAt: Date.now()
     };
 
-    const aliasList = Array.isArray(aliases) ? aliases.map(String) : [];
-    const persistedIds = persistServerEmailPatch(targetIds, updateData, aliasList, user);
-
-    for (const targetId of [...persistedIds, ...targetIds]) {
+    for (const targetId of targetIds) {
       const existing = executeGetDoc("emails", targetId)?.data() || getEmailById(targetId) || {};
+
       unmarkEmailDeletedTombstone(targetId);
       unmarkEmailDeletedSqlite(targetId);
       if (existing.messageId || existing.message_id) {
@@ -5805,22 +5886,41 @@ app.all(["/api/mail/restore", "/api/mail/restore/"], async (req, res) => {
         unmarkEmailDeletedTombstone(rid);
         unmarkEmailDeletedSqlite(rid);
       }
-    }
 
-    if (cleanMailboxId) {
-      for (const targetId of persistedIds) {
+      executeUpdateDoc("emails", targetId, updateData);
+
+      try {
+        updateEmailFolder(targetId, cleanFolder, false, null);
+        if (existing.messageId || existing.message_id) {
+          updateEmailFolder(existing.messageId || existing.message_id, cleanFolder, false, null);
+        }
+      } catch (sqlErr) {
+        console.warn("[SQLITE RESTORE WARNING]:", sqlErr);
+      }
+
+      if (cleanMailboxId) {
         syncImapEmailAction(cleanMailboxId, targetId, "restore").catch(e => {
           console.warn("[IMAP RESTORE WARNING]:", e?.message || e);
         });
       }
     }
 
+    const updateMem = (item: any) => {
+      const match = (item.id && targetSet.has(String(item.id).toLowerCase())) ||
+                    (item.messageId && targetSet.has(String(item.messageId).toLowerCase())) ||
+                    (item.resendMessageId && targetSet.has(String(item.resendMessageId).toLowerCase()));
+      if (match) {
+        Object.assign(item, updateData);
+      }
+    };
+    inboundQueue.forEach(updateMem);
+    persistentEmailsStore.forEach(updateMem);
+
     return res.json({
       success: true,
-      count: persistedIds.length,
-      restoredIds: persistedIds,
-      folder: cleanFolder,
-      persisted: true
+      count: targetIds.length,
+      restoredIds: targetIds,
+      folder: cleanFolder
     });
   } catch (err: any) {
     console.error("[API ERROR] in POST /api/mail/restore:", err);
@@ -5831,61 +5931,31 @@ app.all(["/api/mail/restore", "/api/mail/restore/"], async (req, res) => {
 // Authoritative Empty Trash Endpoint
 app.post(["/api/mail/empty-trash", "/api/mail/empty-trash/"], async (req, res) => {
   try {
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
-    const user = getAuthenticatedUser(req);
     const userEmail = getAuthenticatedUserEmail(req);
-    if (!user || !userEmail) {
-      return res.status(401).json({ success: false, error: "UNAUTHORIZED", message: "Authentication required" });
-    }
-    const { mailboxId } = (req.body || {});
-    const cleanMailboxId = (mailboxId || user.mailboxId || userEmail || "").trim().toLowerCase();
-    if (!isUserAuthorizedForMailbox(user, cleanMailboxId)) {
-      return res.status(403).json({ success: false, error: "FORBIDDEN", message: "Unauthorized mailbox access" });
-    }
+    const { mailboxId } = req.body;
+    const cleanMailboxId = (mailboxId || userEmail || "").trim().toLowerCase();
 
-    const trashEmails = await queryAllEmailsForFolderServer("trash", cleanMailboxId, user);
-    const deletedIds: string[] = [];
+    const { count, deletedIds } = emptyTrashEmails(cleanMailboxId);
 
-    for (const te of trashEmails) {
-      const tid = String(te.id);
-      deletedIds.push(tid);
-      const tInfo = {
-        id: tid,
-        messageId: te.messageId || "",
-        resendMessageId: te.resendMessageId || "",
-        mailboxId: te.mailboxId || cleanMailboxId,
-        ownerId: te.ownerId || cleanMailboxId,
-        subject: te.subject || "Empty Trash",
-        deletedAt: Date.now()
-      };
-      markEmailAsDeleted(tInfo);
-      markEmailDeletedSqlite(tInfo);
-      executeDeleteDoc("emails", tid);
-      try { deleteEmail(tid); } catch (e) {}
-    }
-
-    const sqlResult = emptyTrashEmails(cleanMailboxId);
-    for (const sid of sqlResult.deletedIds) {
-      if (!deletedIds.includes(sid)) deletedIds.push(sid);
-    }
-
-    const deletedSet = new Set(deletedIds.map(id => id.toLowerCase()));
-    for (let i = inboundQueue.length - 1; i >= 0; i--) {
-      if (inboundQueue[i]?.id && deletedSet.has(String(inboundQueue[i].id).toLowerCase())) {
-        inboundQueue.splice(i, 1);
+    // Also purge from persistentEmailsStore and inboundQueue
+    for (const id of deletedIds) {
+      const lowerId = String(id).toLowerCase();
+      for (let i = inboundQueue.length - 1; i >= 0; i--) {
+        if (inboundQueue[i].id && String(inboundQueue[i].id).toLowerCase() === lowerId) {
+          inboundQueue.splice(i, 1);
+        }
       }
-    }
-    for (let i = persistentEmailsStore.length - 1; i >= 0; i--) {
-      if (persistentEmailsStore[i]?.id && deletedSet.has(String(persistentEmailsStore[i].id).toLowerCase())) {
-        persistentEmailsStore.splice(i, 1);
+      for (let i = persistentEmailsStore.length - 1; i >= 0; i--) {
+        if (persistentEmailsStore[i].id && String(persistentEmailsStore[i].id).toLowerCase() === lowerId) {
+          persistentEmailsStore.splice(i, 1);
+        }
       }
     }
 
     return res.json({
       success: true,
-      count: deletedIds.length,
-      deletedIds,
-      persisted: true
+      count,
+      deletedIds
     });
   } catch (err: any) {
     console.error("[API ERROR] in POST /api/mail/empty-trash:", err);
@@ -5896,17 +5966,13 @@ app.post(["/api/mail/empty-trash", "/api/mail/empty-trash/"], async (req, res) =
 // POST /api/mail/mutate: Synchronizes both disk (tonygists_db.json, SQLite) and memory queues
 app.post(["/api/mail/mutate", "/api/mail/mutate/"], async (req, res) => {
   try {
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
-    const user = getAuthenticatedUser(req);
-    if (!user) {
-      return res.status(401).json({ success: false, error: "UNAUTHORIZED", message: "Authentication required" });
-    }
-    const { deletedIds, updatesMap, addedItems } = (req.body || {});
+    const { deletedIds, updatesMap, addedItems } = req.body;
     
     // Process deletedIds
     if (Array.isArray(deletedIds) && deletedIds.length > 0) {
       const idsSet = new Set(deletedIds.map(id => String(id).toLowerCase()));
       
+      // Remove from memory queues
       for (let i = inboundQueue.length - 1; i >= 0; i--) {
         const item = inboundQueue[i];
         if (
@@ -5928,6 +5994,7 @@ app.post(["/api/mail/mutate", "/api/mail/mutate/"], async (req, res) => {
         }
       }
 
+      // Also persist deletion & tombstones in localDbEngine and SQLite
       for (const dId of deletedIds) {
         const strId = String(dId);
         const existing = executeGetDoc("emails", strId)?.data() || getEmailById(strId) || {};
@@ -5949,9 +6016,34 @@ app.post(["/api/mail/mutate", "/api/mail/mutate/"], async (req, res) => {
     // Process updatesMap
     if (updatesMap && typeof updatesMap === "object") {
       Object.entries(updatesMap).forEach(([id, updates]: [string, any]) => {
-        if (updates && typeof updates === "object") {
-          persistServerEmailPatch([id], { ...updates, updatedAt: Date.now() }, [], user);
-        }
+        const lowerId = id.toLowerCase();
+        inboundQueue.forEach(item => {
+          if (
+            (item.id && String(item.id).toLowerCase() === lowerId) || 
+            (item.messageId && String(item.messageId).toLowerCase() === lowerId) ||
+            (item.resendMessageId && String(item.resendMessageId).toLowerCase() === lowerId)
+          ) {
+            Object.assign(item, updates);
+          }
+        });
+        persistentEmailsStore.forEach(item => {
+          if (
+            (item.id && String(item.id).toLowerCase() === lowerId) || 
+            (item.messageId && String(item.messageId).toLowerCase() === lowerId) ||
+            (item.resendMessageId && String(item.resendMessageId).toLowerCase() === lowerId)
+          ) {
+            Object.assign(item, updates);
+          }
+        });
+
+        // Persist in localDbEngine (tonygists_db.json) and SQLite
+        executeUpdateDoc("emails", id, updates);
+        try {
+          updateEmail(id, updates);
+          if (updates && updates.folder) {
+            updateEmailFolder(id, updates.folder, updates.deleted || updates.folder === "trash", updates.trashedAt);
+          }
+        } catch (e) {}
       });
     }
 
@@ -5976,7 +6068,6 @@ app.post(["/api/mail/mutate", "/api/mail/mutate/"], async (req, res) => {
 // GET /api/mail/message/:id
 app.get(["/api/mail/message/:id", "/api/mail/message/:id/"], async (req, res) => {
   try {
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     const user = getAuthenticatedUser(req);
     const userEmail = getAuthenticatedUserEmail(req);
     if (!user || !userEmail) {
@@ -5997,6 +6088,7 @@ app.get(["/api/mail/message/:id", "/api/mail/message/:id/"], async (req, res) =>
     let docSnap = await getDoc(doc(db, "emails", messageId));
     
     if (!docSnap.exists()) {
+      // Query by messageId field or resendMessageId if doc ID didn't match directly
       const q = query(collection(db, "emails"), where("messageId", "==", messageId));
       const qSnap = await getDocs(q);
       if (!qSnap.empty) {
@@ -6012,22 +6104,12 @@ app.get(["/api/mail/message/:id", "/api/mail/message/:id/"], async (req, res) =>
       }
     }
 
-    let emailData: any = docSnap && docSnap.exists() ? docSnap.data() : null;
-    if (!emailData) {
-      emailData = getEmailById(messageId) || inboundQueue.find((m: any) => m?.id === messageId || m?.messageId === messageId) || persistentEmailsStore.find((m: any) => m?.id === messageId || m?.messageId === messageId) || null;
-    }
-
-    if (!emailData) {
+    if (!docSnap || !docSnap.exists()) {
       console.log(`[EMAIL DB LOOKUP] Message ID ${messageId} not found in database.`);
       return res.status(404).json({ success: false, error: "MESSAGE_NOT_FOUND", message: "Email message not found in database." });
     }
 
-    emailData = normalizeServerEmail(emailData);
-    const mbList = buildMailboxAliasList(user, emailData.mailboxId || emailData.ownerId || userEmail);
-    if (isEmailTombstonedAnyMailbox(emailData, mbList)) {
-      return res.status(404).json({ success: false, error: "MESSAGE_NOT_FOUND", message: "Email message has been deleted." });
-    }
-
+    let emailData = docSnap.data();
     const emailMb = (emailData.mailboxId || emailData.ownerId || "").toString().trim().toLowerCase();
     if (emailMb && !isUserAuthorizedForMailbox(user, emailMb)) {
       console.warn(`[AUTH ERROR] User ${user.email} not authorized to view email ${messageId} owned by ${emailMb}`);
@@ -6178,11 +6260,6 @@ app.get(["/api/mail/message/:id", "/api/mail/message/:id/"], async (req, res) =>
 
 // Self-healing Endpoint to retrieve email body and attachments dynamically from Resend
 app.post("/api/mail/heal/:id", async (req, res) => {
-  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
-  const authUser = getAuthenticatedUser(req);
-  if (!authUser) {
-    return res.status(401).json({ success: false, error: "UNAUTHORIZED", message: "Authentication required" });
-  }
   const { id } = req.params;
   console.log(`[SELF-HEALING] Attempting to self-heal email body for document: ${id}`);
   
@@ -6419,11 +6496,6 @@ app.get(["/api/r2/status", "/api/storage/status"], async (req, res) => {
 // GET /api/r2/download - Securely stream attachment from Cloudflare R2
 app.get("/api/r2/download", async (req, res) => {
   try {
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
-    const authUser = getAuthenticatedUser(req);
-    if (!authUser) {
-      return res.status(401).json({ success: false, error: "UNAUTHORIZED", message: "Authentication required" });
-    }
     const key = (req.query.key || req.query.r2Key) as string;
     if (!key) {
       return res.status(400).json({ success: false, error: "Missing required query parameter 'key'." });

@@ -82,21 +82,6 @@ CREATE INDEX IF NOT EXISTS idx_deleted_emails_msg ON deleted_emails(message_id);
 CREATE INDEX IF NOT EXISTS idx_deleted_emails_resend ON deleted_emails(resend_message_id);
 CREATE INDEX IF NOT EXISTS idx_deleted_emails_mb ON deleted_emails(mailbox_id);
 
-CREATE TABLE IF NOT EXISTS email_user_states (
-  id TEXT PRIMARY KEY,
-  read INTEGER,
-  starred INTEGER,
-  flagged INTEGER,
-  folder TEXT,
-  deleted INTEGER,
-  trashed_at INTEGER,
-  restored_at INTEGER,
-  labels TEXT,
-  updated_at INTEGER
-);
-CREATE INDEX IF NOT EXISTS idx_email_user_states_folder ON email_user_states(folder);
-CREATE INDEX IF NOT EXISTS idx_email_user_states_updated ON email_user_states(updated_at DESC);
-
 CREATE TABLE IF NOT EXISTS domains (
   id TEXT PRIMARY KEY,
   verified INTEGER DEFAULT 1,

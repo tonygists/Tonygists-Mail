@@ -2072,17 +2072,27 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
             })).filter((a: any) => a.content || a.path)
           : undefined;
 
+        const plainTextFallback = (textContent || htmlContent.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()) || subject;
+        const replyToAddr = (body.replyTo || fromEmailClean).trim();
+        const resendHeaders: Record<string, string> = {
+          "Reply-To": replyToAddr,
+          "X-Entity-Ref-ID": `tg-${Date.now()}`
+        };
+        if (body.inReplyTo) resendHeaders["In-Reply-To"] = String(body.inReplyTo);
+        if (Array.isArray(body.references) && body.references.length > 0) {
+          resendHeaders["References"] = body.references.join(" ");
+        } else if (typeof body.references === "string" && body.references.trim()) {
+          resendHeaders["References"] = body.references.trim();
+        }
+
         const resendPayload: any = {
           from: fromAddress,
           to: toList.filter(r => !isDomainHosted(r)),
           subject,
-          html: htmlContent,
-          text: textContent,
-          reply_to: "tonygiststv@tonygistsmail.name.ng",
-          headers: {
-            "Reply-To": "tonygiststv@tonygistsmail.name.ng",
-            "X-Entity-Ref-ID": `tg-${Date.now()}`
-          }
+          html: htmlContent || `<div style="white-space:pre-wrap;">${plainTextFallback}</div>`,
+          text: plainTextFallback,
+          reply_to: replyToAddr,
+          headers: resendHeaders
         };
 
         const extCc = ccList.filter(r => !isDomainHosted(r));
@@ -2102,6 +2112,7 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           headers: {
             "Authorization": `Bearer ${apiKey}`,
             "Content-Type": "application/json",
+            "Idempotency-Key": `worker-${fromEmailClean}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
             "User-Agent": "tonygists-mail-cloudflare"
           },
           body: JSON.stringify(resendPayload)
@@ -2553,18 +2564,32 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         });
       }
 
-      // Handle delivery status events (email.sent, email.delivered, email.bounced, email.complained, email.delivery_delayed, email.opened, email.clicked)
+      // Handle delivery status events (email.sent, email.delivered, email.bounced, email.failed, email.complained, email.delivery_delayed, email.opened, email.clicked)
       if (event?.type && typeof event.type === "string" && event.type.startsWith("email.")) {
-        const eventType = event.type.replace("email.", "");
+        const statusMap: Record<string, string> = {
+          "email.sent": "sent",
+          "email.delivered": "delivered",
+          "email.delivery_delayed": "delayed",
+          "email.bounced": "bounced",
+          "email.failed": "failed",
+          "email.complained": "complained",
+          "email.suppressed": "failed"
+        };
+        const eventType = statusMap[event.type] || event.type.replace("email.", "");
         const resendMsgId = event.data?.email_id || event.data?.id;
-        const bounceReason = event.data?.bounce?.message || event.data?.reason || event.data?.error || null;
+        const failureReason =
+          event.data?.bounce?.message ||
+          event.data?.failed?.reason ||
+          event.data?.reason ||
+          event.data?.error ||
+          null;
 
         if (env.DB && resendMsgId) {
           try {
-            if (bounceReason) {
+            if (failureReason) {
               await env.DB.prepare(
                 `UPDATE delivery_logs SET status = ?, last_event_time = ?, error_details = ? WHERE resend_message_id = ? OR message_id = ?`
-              ).bind(eventType, Date.now(), String(bounceReason), resendMsgId, resendMsgId).run();
+              ).bind(eventType, Date.now(), String(failureReason), resendMsgId, resendMsgId).run();
             } else {
               await env.DB.prepare(
                 `UPDATE delivery_logs SET status = ?, last_event_time = ? WHERE resend_message_id = ? OR message_id = ?`
@@ -2575,7 +2600,7 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           }
         }
 
-        return jsonResponse({ success: true, event: event.type, updated: true });
+        return jsonResponse({ success: true, event: event.type, status: eventType, updated: true });
       }
 
       return jsonResponse({ success: true, received: true });
@@ -2725,9 +2750,9 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           body: JSON.stringify({
             from: `Tonygists Admin <${fromEmail}>`,
             to: [toEmail],
-            reply_to: "tonygiststv@tonygistsmail.name.ng",
+            reply_to: fromEmail,
             headers: {
-              "Reply-To": "tonygiststv@tonygistsmail.name.ng"
+              "Reply-To": fromEmail
             },
             subject,
             html: `<div style="font-family:sans-serif;padding:20px;background:#f8fafc;border-radius:8px;">

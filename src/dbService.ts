@@ -2344,7 +2344,13 @@ export const dbService = {
     draftId?: string,
     attachments?: Email["attachments"],
     ccEmail?: string,
-    bccEmail?: string
+    bccEmail?: string,
+    threadOptions?: {
+      inReplyTo?: string;
+      references?: string[];
+      threadId?: string;
+      replyTo?: string;
+    }
   ) {
     const now = Date.now();
     const cleanSubject = subject.trim() || "(No Subject)";
@@ -2370,7 +2376,10 @@ export const dbService = {
         labels: [],
         ownerId: fromEmail,
         mailboxId: fromEmail,
-        attachments: attachments || []
+        attachments: attachments || [],
+        ...(threadOptions?.inReplyTo ? { inReplyTo: threadOptions.inReplyTo } : {}),
+        ...(threadOptions?.references ? { references: threadOptions.references } : {}),
+        ...(threadOptions?.threadId ? { threadId: threadOptions.threadId } : {})
       };
 
       if (draftId) {
@@ -2378,6 +2387,7 @@ export const dbService = {
       } else {
         await addDoc(collection(db, EMAILS_COL), draftData);
       }
+      return { success: true, status: "draft" };
     } else {
       let effectiveFrom = fromEmail.trim();
       const senderDomain = effectiveFrom.toLowerCase().split("@")[1] || "";
@@ -2450,7 +2460,11 @@ export const dbService = {
                 subject: cleanSubject,
                 body,
                 attachments: attachments || [],
-                loggedInUserEmail
+                loggedInUserEmail,
+                ...(threadOptions?.inReplyTo ? { inReplyTo: threadOptions.inReplyTo } : {}),
+                ...(threadOptions?.references ? { references: threadOptions.references } : {}),
+                ...(threadOptions?.threadId ? { threadId: threadOptions.threadId } : {}),
+                ...(threadOptions?.replyTo ? { replyTo: threadOptions.replyTo } : {})
               })
             });
             break;
@@ -2468,7 +2482,7 @@ export const dbService = {
         }
 
         const result = await safeParseJson(res);
-        if (!result || result.success === false) {
+        if (!res.ok || !result || result.success === false) {
           if (res.status === 413 || result?.error === "PAYLOAD_TOO_LARGE") {
             throw new Error("Attachment exceeds the maximum allowed size.");
           }
@@ -2477,6 +2491,7 @@ export const dbService = {
           }
           throw new Error(result?.message || result?.error || "Email failed to send");
         }
+        return result;
 
       } else {
         // --- SIMULATED INBOUND MAIL FROM EXTERNAL SENDER ---

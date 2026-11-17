@@ -93,6 +93,16 @@ export interface Email {
   receivedTimestamp?: number;
   deleted?: boolean;
   trashedAt?: number | null;
+  status?: "queued" | "sent" | "delivered" | "delayed" | "bounced" | "failed" | "complained" | "received" | "pending" | string;
+  deliveryStatus?: string;
+  providerResponse?: string;
+  failureReason?: string;
+  inReplyTo?: string;
+  references?: string[] | string;
+  threadId?: string;
+  replyTo?: string;
+  retryCount?: number;
+  sentVia?: string;
 }
 
 export interface Folder {
@@ -280,6 +290,9 @@ export interface MailTab {
     subject: string;
     body: string;
     attachments?: Email["attachments"];
+    inReplyTo?: string;
+    references?: string[] | string;
+    threadId?: string;
   }; // used for compose
 }
 
@@ -385,4 +398,35 @@ export interface DnsProviderIntegration {
   statusMessage?: string;
 }
 
+export interface DeliveryLog {
+  id: string;
+  messageId?: string;
+  resendMessageId?: string;
+  direction?: "outbound" | "inbound" | "internal" | string;
+  provider?: string;
+  sender: string;
+  recipient: string;
+  subject?: string;
+  status: "queued" | "sent" | "delivered" | "delayed" | "bounced" | "failed" | "complained" | "received" | "pending" | string;
+  submissionTime: number;
+  lastEventTime?: number;
+  providerResponse?: string;
+  failureReason?: string;
+  errorCode?: string;
+  retryCount?: number;
+  nextRetryAt?: number | null;
+  savedToInbox?: boolean;
+  r2References?: string[];
+  canRetry?: boolean;
+}
 
+export interface DeliveryStats {
+  totalSent: number;
+  totalReceived: number;
+  delivered: number;
+  pending: number;
+  failed: number;
+  bounced: number;
+  resendApiErrors: number;
+  inboundErrors: number;
+}

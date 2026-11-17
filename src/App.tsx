@@ -635,17 +635,34 @@ export default function App() {
           </blockquote>
         </div>`;
 
+    const ownedReplyFrom = (() => {
+      const toLower = (originalEmail.to || "").toLowerCase();
+      const matchedOwned = mailboxes.find(m => toLower.includes(m.id.toLowerCase()));
+      if (matchedOwned) return matchedOwned.id;
+      if (activeMailbox?.id) return activeMailbox.id;
+      return originalEmail.to;
+    })();
+
+    const origMsgId = originalEmail.messageId || originalEmail.id;
+    const replyRefs = actionType !== "forward"
+      ? Array.from(new Set([...(originalEmail.references || []), ...(origMsgId ? [origMsgId] : [])]))
+      : undefined;
+    const replyThreadId = originalEmail.threadId || originalEmail.inReplyTo || origMsgId;
+
     const newTabId = `compose-${Date.now()}`;
     const newTab: MailTab = {
       id: newTabId,
       type: "compose",
-      title: `Reply: ${originalEmail.subject.substring(0, 15)}...`,
+      title: `${actionType === "forward" ? "Fwd" : "Reply"}: ${originalEmail.subject.substring(0, 15)}...`,
       draftData: {
-        from: originalEmail.to, // reply from the mailbox that received it
+        from: ownedReplyFrom,
         to,
         cc,
         subject,
-        body: defaultReplyHTML
+        body: defaultReplyHTML,
+        ...(actionType !== "forward" && origMsgId ? { inReplyTo: origMsgId } : {}),
+        ...(replyRefs && replyRefs.length > 0 ? { references: replyRefs } : {}),
+        ...(replyThreadId ? { threadId: replyThreadId } : {})
       }
     };
 
@@ -686,7 +703,10 @@ export default function App() {
         bcc: draftEmail.bcc ? draftEmail.bcc.join(", ") : "",
         subject: draftEmail.subject,
         body: draftEmail.body,
-        attachments: draftEmail.attachments || []
+        attachments: draftEmail.attachments || [],
+        inReplyTo: draftEmail.inReplyTo,
+        references: draftEmail.references,
+        threadId: draftEmail.threadId
       }
     };
     setTabs([...tabs, newTab]);

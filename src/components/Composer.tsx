@@ -37,6 +37,9 @@ interface ComposerProps {
     subject: string;
     body: string;
     attachments?: Email["attachments"];
+    inReplyTo?: string;
+    references?: string[];
+    threadId?: string;
   };
   onClose: () => void;
   onMailSent: () => void;
@@ -423,7 +426,7 @@ export default function Composer({
 
       setStatusMsg({ type: "info", text: "Sending email..." });
 
-      await dbService.sendEmail(
+      const sendResult: any = await dbService.sendEmail(
         fromMailbox,
         fromName,
         finalToAddress,
@@ -433,10 +436,21 @@ export default function Composer({
         draftData?.id, // Clear draft if we had draft ID
         attachments,
         finalCcAddress,
-        finalBccAddress
+        finalBccAddress,
+        {
+          inReplyTo: draftData?.inReplyTo,
+          references: draftData?.references,
+          threadId: draftData?.threadId
+        }
       );
-      
-      setStatusMsg({ type: "success", text: "Email sent successfully." });
+
+      const acceptedStatus = sendResult?.status;
+      setStatusMsg({
+        type: "success",
+        text: acceptedStatus === "delivered"
+          ? "Email delivered successfully."
+          : "Email submitted and accepted for delivery."
+      });
       setTimeout(() => {
         onMailSent();
         onClose();
@@ -496,7 +510,12 @@ export default function Composer({
         draftData?.id,
         attachments,
         finalCcAddress,
-        finalBccAddress
+        finalBccAddress,
+        {
+          inReplyTo: draftData?.inReplyTo,
+          references: draftData?.references,
+          threadId: draftData?.threadId
+        }
       );
       setStatusMsg({ type: "success", text: "Draft successfully saved." });
       setTimeout(() => setStatusMsg(null), 2500);

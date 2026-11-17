@@ -345,19 +345,9 @@ export function executeGetDocs(colName: string, constraints: any[] = []) {
         if (op === "<") return docVal < val;
         if (op === ">=") return docVal >= val;
         if (op === "<=") return docVal <= val;
-        if (op === "array-contains") {
-          return Array.isArray(docVal) && docVal.some((d: any) => (typeof d === "string" ? d.toLowerCase().trim() : d) === normVal);
-        }
-        if (op === "in") {
-          if (!Array.isArray(val)) return false;
-          const normArr = val.map((v: any) => typeof v === "string" ? v.toLowerCase().trim() : v);
-          return normArr.includes(normDocVal);
-        }
-        if (op === "array-contains-any") {
-          if (!Array.isArray(docVal) || !Array.isArray(val)) return false;
-          const normArr = val.map((v: any) => typeof v === "string" ? v.toLowerCase().trim() : v);
-          return docVal.some((d: any) => normArr.includes(typeof d === "string" ? d.toLowerCase().trim() : d));
-        }
+        if (op === "array-contains") return Array.isArray(docVal) && docVal.includes(val);
+        if (op === "in") return Array.isArray(val) && val.includes(docVal);
+        if (op === "array-contains-any") return Array.isArray(docVal) && Array.isArray(val) && val.some(v => docVal.includes(v));
         return true;
       });
     }
@@ -420,43 +410,25 @@ export function executeUpdateDoc(colName: string, id: string, data: any) {
   loadDb();
   if (!dbState[colName]) return false;
 
-  const lowerId = String(id || "").toLowerCase().trim();
-  const matchedKeys = new Set<string>();
-
-  if (dbState[colName][id]) {
-    matchedKeys.add(id);
-  }
-
-  for (const [k, v] of Object.entries(dbState[colName])) {
-    if (!v) continue;
-    if (
-      k.toLowerCase().trim() === lowerId ||
-      (v.id && String(v.id).toLowerCase().trim() === lowerId)
-    ) {
-      matchedKeys.add(k);
-    }
-  }
-
-  // Fallback match by messageId / resendMessageId / resendEmailId if no direct ID match existed
-  if (matchedKeys.size === 0 && lowerId) {
+  let targetKey = id;
+  if (!dbState[colName][targetKey]) {
+    const lowerId = String(id).toLowerCase().trim();
     for (const [k, v] of Object.entries(dbState[colName])) {
-      if (!v) continue;
       if (
+        k.toLowerCase().trim() === lowerId || 
+        (v.id && String(v.id).toLowerCase().trim() === lowerId) || 
         (v.messageId && String(v.messageId).toLowerCase().trim() === lowerId) ||
         (v.resendMessageId && String(v.resendMessageId).toLowerCase().trim() === lowerId) ||
         (v.resendEmailId && String(v.resendEmailId).toLowerCase().trim() === lowerId)
       ) {
-        matchedKeys.add(k);
+        targetKey = k;
+        break;
       }
     }
   }
 
-  if (matchedKeys.size > 0) {
-    for (const targetKey of matchedKeys) {
-      if (dbState[colName][targetKey]) {
-        dbState[colName][targetKey] = { ...dbState[colName][targetKey], ...data };
-      }
-    }
+  if (dbState[colName] && dbState[colName][targetKey]) {
+    dbState[colName][targetKey] = { ...dbState[colName][targetKey], ...data };
     saveDb();
     return true;
   }
@@ -468,40 +440,25 @@ export function executeDeleteDoc(colName: string, id: string) {
   loadDb();
   if (!dbState[colName]) return false;
 
-  const lowerId = String(id || "").toLowerCase().trim();
-  const matchedKeys = new Set<string>();
-
-  if (dbState[colName][id]) {
-    matchedKeys.add(id);
-  }
-
-  for (const [k, v] of Object.entries(dbState[colName])) {
-    if (!v) continue;
-    if (
-      k.toLowerCase().trim() === lowerId ||
-      (v.id && String(v.id).toLowerCase().trim() === lowerId)
-    ) {
-      matchedKeys.add(k);
-    }
-  }
-
-  if (matchedKeys.size === 0 && lowerId) {
+  let targetKey = id;
+  if (!dbState[colName][targetKey]) {
+    const lowerId = String(id).toLowerCase().trim();
     for (const [k, v] of Object.entries(dbState[colName])) {
-      if (!v) continue;
       if (
+        k.toLowerCase().trim() === lowerId || 
+        (v.id && String(v.id).toLowerCase().trim() === lowerId) || 
         (v.messageId && String(v.messageId).toLowerCase().trim() === lowerId) ||
         (v.resendMessageId && String(v.resendMessageId).toLowerCase().trim() === lowerId) ||
         (v.resendEmailId && String(v.resendEmailId).toLowerCase().trim() === lowerId)
       ) {
-        matchedKeys.add(k);
+        targetKey = k;
+        break;
       }
     }
   }
 
-  if (matchedKeys.size > 0) {
-    for (const targetKey of matchedKeys) {
-      delete dbState[colName][targetKey];
-    }
+  if (dbState[colName] && dbState[colName][targetKey]) {
+    delete dbState[colName][targetKey];
     saveDb();
     return true;
   }

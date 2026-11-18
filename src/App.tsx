@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { Domain, Mailbox, Email, Folder, Label, MailTab, UserAccount } from "./types";
-import { dbService, triggerManualRefresh, onQuotaError } from "./dbService";
+import { dbService, triggerManualRefresh, onQuotaError, mutateLocalEmails } from "./dbService";
 import Sidebar from "./components/Sidebar";
 import MailList from "./components/MailList";
 import MailViewer from "./components/MailViewer";
@@ -28,9 +28,7 @@ import {
   ArrowDownCircle,
   AlertCircle,
   HelpCircle,
-  Globe,
-  CheckCircle2,
-  AlertTriangle
+  Globe
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { auth, signOut } from "./firebase";
@@ -211,26 +209,6 @@ export default function App() {
   const [dismissedQuotaError, setDismissedQuotaError] = useState<boolean>(false);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
 
-  // Toast Notifications & Confirmation Modal States (replaces browser alert/confirm)
-  const [toasts, setToasts] = useState<Array<{ id: string; type: "success" | "error" | "warning" | "info"; message: string }>>([]);
-  const [confirmDialog, setConfirmDialog] = useState<{
-    title: string;
-    message: string;
-    confirmLabel: string;
-    danger?: boolean;
-    onConfirm: () => Promise<void> | void;
-    onCancel?: () => void;
-  } | null>(null);
-  const [confirmBusy, setConfirmBusy] = useState(false);
-
-  const addToast = (type: "success" | "error" | "warning" | "info", message: string) => {
-    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setToasts(prev => [...prev.slice(-3), { id, type, message }]);
-    setTimeout(() => {
-      setToasts(prev => prev.filter(t => t.id !== id));
-    }, 4500);
-  };
-
   // Filtering states
   const [currentFolder, setCurrentFolder] = useState<string>("inbox");
   const [activeLabels, setActiveLabels] = useState<string[]>([]);
@@ -336,17 +314,29 @@ export default function App() {
     }
   }, [currentUser, mailboxes, activeMailbox?.id]);
 
-  // Refresh authoritative Inbox unread counter on mailbox switch
-  const refreshInboxUnreadCount = async (mbId?: string) => {
-    const target = mbId || activeMailbox?.id;
-    if (!target) return;
-    const count = await dbService.getInboxUnreadCount(target);
-    setInboxUnreadCount(count);
-  };
-
+  // Auto-sync received emails from Resend Receiving API periodically and on mailbox load
   useEffect(() => {
-    if (!currentUser || !activeMailbox?.id) return;
-    refreshInboxUnreadCount(activeMailbox.id);
+    if (!currentUser) return;
+    const syncResend = () => {
+      fetch("/api/mail/sync-receiving", {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${localStorage.getItem("tg_session_token") || ""}` }
+      })
+        .then(r => r.json())
+        .then(res => {
+          if (res && res.result && res.result.totalSaved > 0) {
+            triggerManualRefresh();
+          }
+        })
+        .catch(() => {});
+    };
+
+    // Immediate sync on load
+    syncResend();
+
+    // Periodic sync every 25 seconds
+    const interval = setInterval(syncResend, 25000);
+    return () => clearInterval(interval);
   }, [currentUser?.email, activeMailbox?.id]);
 
   // Listen to Firestore Quota error status
@@ -434,385 +424,166 @@ export default function App() {
   const handleManualRefresh = async () => {
     setIsRefreshing(true);
     try {
-      const token = localStorage.getItem("tg_session_token") || "";
-      if (token) {
-        await fetch("/api/mail/sync-receiving", {
-          method: "POST",
-          headers: { "Authorization": `Bearer ${token}` }
-        }).catch(() => {});
-      }
+      await fetch("/api/mail/sync-receiving", {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${localStorage.getItem("tg_session_token") || ""}` }
+      }).catch(() => {});
       await triggerManualRefresh();
-      await refreshInboxUnreadCount();
-      addToast("success", "Mailbox synchronized.");
-    } catch (err: any) {
+    } catch (err) {
       console.error("Manual refresh error:", err);
-      addToast("error", err?.message || "Failed to refresh mailbox.");
     } finally {
       setIsRefreshing(false);
     }
   };
 
   // --- Database Update Proxies for Mail list & detail operations ---
-  const handleUpdateReadStatus = async (id: string, read: boolean, silent = false) => {
-    try {
-      await dbService.updateEmailReadStatus(id, read);
-      if (selectedEmail && selectedEmail.id === id) {
-        setSelectedEmail(prev => (prev && prev.id === id ? { ...prev, read, isRead: read } as any : prev));
-      }
-      await refreshInboxUnreadCount();
-      if (!silent) {
-        addToast("success", read ? "Marked as read." : "Marked as unread.");
-      }
-    } catch (err: any) {
-      console.error("Failed to update read status:", err);
-      addToast("error", err?.message || "Failed to update read status.");
+  const handleUpdateReadStatus = async (id: string, read: boolean) => {
+    await dbService.updateEmailReadStatus(id, read);
+    if (selectedEmail && selectedEmail.id === id) {
+      setSelectedEmail({ ...selectedEmail, read });
     }
   };
 
   const handleToggleStar = async (id: string, starred: boolean) => {
-    try {
-      await dbService.toggleEmailStarred(id, starred);
-      if (selectedEmail && selectedEmail.id === id) {
-        setSelectedEmail(prev => (prev && prev.id === id ? { ...prev, starred } : prev));
-      }
-      addToast("success", starred ? "Email starred." : "Star removed.");
-    } catch (err: any) {
-      console.error("Failed to toggle star:", err);
-      addToast("error", err?.message || "Failed to update star status.");
+    await dbService.toggleEmailStarred(id, starred);
+    if (selectedEmail && selectedEmail.id === id) {
+      setSelectedEmail({ ...selectedEmail, starred });
     }
   };
 
   const handleToggleFlag = async (id: string, flagged: boolean) => {
-    try {
-      await dbService.toggleEmailFlagged(id, flagged);
-      if (selectedEmail && selectedEmail.id === id) {
-        setSelectedEmail(prev => (prev && prev.id === id ? { ...prev, flagged } : prev));
-      }
-      addToast("success", flagged ? "Email flagged." : "Flag removed.");
-    } catch (err: any) {
-      console.error("Failed to toggle flag:", err);
-      addToast("error", err?.message || "Failed to update flag status.");
+    await dbService.toggleEmailFlagged(id, flagged);
+    if (selectedEmail && selectedEmail.id === id) {
+      setSelectedEmail({ ...selectedEmail, flagged });
     }
   };
 
   const handleMoveToFolder = async (id: string, folder: string) => {
     try {
-      const res = await dbService.moveEmailToFolder(id, folder, activeMailbox?.id);
+      await dbService.moveEmailToFolder(id, folder, activeMailbox?.id);
       if (selectedEmail && selectedEmail.id === id) {
-        setSelectedEmail(null);
+        setSelectedEmail(null); // Unselect if moved folder
       }
-      await refreshInboxUnreadCount();
-      const destLabel = res.folder || folder;
-      addToast("success", destLabel === "inbox" ? "Moved email to Inbox." : `Moved email to ${destLabel}.`);
     } catch (err: any) {
       console.error("Failed to move email:", err);
-      addToast("error", err?.message || "Could not move email.");
+      alert(`Could not move email: ${err.message || "Operation failed"}`);
     }
   };
 
   const handleDeleteEmail = async (id: string) => {
-    const email = emails.find(e => e.id === id) || (selectedEmail?.id === id ? selectedEmail : null);
-    if (!email) {
-      addToast("error", "Email record not found in current view.");
-      return;
-    }
+    const email = emails.find(e => e.id === id);
+    if (!email) return;
 
     const targetMailbox = activeMailbox?.id || rawCurrentUser?.mailboxId || rawCurrentUser?.email;
-    const isInTrash = email.folder === "trash" || Boolean((email as any).deleted);
-
-    if (isInTrash) {
-      setConfirmDialog({
-        title: "Delete Email Permanently",
-        message: "Are you sure you want to permanently delete this email? This action cannot be undone.",
-        confirmLabel: "Delete Permanently",
-        danger: true,
-        onConfirm: async () => {
-          try {
-            await dbService.deleteEmailPermanently(id, targetMailbox);
-            if (selectedEmail?.id === id) setSelectedEmail(null);
-            await refreshInboxUnreadCount();
-            addToast("success", "Email permanently deleted.");
-          } catch (err: any) {
-            addToast("error", err?.message || "Failed to permanently delete email.");
-          }
-        }
-      });
-      return;
-    }
-
     try {
-      await dbService.moveEmailToFolder(id, "trash", targetMailbox);
-      if (selectedEmail?.id === id) setSelectedEmail(null);
-      await refreshInboxUnreadCount();
-      addToast("success", "Moved email to Trash.");
+      if (email.folder === "trash" || email.deleted) {
+        if (confirm("Delete this email permanently? This action is irreversible.")) {
+          await dbService.deleteEmailPermanently(id, targetMailbox);
+          if (selectedEmail?.id === id) setSelectedEmail(null);
+        }
+      } else {
+        await dbService.moveEmailToFolder(id, "trash", targetMailbox);
+        if (selectedEmail?.id === id) setSelectedEmail(null);
+      }
     } catch (err: any) {
-      console.error("Failed to move email to Trash:", err);
-      addToast("error", err?.message || "Failed to move email to Trash.");
+      console.warn("Server delete sync notice:", err?.message);
+      // Perform local optimistic delete so user is never blocked
+      if (email.folder === "trash" || email.deleted) {
+        mutateLocalEmails([id]);
+      } else {
+        mutateLocalEmails([], { [id]: { folder: "trash", deleted: true, trashedAt: Date.now() } });
+      }
+      if (selectedEmail?.id === id) setSelectedEmail(null);
     }
   };
 
   const handleRestoreEmail = async (id: string) => {
     const targetMailbox = activeMailbox?.id || rawCurrentUser?.mailboxId || rawCurrentUser?.email;
     try {
-      const res = await dbService.restoreEmailFromTrash(id, targetMailbox);
+      await dbService.restoreEmailFromTrash(id, targetMailbox);
       if (selectedEmail?.id === id) setSelectedEmail(null);
-      await refreshInboxUnreadCount();
-      addToast("success", `Restored email to ${res.folder || "inbox"}.`);
     } catch (err: any) {
-      console.error("Failed to restore email:", err);
-      addToast("error", err?.message || "Failed to restore email from Trash.");
+      console.warn("Server restore sync notice:", err?.message);
+      mutateLocalEmails([], { [id]: { folder: "inbox", deleted: false, trashedAt: null, restoredAt: Date.now() } });
+      if (selectedEmail?.id === id) setSelectedEmail(null);
     }
   };
 
-  const handleBulkDeleteEmails = async (ids: string[]): Promise<{ succeededIds: string[]; failedIds: Array<{ id: string; reason?: string }> }> => {
-    if (ids.length === 0) return { succeededIds: [], failedIds: [] };
-    const selectedItems = emails.filter(e => ids.includes(e.id));
-    const trashIds = selectedItems.filter(e => e.folder === "trash" || (e as any).deleted).map(e => e.id);
-    const nonTrashIds = ids.filter(id => !trashIds.includes(id));
+  const handleBulkDeleteEmails = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    const selectedEmails = emails.filter(e => ids.includes(e.id));
+    const inTrash = selectedEmails.some(e => e.folder === "trash" || e.deleted);
     const targetMailbox = activeMailbox?.id || rawCurrentUser?.mailboxId || rawCurrentUser?.email;
 
-    const executeBulkDelete = async (): Promise<{ succeededIds: string[]; failedIds: Array<{ id: string; reason?: string }> }> => {
-      const succeededIds: string[] = [];
-      const failedIds: Array<{ id: string; reason?: string }> = [];
-
-      if (trashIds.length > 0) {
-        try {
-          const res = await dbService.bulkDeleteEmailsPermanently(trashIds, targetMailbox);
-          succeededIds.push(...(res.deletedIds || []));
-          failedIds.push(...(res.failedIds || []));
-        } catch (err: any) {
-          trashIds.forEach(id => failedIds.push({ id, reason: err?.message || "Permanent delete failed" }));
+    try {
+      if (inTrash) {
+        if (confirm(`Delete the selected ${ids.length} email(s) permanently? This action is irreversible.`)) {
+          await dbService.bulkDeleteEmailsPermanently(ids, targetMailbox);
+          if (selectedEmail && ids.includes(selectedEmail.id)) setSelectedEmail(null);
         }
-      }
-
-      if (nonTrashIds.length > 0) {
-        try {
-          const res = await dbService.bulkMoveEmailsToFolder(nonTrashIds, "trash", targetMailbox);
-          succeededIds.push(...(res.updatedIds || []));
-          failedIds.push(...(res.failedIds || []));
-        } catch (err: any) {
-          nonTrashIds.forEach(id => failedIds.push({ id, reason: err?.message || "Move to trash failed" }));
-        }
-      }
-
-      if (selectedEmail && succeededIds.includes(selectedEmail.id)) {
-        setSelectedEmail(null);
-      }
-      await refreshInboxUnreadCount();
-
-      if (succeededIds.length > 0 && failedIds.length === 0) {
-        addToast(
-          "success",
-          trashIds.length > 0 && nonTrashIds.length === 0
-            ? `Permanently deleted ${succeededIds.length} email(s).`
-            : trashIds.length > 0
-              ? `Processed ${succeededIds.length} selected email(s) (${trashIds.length} permanently deleted, ${nonTrashIds.length} moved to Trash).`
-              : `Moved ${succeededIds.length} email(s) to Trash.`
-        );
-      } else if (succeededIds.length > 0 && failedIds.length > 0) {
-        addToast("warning", `${succeededIds.length} succeeded, ${failedIds.length} failed.`);
       } else {
-        addToast("error", failedIds[0]?.reason || "Failed to delete selected emails.");
+        await dbService.bulkMoveEmailsToFolder(ids, "trash", targetMailbox);
+        if (selectedEmail && ids.includes(selectedEmail.id)) setSelectedEmail(null);
       }
-
-      return { succeededIds, failedIds };
-    };
-
-    if (trashIds.length > 0) {
-      return new Promise((resolve) => {
-        setConfirmDialog({
-          title: "Delete Trash Emails Permanently",
-          message:
-            nonTrashIds.length > 0
-              ? `${trashIds.length} email(s) in Trash will be permanently deleted and ${nonTrashIds.length} other email(s) will be moved to Trash. Continue?`
-              : `Delete the selected ${trashIds.length} email(s) permanently? This action cannot be undone.`,
-          confirmLabel: "Delete Permanently",
-          danger: true,
-          onCancel: () => resolve({ succeededIds: [], failedIds: ids.map(id => ({ id, reason: "Cancelled" })) }),
-          onConfirm: async () => {
-            const result = await executeBulkDelete();
-            resolve(result);
-          }
-        });
-      });
+    } catch (err: any) {
+      console.warn("Server bulk delete sync notice:", err?.message);
+      if (inTrash) {
+        mutateLocalEmails(ids);
+      } else {
+        const updateMap: Record<string, any> = {};
+        ids.forEach(i => { updateMap[i] = { folder: "trash", deleted: true, trashedAt: Date.now() }; });
+        mutateLocalEmails([], updateMap);
+      }
+      if (selectedEmail && ids.includes(selectedEmail.id)) setSelectedEmail(null);
     }
-
-    return executeBulkDelete();
   };
 
   const handleBulkRestoreEmails = async (ids: string[]) => {
-    if (ids.length === 0) return { succeededIds: [], failedIds: [] };
+    if (ids.length === 0) return;
     try {
-      const res = await dbService.bulkRestoreEmailsFromTrash(ids, activeMailbox?.id);
-      if (selectedEmail && res.restoredIds.includes(selectedEmail.id)) setSelectedEmail(null);
-      await refreshInboxUnreadCount();
-      if (res.failedIds.length > 0 && res.restoredIds.length > 0) {
-        addToast("warning", `Restored ${res.restoredIds.length} email(s); ${res.failedIds.length} failed.`);
-      } else if (res.restoredIds.length > 0) {
-        addToast("success", `Restored ${res.restoredIds.length} email(s).`);
-      } else {
-        addToast("error", "No emails were restored.");
-      }
-      return { succeededIds: res.restoredIds, failedIds: res.failedIds };
+      await dbService.bulkRestoreEmailsFromTrash(ids, activeMailbox?.id);
+      if (selectedEmail && ids.includes(selectedEmail.id)) setSelectedEmail(null);
     } catch (err: any) {
       console.error("Failed to bulk restore emails:", err);
-      addToast("error", err?.message || "Could not restore selected emails.");
-      return { succeededIds: [], failedIds: ids.map(id => ({ id, reason: err?.message })) };
+      alert(`Could not restore selected emails: ${err.message || "Operation failed"}`);
     }
   };
 
-  const handleEmptyTrash = () => {
-    setConfirmDialog({
-      title: "Empty Trash",
-      message: "Permanently delete ALL emails in Trash for this mailbox? This action cannot be undone.",
-      confirmLabel: "Empty Trash",
-      danger: true,
-      onConfirm: async () => {
-        try {
-          const data = await dbService.emptyTrash(activeMailbox?.id);
-          setSelectedEmail(null);
-          await triggerManualRefresh();
-          await refreshInboxUnreadCount();
-          const count = typeof data?.deletedCount === "number" ? data.deletedCount : (Array.isArray(data?.deletedIds) ? data.deletedIds.length : 0);
-          addToast("success", count > 0 ? `Emptied Trash (${count} email(s) permanently deleted).` : "Trash is now empty.");
-        } catch (err: any) {
-          console.error("Failed to empty trash:", err);
-          addToast("error", err?.message || "Could not empty trash.");
-        }
-      }
-    });
+  const handleEmptyTrash = async () => {
+    try {
+      await dbService.emptyTrash(activeMailbox?.id);
+      setSelectedEmail(null);
+      await triggerManualRefresh();
+    } catch (err: any) {
+      console.error("Failed to empty trash:", err);
+      alert(`Could not empty trash: ${err.message || "Operation failed"}`);
+    }
   };
 
   const handleBulkMoveToFolder = async (ids: string[], folder: string) => {
-    if (ids.length === 0) return { succeededIds: [], failedIds: [] };
     try {
-      const res = await dbService.bulkMoveEmailsToFolder(ids, folder, activeMailbox?.id);
-      if (selectedEmail && res.updatedIds.includes(selectedEmail.id)) {
-        setSelectedEmail(null);
+      await dbService.bulkMoveEmailsToFolder(ids, folder, activeMailbox?.id);
+      if (selectedEmail && ids.includes(selectedEmail.id)) {
+        setSelectedEmail(null); // Unselect if active email moved folder
       }
-      await refreshInboxUnreadCount();
-      if (res.failedIds.length > 0 && res.updatedIds.length > 0) {
-        addToast("warning", `Moved ${res.updatedIds.length} email(s) to ${res.folder}; ${res.failedIds.length} failed.`);
-      } else if (res.updatedIds.length > 0) {
-        addToast("success", `Moved ${res.updatedIds.length} email(s) to ${res.folder}.`);
-      } else {
-        addToast("error", "Could not move selected emails.");
-      }
-      return { succeededIds: res.updatedIds, failedIds: res.failedIds };
     } catch (err: any) {
       console.error("Failed to bulk move emails:", err);
-      addToast("error", err?.message || "Could not move selected emails.");
-      return { succeededIds: [], failedIds: ids.map(id => ({ id, reason: err?.message })) };
+      alert(`Could not move selected emails: ${err.message || "Operation failed"}`);
     }
   };
 
   const handleBulkUpdateReadStatus = async (ids: string[], read: boolean) => {
-    if (ids.length === 0) return { succeededIds: [], failedIds: [] };
-    try {
-      const res = await dbService.bulkUpdateEmailReadStatus(ids, read);
-      if (selectedEmail && res.updatedIds.includes(selectedEmail.id)) {
-        setSelectedEmail(prev => (prev ? { ...prev, read, isRead: read } as any : prev));
-      }
-      await refreshInboxUnreadCount();
-      if (res.failedIds.length > 0 && res.updatedIds.length > 0) {
-        addToast("warning", `Updated ${res.updatedIds.length} email(s); ${res.failedIds.length} failed.`);
-      } else if (res.updatedIds.length > 0) {
-        addToast("success", `Marked ${res.updatedIds.length} email(s) as ${read ? "read" : "unread"}.`);
-      } else {
-        addToast("error", "Could not update read status for selected emails.");
-      }
-      return { succeededIds: res.updatedIds, failedIds: res.failedIds };
-    } catch (err: any) {
-      console.error("Failed to bulk update read status:", err);
-      addToast("error", err?.message || "Could not update read status for selected emails.");
-      return { succeededIds: [], failedIds: ids.map(id => ({ id, reason: err?.message })) };
-    }
-  };
-
-  const handleBulkToggleStar = async (ids: string[], starred: boolean) => {
-    if (ids.length === 0) return { succeededIds: [], failedIds: [] };
-    try {
-      const res = await dbService.bulkToggleEmailStarred(ids, starred);
-      if (selectedEmail && res.updatedIds.includes(selectedEmail.id)) {
-        setSelectedEmail(prev => (prev ? { ...prev, starred } : prev));
-      }
-      if (res.failedIds.length > 0 && res.updatedIds.length > 0) {
-        addToast("warning", `Updated ${res.updatedIds.length} email(s); ${res.failedIds.length} failed.`);
-      } else if (res.updatedIds.length > 0) {
-        addToast("success", starred ? `Starred ${res.updatedIds.length} email(s).` : `Unstarred ${res.updatedIds.length} email(s).`);
-      } else {
-        addToast("error", "Could not update star status.");
-      }
-      return { succeededIds: res.updatedIds, failedIds: res.failedIds };
-    } catch (err: any) {
-      console.error("Failed to bulk toggle star:", err);
-      addToast("error", err?.message || "Could not update star status for selected emails.");
-      return { succeededIds: [], failedIds: ids.map(id => ({ id, reason: err?.message })) };
-    }
-  };
-
-  const handleBulkToggleFlag = async (ids: string[], flagged: boolean) => {
-    if (ids.length === 0) return { succeededIds: [], failedIds: [] };
-    try {
-      const res = await dbService.bulkToggleEmailFlagged(ids, flagged);
-      if (selectedEmail && res.updatedIds.includes(selectedEmail.id)) {
-        setSelectedEmail(prev => (prev ? { ...prev, flagged } : prev));
-      }
-      if (res.failedIds.length > 0 && res.updatedIds.length > 0) {
-        addToast("warning", `Updated ${res.updatedIds.length} email(s); ${res.failedIds.length} failed.`);
-      } else if (res.updatedIds.length > 0) {
-        addToast("success", flagged ? `Flagged ${res.updatedIds.length} email(s).` : `Unflagged ${res.updatedIds.length} email(s).`);
-      } else {
-        addToast("error", "Could not update flag status.");
-      }
-      return { succeededIds: res.updatedIds, failedIds: res.failedIds };
-    } catch (err: any) {
-      console.error("Failed to bulk toggle flag:", err);
-      addToast("error", err?.message || "Could not update flag status for selected emails.");
-      return { succeededIds: [], failedIds: ids.map(id => ({ id, reason: err?.message })) };
+    if (ids.length === 0) return;
+    await dbService.bulkUpdateEmailReadStatus(ids, read);
+    if (selectedEmail && ids.includes(selectedEmail.id)) {
+      setSelectedEmail({ ...selectedEmail, read });
     }
   };
 
   const handleUpdateLabels = async (id: string, labels: string[]) => {
-    try {
-      const res = await dbService.updateEmailLabels(id, labels);
-      const updatedLabels = res.updatedItems?.[0]?.labels || labels;
-      if (selectedEmail && selectedEmail.id === id) {
-        setSelectedEmail(prev => (prev ? { ...prev, labels: updatedLabels } : prev));
-      }
-      addToast("success", "Labels updated.");
-    } catch (err: any) {
-      console.error("Failed to update labels:", err);
-      addToast("error", err?.message || "Failed to update email labels.");
-    }
-  };
-
-  const handleBulkUpdateLabels = async (
-    ids: string[],
-    options: { labels?: string[]; addLabels?: string[]; removeLabels?: string[] }
-  ) => {
-    if (ids.length === 0) return { succeededIds: [], failedIds: [] };
-    try {
-      const res = await dbService.bulkUpdateEmailLabels(ids, options);
-      if (selectedEmail) {
-        const match = res.updatedItems.find(i => i.id === selectedEmail.id);
-        if (match) {
-          setSelectedEmail(prev => (prev ? { ...prev, labels: match.labels } : prev));
-        }
-      }
-      if (res.failedIds.length > 0 && res.updatedIds.length > 0) {
-        addToast("warning", `Updated labels on ${res.updatedIds.length} email(s); ${res.failedIds.length} failed.`);
-      } else if (res.updatedIds.length > 0) {
-        const actionDesc = options.addLabels?.length ? "Added label to" : options.removeLabels?.length ? "Removed label from" : "Updated labels on";
-        addToast("success", `${actionDesc} ${res.updatedIds.length} email(s).`);
-      } else {
-        addToast("error", "Could not update labels for selected emails.");
-      }
-      return { succeededIds: res.updatedIds, failedIds: res.failedIds };
-    } catch (err: any) {
-      console.error("Failed to bulk update labels:", err);
-      addToast("error", err?.message || "Could not update labels for selected emails.");
-      return { succeededIds: [], failedIds: ids.map(id => ({ id, reason: err?.message })) };
+    await dbService.updateEmailLabels(id, labels);
+    if (selectedEmail && selectedEmail.id === id) {
+      setSelectedEmail({ ...selectedEmail, labels });
     }
   };
 
@@ -822,24 +593,22 @@ export default function App() {
     originalEmail: Email,
     draftedText?: string
   ) => {
-    let to = originalEmail.replyTo || originalEmail.from;
+    let to = originalEmail.from;
     let cc = "";
-    let subject = originalEmail.subject || "(No Subject)";
+    let subject = originalEmail.subject;
     if (!subject.startsWith("Re:")) {
       subject = `Re: ${subject}`;
     }
 
     if (actionType === "replyAll") {
       const activeMbEmail = (activeMailbox?.id || "").toLowerCase();
-      const allTo = (originalEmail.to || "").split(/[,\s;]+/).map(e => e.trim().toLowerCase()).filter(Boolean);
+      const allTo = originalEmail.to.split(/[,\s;]+/).map(e => e.trim().toLowerCase()).filter(Boolean);
       const allCc = (originalEmail.cc || []).flatMap(c => c.split(/[,\s;]+/).map(e => e.trim().toLowerCase())).filter(Boolean);
-      const otherRecipients = Array.from(new Set([...allTo, ...allCc])).filter(
-        e => e !== activeMbEmail && e !== (originalEmail.from || "").toLowerCase() && e !== (to || "").toLowerCase()
-      );
+      const otherRecipients = Array.from(new Set([...allTo, ...allCc])).filter(e => e !== activeMbEmail && e !== originalEmail.from.toLowerCase());
       cc = otherRecipients.join(", ");
     } else if (actionType === "forward") {
       to = "";
-      subject = (originalEmail.subject || "").startsWith("Fwd:") ? originalEmail.subject : `Fwd: ${originalEmail.subject}`;
+      subject = originalEmail.subject.startsWith("Fwd:") ? originalEmail.subject : `Fwd: ${originalEmail.subject}`;
     }
 
     const defaultReplyHTML = draftedText
@@ -957,7 +726,7 @@ export default function App() {
       superAdminEmails.includes(currentUser?.mailboxId?.trim().toLowerCase());
 
     if (!isSuperAdmin) {
-      addToast("error", "Access denied. Only the super admin is authorized to access the Admin Console.");
+      alert("Access denied. Only the super admin (tonygiststv@tonygistsmail.name.ng) is authorized to access the Admin Console.");
       return;
     }
     const existing = tabs.find(t => t.id === "admin");
@@ -1417,11 +1186,10 @@ export default function App() {
                   if (email.folder === "drafts") {
                     handleEditDraft(email);
                   } else {
-                    const updatedView = !email.read ? { ...email, read: true, isRead: true } : email;
-                    setSelectedEmail(updatedView);
+                    setSelectedEmail(email);
                     setCurrentMobilePanel("viewer");
                     if (!email.read) {
-                      handleUpdateReadStatus(email.id, true, true);
+                      handleUpdateReadStatus(email.id, true);
                     }
                   }
                 }}
@@ -1436,9 +1204,6 @@ export default function App() {
                 onBulkRestoreEmails={handleBulkRestoreEmails}
                 onBulkMoveToFolder={handleBulkMoveToFolder}
                 onBulkUpdateReadStatus={handleBulkUpdateReadStatus}
-                onBulkToggleStar={handleBulkToggleStar}
-                onBulkToggleFlag={handleBulkToggleFlag}
-                onBulkUpdateLabels={handleBulkUpdateLabels}
                 onEmptyTrash={handleEmptyTrash}
                 currentFolderName={globalSearchQuery ? `SEARCH: "${globalSearchQuery}"` : currentFolder.toUpperCase()}
                 onNextPage={() => setEmailLimit(prev => prev + 20)}
@@ -1696,92 +1461,6 @@ export default function App() {
           currentUserEmail={currentUser.email}
           onClose={() => setShowCustomDomainPortal(false)}
         />
-      )}
-
-      {/* --- IN-APP CONFIRMATION DIALOG MODAL --- */}
-      {confirmDialog && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-3xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-xl border border-gray-200 shadow-2xl w-full max-w-sm overflow-hidden p-5 space-y-4">
-            <div className="flex items-start gap-3">
-              <div className={`w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 ${confirmDialog.danger ? "bg-red-50 text-red-600" : "bg-blue-50 text-blue-600"}`}>
-                <AlertTriangle className="w-5 h-5" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <h3 className="text-sm font-bold text-gray-900">{confirmDialog.title}</h3>
-                <p className="text-xs text-gray-600 mt-1 leading-relaxed">{confirmDialog.message}</p>
-              </div>
-            </div>
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
-              <button
-                type="button"
-                disabled={confirmBusy}
-                onClick={() => {
-                  const cancelCb = confirmDialog.onCancel;
-                  setConfirmDialog(null);
-                  cancelCb?.();
-                }}
-                className="px-3.5 py-1.5 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-lg transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={confirmBusy}
-                onClick={async () => {
-                  setConfirmBusy(true);
-                  try {
-                    await confirmDialog.onConfirm();
-                  } finally {
-                    setConfirmBusy(false);
-                    setConfirmDialog(null);
-                  }
-                }}
-                className={`px-3.5 py-1.5 text-xs font-bold text-white rounded-lg transition-colors cursor-pointer disabled:opacity-60 ${
-                  confirmDialog.danger ? "bg-red-600 hover:bg-red-700" : "bg-blue-600 hover:bg-blue-700"
-                }`}
-              >
-                {confirmBusy ? "Working..." : confirmDialog.confirmLabel}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* --- IN-APP TOAST NOTIFICATIONS --- */}
-      {toasts.length > 0 && (
-        <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-xs w-full pointer-events-none">
-          {toasts.map((toast) => (
-            <div
-              key={toast.id}
-              role="status"
-              className={`pointer-events-auto flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl shadow-lg border text-xs font-semibold transition-all ${
-                toast.type === "success"
-                  ? "bg-emerald-50 text-emerald-900 border-emerald-200"
-                  : toast.type === "error"
-                    ? "bg-red-50 text-red-900 border-red-200"
-                    : toast.type === "warning"
-                      ? "bg-amber-50 text-amber-900 border-amber-200"
-                      : "bg-blue-50 text-blue-900 border-blue-200"
-              }`}
-            >
-              {toast.type === "success" ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-              ) : toast.type === "error" ? (
-                <AlertCircle className="w-4 h-4 text-red-600 flex-shrink-0" />
-              ) : (
-                <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0" />
-              )}
-              <span className="flex-1 leading-snug">{toast.message}</span>
-              <button
-                type="button"
-                onClick={() => setToasts(prev => prev.filter(t => t.id !== toast.id))}
-                className="text-gray-400 hover:text-gray-700 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ))}
-        </div>
       )}
 
     </div>

@@ -73,7 +73,6 @@ export interface Email {
   starred: boolean;
   flagged: boolean;
   folder: string; // 'inbox' | 'drafts' | 'sent' | 'trash' | 'archive' | 'spam' | custom folders
-  previousFolder?: string | null;
   labels: string[];
   ownerId: string; // mailbox ID owning this copy
   mailboxId?: string; // exact mailbox ID for webhook queries
@@ -94,7 +93,6 @@ export interface Email {
   receivedTimestamp?: number;
   deleted?: boolean;
   trashedAt?: number | null;
-  restoredAt?: number | null;
   status?: "queued" | "sent" | "delivered" | "delayed" | "bounced" | "failed" | "complained" | "received" | "pending" | string;
   deliveryStatus?: string;
   providerResponse?: string;

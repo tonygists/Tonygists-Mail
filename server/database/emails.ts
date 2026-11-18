@@ -33,7 +33,6 @@ export interface DbEmail {
   reply_to?: string;
   retry_count?: number;
   sent_via?: string;
-  previous_folder?: string;
 }
 
 export function formatEmail(row: DbEmail | undefined) {
@@ -104,8 +103,7 @@ export function formatEmail(row: DbEmail | undefined) {
     bcc: parsedBcc,
     replyTo: row.reply_to || undefined,
     retryCount: row.retry_count || 0,
-    sentVia: row.sent_via || undefined,
-    previousFolder: row.previous_folder || undefined
+    sentVia: row.sent_via || undefined
   };
 }
 
@@ -125,12 +123,12 @@ export function saveEmail(email: any): any {
   const insert = sqlite.prepare(`
     INSERT OR REPLACE INTO emails (
       id, from_addr, from_name, to_addr, subject, body, timestamp,
-      read, starred, flagged, folder, previous_folder, labels, owner_id, mailbox_id,
+      read, starred, flagged, folder, labels, owner_id, mailbox_id,
       attachments, raw_headers, message_id, resend_message_id,
       deleted, trashed_at, updated_at, status, provider_response,
       failure_reason, in_reply_to, references_header, thread_id,
       cc_addrs, bcc_addrs, reply_to, retry_count, sent_via
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const toStrOrNull = (val: any): string | null => {
@@ -158,7 +156,6 @@ export function saveEmail(email: any): any {
     email.starred ? 1 : 0,
     email.flagged ? 1 : 0,
     toStrOrNull(email.folder) || "inbox",
-    toStrOrNull(email.previousFolder ?? email.previous_folder),
     JSON.stringify(Array.isArray(email.labels) ? email.labels : []),
     toStrOrNull(email.ownerId ?? email.mailboxId) || "",
     toStrOrNull(email.mailboxId ?? email.ownerId) || "",
@@ -218,31 +215,17 @@ export function getEmailsByFolder(folder: string, mailboxId?: string, limit: num
   return sqlite.prepare(query).all(...params).map(row => formatEmail(row as unknown as DbEmail)).filter(Boolean);
 }
 
-export function updateEmailFolder(
-  id: string,
-  folder: string,
-  isDeleted: boolean = false,
-  trashedAt?: number | null,
-  previousFolder?: string | null
-) {
+export function updateEmailFolder(id: string, folder: string, isDeleted: boolean = false, trashedAt?: number | null) {
   const cleanFolder = folder.trim().toLowerCase();
   const delVal = isDeleted || cleanFolder === "trash" ? 1 : 0;
   const trashTime = delVal === 1 ? (trashedAt || Date.now()) : null;
   const now = Date.now();
 
-  if (previousFolder !== undefined) {
-    sqlite.prepare(`
-      UPDATE emails 
-      SET folder = ?, previous_folder = ?, deleted = ?, trashed_at = ?, updated_at = ?
-      WHERE id = ? OR message_id = ? OR resend_message_id = ?
-    `).run(cleanFolder, previousFolder, delVal, trashTime, now, id, id, id);
-  } else {
-    sqlite.prepare(`
-      UPDATE emails 
-      SET folder = ?, deleted = ?, trashed_at = ?, updated_at = ?
-      WHERE id = ? OR message_id = ? OR resend_message_id = ?
-    `).run(cleanFolder, delVal, trashTime, now, id, id, id);
-  }
+  sqlite.prepare(`
+    UPDATE emails 
+    SET folder = ?, deleted = ?, trashed_at = ?, updated_at = ?
+    WHERE id = ? OR message_id = ? OR resend_message_id = ?
+  `).run(cleanFolder, delVal, trashTime, now, id, id, id);
 
   return getEmailById(id);
 }
@@ -256,8 +239,6 @@ export function updateEmail(id: string, updates: any) {
     starred: "starred",
     flagged: "flagged",
     folder: "folder",
-    previousFolder: "previous_folder",
-    previous_folder: "previous_folder",
     subject: "subject",
     body: "body",
     deleted: "deleted",
@@ -555,10 +536,10 @@ export function isEmailDeletedSqlite(idOrMsgId: string, mailboxId?: string): boo
 
   let query = `
     SELECT 1 FROM deleted_emails 
-    WHERE (LOWER(id) = ? 
+    WHERE LOWER(id) = ? 
        OR LOWER(message_id) = ? 
        OR LOWER(resend_message_id) = ? 
-       OR LOWER(resend_email_id) = ?)
+       OR LOWER(resend_email_id) = ?
   `;
   const params: any[] = [needle, needle, needle, needle];
 
@@ -571,22 +552,16 @@ export function isEmailDeletedSqlite(idOrMsgId: string, mailboxId?: string): boo
   return !!row;
 }
 
-export function unmarkEmailDeletedSqlite(idOrMsgId: string, mailboxId?: string): boolean {
+export function unmarkEmailDeletedSqlite(idOrMsgId: string): boolean {
   if (!idOrMsgId) return false;
   const needle = idOrMsgId.trim().toLowerCase();
-  let query = `
+  sqlite.prepare(`
     DELETE FROM deleted_emails 
-    WHERE (LOWER(id) = ? 
+    WHERE LOWER(id) = ? 
        OR LOWER(message_id) = ? 
        OR LOWER(resend_message_id) = ? 
-       OR LOWER(resend_email_id) = ?)
-  `;
-  const params: any[] = [needle, needle, needle, needle];
-  if (mailboxId) {
-    query += " AND (mailbox_id IS NULL OR mailbox_id = '' OR LOWER(mailbox_id) = ?)";
-    params.push(mailboxId.trim().toLowerCase());
-  }
-  sqlite.prepare(query).run(...params);
+       OR LOWER(resend_email_id) = ?
+  `).run(needle, needle, needle, needle);
   return true;
 }
 

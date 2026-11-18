@@ -116,7 +116,6 @@ interface RegisteredSubscription {
   realtime?: boolean;
   unsubSnapshot?: () => void;
   mutateInnerCached?: (deletedIds: string[], updatesMap?: Record<string, any>, addedItems?: any[]) => void;
-  refreshApiFn?: () => Promise<void>;
 }
 
 let activeSubscriptions: RegisteredSubscription[] = [];
@@ -231,16 +230,14 @@ export function purgeLocalCachesForEmails(ids: string[], targetFolder?: string) 
   } catch (e) {}
 }
 
-export function mutateLocalEmails(
-  deletedIds: string[] = [],
-  updatesMap?: Record<string, any>,
-  addedItems?: any[],
-  syncToServer: boolean = false
-) {
-  if (syncToServer && typeof window !== "undefined") {
+export function mutateLocalEmails(deletedIds: string[] = [], updatesMap?: Record<string, any>, addedItems?: any[]) {
+  if (typeof window !== "undefined") {
     fetch("/api/mail/mutate", {
       method: "POST",
-      headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${localStorage.getItem("tg_session_token") || ""}`
+      },
       body: JSON.stringify({ deletedIds, updatesMap, addedItems })
     }).catch(err => console.warn("Failed to sync local mutation with server:", err));
   }
@@ -295,9 +292,6 @@ export async function triggerManualRefresh() {
 
   const promises = activeSubscriptions.map(async (sub) => {
     try {
-      if (sub.refreshApiFn) {
-        await sub.refreshApiFn();
-      }
       let snapshot;
       try {
         snapshot = await getDocs(sub.query);
@@ -318,13 +312,11 @@ export async function triggerManualRefresh() {
       if (sub.sortFn) {
         items.sort(sub.sortFn);
       }
-      if (!sub.refreshApiFn) {
-        if (typeof window !== "undefined" && window.localStorage) {
-          localStorage.setItem(sub.cacheKey, JSON.stringify(items));
-        }
-        setCached(`${sub.context}_${sub.cacheKey}`, items, 3600000);
-        sub.onUpdate(items);
+      if (typeof window !== "undefined" && window.localStorage) {
+        localStorage.setItem(sub.cacheKey, JSON.stringify(items));
       }
+      setCached(`${sub.context}_${sub.cacheKey}`, items, 3600000);
+      sub.onUpdate(items);
     } catch (error: any) {
       console.warn(`[Refresh Error in ${sub.context}]:`, error);
       if (error?.code === "resource-exhausted" || error?.message?.includes("RESOURCE_EXHAUSTED") || error?.message?.includes("quota")) {
@@ -2144,30 +2136,14 @@ export const dbService = {
         }
       }
 
-      for (const item of latestFirestoreEmails) {
-        if (!item) continue;
-        const key = getDedupeKey(item);
-        if (key) {
-          if (hasFetchedApi && !apiKeys.has(key)) {
-            continue;
-          }
-          const existing = map.get(key);
-          if (existing) {
-            map.set(key, { ...existing, ...item });
-          } else {
-            map.set(key, item);
-          }
-        }
-      }
-
-      // Authoritative server API emails always win over cached/Firestore copies
       for (const item of latestApiEmails) {
         if (!item) continue;
         const key = getDedupeKey(item);
         if (key) {
           const existing = map.get(key);
           if (existing) {
-            const isRecentUserAction = (existing as any)._userStatusTimestamp && (Date.now() - (existing as any)._userStatusTimestamp < 5000);
+            // Protect optimistic user actions (read, starred, flagged) if recent (< 30s)
+            const isRecentUserAction = (existing as any)._userStatusTimestamp && (Date.now() - (existing as any)._userStatusTimestamp < 30000);
             const merged = { ...existing, ...item };
             if (isRecentUserAction) {
               if ((existing as any).read !== undefined) {
@@ -2176,7 +2152,6 @@ export const dbService = {
               }
               if ((existing as any).starred !== undefined) merged.starred = (existing as any).starred;
               if ((existing as any).flagged !== undefined) merged.flagged = (existing as any).flagged;
-              if ((existing as any).labels !== undefined) merged.labels = (existing as any).labels;
               (merged as any)._userStatusTimestamp = (existing as any)._userStatusTimestamp;
             }
             if (existing.id && !existing.id.startsWith("mem-") && item.id && item.id.startsWith("mem-")) {
@@ -2184,6 +2159,30 @@ export const dbService = {
             } else {
               map.set(key, merged);
             }
+          } else {
+            map.set(key, item);
+          }
+        }
+      }
+
+      for (const item of latestFirestoreEmails) {
+        if (!item) continue;
+        const key = getDedupeKey(item);
+        if (key) {
+          const existing = map.get(key);
+          if (existing) {
+            const isRecentUserAction = (existing as any)._userStatusTimestamp && (Date.now() - (existing as any)._userStatusTimestamp < 30000);
+            const merged = { ...existing, ...item };
+            if (isRecentUserAction) {
+              if ((existing as any).read !== undefined) {
+                merged.read = (existing as any).read;
+                (merged as any).isRead = (existing as any).isRead;
+              }
+              if ((existing as any).starred !== undefined) merged.starred = (existing as any).starred;
+              if ((existing as any).flagged !== undefined) merged.flagged = (existing as any).flagged;
+              (merged as any)._userStatusTimestamp = (existing as any)._userStatusTimestamp;
+            }
+            map.set(key, merged);
           } else {
             map.set(key, item);
           }
@@ -2236,6 +2235,13 @@ export const dbService = {
         } catch (e) {}
       }
 
+      console.log("inbox query result count", filtered.length);
+      console.log("[INBOX QUERY RESULT COUNT]", {
+        mailboxId: cleanMailboxId,
+        folder: cleanFolder,
+        count: filtered.length
+      });
+
       onUpdate(filtered);
     };
 
@@ -2248,36 +2254,35 @@ export const dbService = {
       notifyMerged();
     };
 
-    const fetchFolderFromApi = async () => {
-      if (typeof window === "undefined") return;
-      try {
-        const res = await fetch(`/api/mail/folder/${encodeURIComponent(cleanFolder)}?userEmail=${encodeURIComponent(cleanMailboxId)}`, {
-          headers: getAuthHeaders(),
-          cache: "no-store"
-        });
-        const data = await safeParseJson(res);
-        if (data && data.success && Array.isArray(data.emails)) {
-          latestApiEmails = data.emails;
-          hasFetchedApi = true;
-          notifyMerged();
-        } else if (cleanFolder === "inbox" || cleanFolder === "sent") {
-          const fbRes = await fetch(`/api/mail/${cleanFolder === "sent" ? "sent" : "inbox"}?userEmail=${encodeURIComponent(cleanMailboxId)}`, {
-            headers: getAuthHeaders(),
-            cache: "no-store"
-          });
-          const fbData = await safeParseJson(fbRes);
-          if (fbData && fbData.success && Array.isArray(fbData.emails)) {
-            latestApiEmails = fbData.emails;
+    // Parallel background API sync for any folder
+    if (typeof window !== "undefined") {
+      fetch(`/api/mail/folder/${encodeURIComponent(cleanFolder)}?userEmail=${encodeURIComponent(cleanMailboxId)}`, {
+        headers: getAuthHeaders()
+      })
+        .then(res => safeParseJson(res))
+        .then(data => {
+          if (data && data.success && Array.isArray(data.emails)) {
+            latestApiEmails = data.emails;
             hasFetchedApi = true;
             notifyMerged();
+          } else {
+            fetch(`/api/mail/${cleanFolder === "sent" ? "sent" : "inbox"}?userEmail=${encodeURIComponent(cleanMailboxId)}`, {
+              headers: getAuthHeaders()
+            })
+              .then(res => safeParseJson(res))
+              .then(fbData => {
+                if (fbData && fbData.success && Array.isArray(fbData.emails)) {
+                  latestApiEmails = fbData.emails;
+                  hasFetchedApi = true;
+                  notifyMerged();
+                }
+              }).catch(() => {});
           }
-        }
-      } catch (err) {
-        console.warn(`[SYNC ERROR] REST API sync failed for ${cleanFolder}:`, err);
-      }
-    };
-
-    fetchFolderFromApi();
+        })
+        .catch(err => {
+          console.warn(`[SYNC ERROR] REST API sync failed for ${cleanFolder}:`, err);
+        });
+    }
 
     const unsub = safeSubscribe(
       q,
@@ -2293,7 +2298,6 @@ export const dbService = {
 
     const registeredSub = activeSubscriptions.find(s => s.cacheKey === cacheKey && s.context === `subscribeEmails_${cleanFolder}`);
     if (registeredSub) {
-      registeredSub.refreshApiFn = fetchFolderFromApi;
       registeredSub.mutateInnerCached = (deletedIds: string[], updatesMap?: Record<string, any>, addedItems?: any[]) => {
         const delSet = new Set(deletedIds.map(d => String(d).trim().toLowerCase()));
         const isTargetMatch = (e: any) => {
@@ -2328,30 +2332,6 @@ export const dbService = {
     }
 
     return unsub;
-  },
-
-  async getInboxUnreadCount(mailboxId: string): Promise<number> {
-    const cleanMailboxId = (mailboxId || "").trim().toLowerCase();
-    if (!cleanMailboxId) return 0;
-    try {
-      const res = await fetch(`/api/mail/folder/inbox?userEmail=${encodeURIComponent(cleanMailboxId)}`, {
-        headers: getAuthHeaders(),
-        cache: "no-store"
-      });
-      const data = await safeParseJson(res);
-      if (res.ok && data?.success && Array.isArray(data.emails)) {
-        const tombstones = getClientTombstones();
-        const trashedIds = getClientTrashedIds();
-        return data.emails.filter((e: any) => {
-          if (!e) return false;
-          const eid = String(e.id || "").trim().toLowerCase();
-          if (tombstones.has(eid) || trashedIds.has(eid)) return false;
-          const f = String(e.folder || "inbox").trim().toLowerCase();
-          return f === "inbox" && !e.deleted && !e.trashedAt && !e.read;
-        }).length;
-      }
-    } catch (e) {}
-    return 0;
   },
 
   async sendEmail(
@@ -2772,194 +2752,102 @@ export const dbService = {
   },
 
   async updateEmailReadStatus(emailId: string, read: boolean) {
-    const res = await fetch("/api/mail/read", {
-      method: "POST",
-      headers: getAuthHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ id: emailId, read, isRead: read })
-    });
-    const data = await safeParseJson(res);
-    if (!res.ok || data?.success === false) {
-      throw new Error(data?.message || data?.error || "Failed to update read status");
+    mutateLocalEmails([], { [emailId]: { read, isRead: read, _userStatusTimestamp: Date.now() } });
+    
+    // Authoritatively persist to Cloudflare / Express server
+    try {
+      await fetch("/api/mail/read", {
+        method: "POST",
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ id: emailId, read, isRead: read })
+      });
+    } catch (apiErr: any) {
+      console.warn("[API] Failed to update read status on server:", apiErr);
     }
-
-    const updatedIds: string[] = Array.isArray(data?.updatedIds) && data.updatedIds.length > 0 ? data.updatedIds : [emailId];
-    const now = Date.now();
-    const updates: Record<string, any> = {};
-    updatedIds.forEach(id => { updates[id] = { read, isRead: read, _userStatusTimestamp: now }; });
-    mutateLocalEmails([], updates);
 
     try {
       await updateDoc(doc(db, EMAILS_COL, emailId), { read, isRead: read });
     } catch (dbErr: any) {
       console.warn("[QUOTA] Failed to update read status in Firestore:", dbErr);
     }
-
-    return {
-      updatedIds,
-      failedIds: Array.isArray(data?.failedIds) ? data.failedIds : [],
-      partial: Boolean(data?.partial)
-    };
   },
 
   async bulkUpdateEmailReadStatus(emailIds: string[], read: boolean) {
-    if (emailIds.length === 0) return { updatedIds: [], failedIds: [], partial: false };
-    const res = await fetch("/api/mail/read", {
-      method: "POST",
-      headers: getAuthHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ ids: emailIds, read, isRead: read })
-    });
-    const data = await safeParseJson(res);
-    if (!res.ok || data?.success === false) {
-      throw new Error(data?.message || data?.error || "Failed to update read status for selected emails");
-    }
-
-    const updatedIds: string[] = Array.isArray(data?.updatedIds) ? data.updatedIds : emailIds;
-    const failedIds: Array<{ id: string; reason: string }> = Array.isArray(data?.failedIds) ? data.failedIds : [];
+    if (emailIds.length === 0) return;
     const now = Date.now();
     const updates: Record<string, any> = {};
-    updatedIds.forEach((id) => { updates[id] = { read, isRead: read, _userStatusTimestamp: now }; });
-    if (updatedIds.length > 0) {
-      mutateLocalEmails([], updates);
-      try {
-        const batch = writeBatch(db);
-        updatedIds.forEach((id) => {
-          batch.update(doc(db, EMAILS_COL, id), { read, isRead: read });
-        });
-        await batch.commit();
-      } catch (dbErr: any) {
-        console.warn("[QUOTA] Failed to bulk update read status in Firestore:", dbErr);
-      }
+    emailIds.forEach((id) => { updates[id] = { read, isRead: read, _userStatusTimestamp: now }; });
+    mutateLocalEmails([], updates);
+
+    // Single batch request to server
+    try {
+      await fetch("/api/mail/read", {
+        method: "POST",
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ ids: emailIds, read, isRead: read })
+      });
+    } catch (apiErr: any) {
+      console.warn("[API] Failed to bulk update read status on server:", apiErr);
     }
 
-    return { updatedIds, failedIds, partial: failedIds.length > 0 };
+    try {
+      const batch = writeBatch(db);
+      emailIds.forEach((id) => {
+        batch.update(doc(db, EMAILS_COL, id), { read, isRead: read });
+      });
+      await batch.commit();
+    } catch (dbErr: any) {
+      console.warn("[QUOTA] Failed to bulk update read status in Firestore:", dbErr);
+    }
   },
 
   async toggleEmailStarred(emailId: string, starred: boolean) {
-    const res = await fetch("/api/mail/star", {
-      method: "POST",
-      headers: getAuthHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ id: emailId, starred })
-    });
-    const data = await safeParseJson(res);
-    if (!res.ok || data?.success === false) {
-      throw new Error(data?.message || data?.error || "Failed to update star status");
-    }
+    mutateLocalEmails([], { [emailId]: { starred, _userStatusTimestamp: Date.now() } });
 
-    const updatedIds: string[] = Array.isArray(data?.updatedIds) && data.updatedIds.length > 0 ? data.updatedIds : [emailId];
-    const now = Date.now();
-    const updates: Record<string, any> = {};
-    updatedIds.forEach(id => { updates[id] = { starred, _userStatusTimestamp: now }; });
-    mutateLocalEmails([], updates);
+    // Authoritatively persist to Cloudflare / Express server
+    try {
+      await fetch("/api/mail/star", {
+        method: "POST",
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ id: emailId, starred })
+      });
+    } catch (apiErr: any) {
+      console.warn("[API] Failed to toggle star status on server:", apiErr);
+    }
 
     try {
       await updateDoc(doc(db, EMAILS_COL, emailId), { starred });
     } catch (dbErr: any) {
       console.warn("[QUOTA] Failed to toggle starred in Firestore:", dbErr);
     }
-
-    return {
-      updatedIds,
-      failedIds: Array.isArray(data?.failedIds) ? data.failedIds : [],
-      partial: Boolean(data?.partial)
-    };
-  },
-
-  async bulkToggleEmailStarred(emailIds: string[], starred: boolean) {
-    if (emailIds.length === 0) return { updatedIds: [], failedIds: [], partial: false };
-    const res = await fetch("/api/mail/star", {
-      method: "POST",
-      headers: getAuthHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ ids: emailIds, starred })
-    });
-    const data = await safeParseJson(res);
-    if (!res.ok || data?.success === false) {
-      throw new Error(data?.message || data?.error || "Failed to update star status for selected emails");
-    }
-
-    const updatedIds: string[] = Array.isArray(data?.updatedIds) ? data.updatedIds : emailIds;
-    const failedIds: Array<{ id: string; reason: string }> = Array.isArray(data?.failedIds) ? data.failedIds : [];
-    const now = Date.now();
-    const updates: Record<string, any> = {};
-    updatedIds.forEach((id) => { updates[id] = { starred, _userStatusTimestamp: now }; });
-    if (updatedIds.length > 0) {
-      mutateLocalEmails([], updates);
-      try {
-        const batch = writeBatch(db);
-        updatedIds.forEach((id) => batch.update(doc(db, EMAILS_COL, id), { starred }));
-        await batch.commit();
-      } catch (dbErr: any) {
-        console.warn("[QUOTA] Failed to bulk update star status in Firestore:", dbErr);
-      }
-    }
-
-    return { updatedIds, failedIds, partial: failedIds.length > 0 };
   },
 
   async toggleEmailFlagged(emailId: string, flagged: boolean) {
-    const res = await fetch("/api/mail/flag", {
-      method: "POST",
-      headers: getAuthHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ id: emailId, flagged })
-    });
-    const data = await safeParseJson(res);
-    if (!res.ok || data?.success === false) {
-      throw new Error(data?.message || data?.error || "Failed to update flag status");
-    }
+    mutateLocalEmails([], { [emailId]: { flagged, _userStatusTimestamp: Date.now() } });
 
-    const updatedIds: string[] = Array.isArray(data?.updatedIds) && data.updatedIds.length > 0 ? data.updatedIds : [emailId];
-    const now = Date.now();
-    const updates: Record<string, any> = {};
-    updatedIds.forEach(id => { updates[id] = { flagged, _userStatusTimestamp: now }; });
-    mutateLocalEmails([], updates);
+    // Authoritatively persist to Cloudflare / Express server
+    try {
+      await fetch("/api/mail/flag", {
+        method: "POST",
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ id: emailId, flagged })
+      });
+    } catch (apiErr: any) {
+      console.warn("[API] Failed to toggle flag status on server:", apiErr);
+    }
 
     try {
       await updateDoc(doc(db, EMAILS_COL, emailId), { flagged });
     } catch (dbErr: any) {
       console.warn("[QUOTA] Failed to toggle flagged in Firestore:", dbErr);
     }
-
-    return {
-      updatedIds,
-      failedIds: Array.isArray(data?.failedIds) ? data.failedIds : [],
-      partial: Boolean(data?.partial)
-    };
-  },
-
-  async bulkToggleEmailFlagged(emailIds: string[], flagged: boolean) {
-    if (emailIds.length === 0) return { updatedIds: [], failedIds: [], partial: false };
-    const res = await fetch("/api/mail/flag", {
-      method: "POST",
-      headers: getAuthHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ ids: emailIds, flagged })
-    });
-    const data = await safeParseJson(res);
-    if (!res.ok || data?.success === false) {
-      throw new Error(data?.message || data?.error || "Failed to update flag status for selected emails");
-    }
-
-    const updatedIds: string[] = Array.isArray(data?.updatedIds) ? data.updatedIds : emailIds;
-    const failedIds: Array<{ id: string; reason: string }> = Array.isArray(data?.failedIds) ? data.failedIds : [];
-    const now = Date.now();
-    const updates: Record<string, any> = {};
-    updatedIds.forEach((id) => { updates[id] = { flagged, _userStatusTimestamp: now }; });
-    if (updatedIds.length > 0) {
-      mutateLocalEmails([], updates);
-      try {
-        const batch = writeBatch(db);
-        updatedIds.forEach((id) => batch.update(doc(db, EMAILS_COL, id), { flagged }));
-        await batch.commit();
-      } catch (dbErr: any) {
-        console.warn("[QUOTA] Failed to bulk update flag status in Firestore:", dbErr);
-      }
-    }
-
-    return { updatedIds, failedIds, partial: failedIds.length > 0 };
   },
 
   async moveEmailToFolder(emailId: string, folder: string, mailboxId?: string) {
     const canonicalFolder = getCanonicalFolderId(folder);
     const isTrash = canonicalFolder === "trash";
     
+    // Call authoritative server move endpoint and await confirmation
     const res = await fetch("/api/mail/move", {
       method: "POST",
       headers: getAuthHeaders({ "Content-Type": "application/json" }),
@@ -2967,27 +2855,24 @@ export const dbService = {
     });
     const data = await safeParseJson(res);
     if (!res.ok || data?.success === false) {
-      throw new Error(data?.message || data?.error || "Failed to move email on server");
+      throw new Error(data?.error || data?.message || "Failed to move email on server");
     }
 
-    const updatedIds: string[] = Array.isArray(data?.updatedIds) && data.updatedIds.length > 0 ? data.updatedIds : [emailId];
     if (isTrash) {
-      addClientTrashed(updatedIds);
+      addClientTrashed(emailId);
     } else {
-      removeClientTrashed(updatedIds);
-      removeClientTombstone(updatedIds);
+      removeClientTrashed(emailId);
     }
-    purgeLocalCachesForEmails(updatedIds, canonicalFolder);
+    purgeLocalCachesForEmails([emailId], canonicalFolder);
 
-    const updates: Record<string, any> = {};
-    updatedIds.forEach(id => {
-      updates[id] = {
+    // Update active subscriptions and local cache
+    mutateLocalEmails([], {
+      [emailId]: {
         folder: canonicalFolder,
         deleted: isTrash,
         trashedAt: isTrash ? Date.now() : null
-      };
+      }
     });
-    mutateLocalEmails([], updates);
 
     try {
       await updateDoc(doc(db, EMAILS_COL, emailId), {
@@ -2998,13 +2883,6 @@ export const dbService = {
     } catch (dbErr: any) {
       console.warn("[QUOTA] Firestore direct update note:", dbErr);
     }
-
-    return {
-      updatedIds,
-      failedIds: Array.isArray(data?.failedIds) ? data.failedIds : [],
-      partial: Boolean(data?.partial),
-      folder: canonicalFolder
-    };
   },
 
   async deleteEmailPermanently(emailId: string, mailboxId?: string) {
@@ -3015,31 +2893,25 @@ export const dbService = {
     });
     const data = await safeParseJson(res);
     if (!res.ok || data?.success === false) {
-      throw new Error(data?.message || data?.error || "Failed to delete email permanently on server");
+      throw new Error(data?.error || data?.message || "Failed to delete email permanently on server");
     }
 
-    const deletedIds: string[] = Array.isArray(data?.deletedIds) && data.deletedIds.length > 0 ? data.deletedIds : [emailId];
-    addClientTombstone(deletedIds);
-    removeClientTrashed(deletedIds);
-    purgeLocalCachesForEmails(deletedIds);
-    mutateLocalEmails(deletedIds);
+    addClientTombstone(emailId);
+    removeClientTrashed(emailId);
+    purgeLocalCachesForEmails([emailId]);
 
+    mutateLocalEmails([emailId]);
     try {
       await deleteDoc(doc(db, EMAILS_COL, emailId));
     } catch (dbErr: any) {
       console.warn("[QUOTA] Firestore direct delete note:", dbErr);
     }
-
-    return {
-      deletedIds,
-      failedIds: Array.isArray(data?.failedIds) ? data.failedIds : [],
-      partial: Boolean(data?.partial)
-    };
   },
 
   async bulkDeleteEmailsPermanently(emailIds: string[], mailboxId?: string) {
-    if (emailIds.length === 0) return { deletedIds: [], failedIds: [], partial: false };
+    if (emailIds.length === 0) return;
     
+    // Batch request to server endpoint
     const res = await fetch("/api/mail/delete", {
       method: "POST",
       headers: getAuthHeaders({ "Content-Type": "application/json" }),
@@ -3047,33 +2919,31 @@ export const dbService = {
     });
     const result = await safeParseJson(res);
     if (!res.ok || result?.success === false) {
-      throw new Error(result?.message || result?.error || "Failed to permanently delete emails on server");
+      throw new Error(result?.error || result?.message || "Failed to permanently delete emails on server");
     }
 
-    const deletedIds: string[] = Array.isArray(result?.deletedIds) ? result.deletedIds : emailIds;
-    const failedIds: Array<{ id: string; reason: string }> = Array.isArray(result?.failedIds) ? result.failedIds : [];
-    if (deletedIds.length > 0) {
-      addClientTombstone(deletedIds);
-      removeClientTrashed(deletedIds);
-      purgeLocalCachesForEmails(deletedIds);
-      mutateLocalEmails(deletedIds);
-      try {
-        const batch = writeBatch(db);
-        deletedIds.forEach((id) => batch.delete(doc(db, EMAILS_COL, id)));
-        await batch.commit();
-      } catch (dbErr: any) {
-        console.warn("[QUOTA] Failed to bulk delete emails in Firestore:", dbErr);
-      }
-    }
+    addClientTombstone(emailIds);
+    removeClientTrashed(emailIds);
+    purgeLocalCachesForEmails(emailIds);
 
-    return { deletedIds, failedIds, partial: failedIds.length > 0 };
+    mutateLocalEmails(emailIds);
+    try {
+      const batch = writeBatch(db);
+      emailIds.forEach((id) => {
+        batch.delete(doc(db, EMAILS_COL, id));
+      });
+      await batch.commit();
+    } catch (dbErr: any) {
+      console.warn("[QUOTA] Failed to bulk delete emails in Firestore:", dbErr);
+    }
   },
 
   async bulkMoveEmailsToFolder(emailIds: string[], folder: string, mailboxId?: string) {
-    if (emailIds.length === 0) return { updatedIds: [], failedIds: [], partial: false, folder };
+    if (emailIds.length === 0) return;
     const canonicalFolder = getCanonicalFolderId(folder);
     const isTrash = canonicalFolder === "trash";
 
+    // Batch request to server endpoint
     const res = await fetch("/api/mail/move", {
       method: "POST",
       headers: getAuthHeaders({ "Content-Type": "application/json" }),
@@ -3081,72 +2951,59 @@ export const dbService = {
     });
     const result = await safeParseJson(res);
     if (!res.ok || result?.success === false) {
-      throw new Error(result?.message || result?.error || "Failed to move emails on server");
+      throw new Error(result?.error || result?.message || "Failed to move emails on server");
     }
 
-    const updatedIds: string[] = Array.isArray(result?.updatedIds) ? result.updatedIds : emailIds;
-    const failedIds: Array<{ id: string; reason: string }> = Array.isArray(result?.failedIds) ? result.failedIds : [];
+    if (isTrash) {
+      addClientTrashed(emailIds);
+    } else {
+      removeClientTrashed(emailIds);
+    }
+    purgeLocalCachesForEmails(emailIds, canonicalFolder);
 
-    if (updatedIds.length > 0) {
-      if (isTrash) {
-        addClientTrashed(updatedIds);
-      } else {
-        removeClientTrashed(updatedIds);
-        removeClientTombstone(updatedIds);
-      }
-      purgeLocalCachesForEmails(updatedIds, canonicalFolder);
+    const updates: Record<string, any> = {};
+    emailIds.forEach(id => {
+      updates[id] = {
+        folder: canonicalFolder,
+        deleted: isTrash,
+        trashedAt: isTrash ? Date.now() : null
+      };
+    });
+    mutateLocalEmails([], updates);
 
-      const updates: Record<string, any> = {};
-      updatedIds.forEach(id => {
-        updates[id] = {
+    try {
+      const batch = writeBatch(db);
+      emailIds.forEach((id) => {
+        batch.update(doc(db, EMAILS_COL, id), {
           folder: canonicalFolder,
           deleted: isTrash,
           trashedAt: isTrash ? Date.now() : null
-        };
-      });
-      mutateLocalEmails([], updates);
-
-      try {
-        const batch = writeBatch(db);
-        updatedIds.forEach((id) => {
-          batch.update(doc(db, EMAILS_COL, id), {
-            folder: canonicalFolder,
-            deleted: isTrash,
-            trashedAt: isTrash ? Date.now() : null
-          });
         });
-        await batch.commit();
-      } catch (dbErr: any) {
-        console.warn("[QUOTA] Failed to bulk move emails in Firestore:", dbErr);
-      }
+      });
+      await batch.commit();
+    } catch (dbErr: any) {
+      console.warn("[QUOTA] Failed to bulk move emails in Firestore:", dbErr);
     }
-
-    return { updatedIds, failedIds, partial: failedIds.length > 0, folder: canonicalFolder };
   },
 
-  async restoreEmailFromTrash(emailId: string, mailboxId?: string, targetFolder?: string) {
+  async restoreEmailFromTrash(emailId: string, mailboxId?: string, targetFolder: string = "inbox") {
     const res = await fetch("/api/mail/restore", {
       method: "POST",
       headers: getAuthHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({
-        id: emailId,
-        ...(targetFolder ? { targetFolder } : {}),
-        mailboxId
-      })
+      body: JSON.stringify({ id: emailId, targetFolder, mailboxId })
     });
     const data = await safeParseJson(res);
     if (!res.ok || data?.success === false) {
-      throw new Error(data?.message || data?.error || "Failed to restore email on server");
+      throw new Error(data?.error || data?.message || "Failed to restore email on server");
     }
 
-    const restoredFolder = data?.restoredItems?.[0]?.folder || data?.folder || targetFolder || "inbox";
     removeClientTombstone(emailId);
     removeClientTrashed(emailId);
-    purgeLocalCachesForEmails([emailId], restoredFolder);
+    purgeLocalCachesForEmails([emailId], targetFolder);
 
     mutateLocalEmails([], {
       [emailId]: {
-        folder: restoredFolder,
+        folder: targetFolder,
         deleted: false,
         trashedAt: null,
         restoredAt: Date.now()
@@ -3155,7 +3012,7 @@ export const dbService = {
 
     try {
       await updateDoc(doc(db, EMAILS_COL, emailId), {
-        folder: restoredFolder,
+        folder: targetFolder,
         deleted: false,
         trashedAt: null,
         restoredAt: Date.now()
@@ -3163,79 +3020,51 @@ export const dbService = {
     } catch (dbErr: any) {
       console.warn("[QUOTA] Firestore direct update note:", dbErr);
     }
-
-    return {
-      restoredIds: Array.isArray(data?.restoredIds) ? data.restoredIds : [emailId],
-      restoredItems: Array.isArray(data?.restoredItems) ? data.restoredItems : [{ id: emailId, folder: restoredFolder }],
-      failedIds: Array.isArray(data?.failedIds) ? data.failedIds : [],
-      partial: Boolean(data?.partial),
-      folder: restoredFolder
-    };
   },
 
-  async bulkRestoreEmailsFromTrash(emailIds: string[], mailboxId?: string, targetFolder?: string) {
-    if (emailIds.length === 0) return { restoredIds: [], restoredItems: [], failedIds: [], partial: false };
-
+  async bulkRestoreEmailsFromTrash(emailIds: string[], mailboxId?: string, targetFolder: string = "inbox") {
+    if (emailIds.length === 0) return;
+    
+    // Batch request to server endpoint
     const res = await fetch("/api/mail/restore", {
       method: "POST",
       headers: getAuthHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({
-        ids: emailIds,
-        ...(targetFolder ? { targetFolder } : {}),
-        mailboxId
-      })
+      body: JSON.stringify({ ids: emailIds, targetFolder, mailboxId })
     });
     const result = await safeParseJson(res);
     if (!res.ok || result?.success === false) {
-      throw new Error(result?.message || result?.error || "Failed to restore emails on server");
+      throw new Error(result?.error || result?.message || "Failed to restore emails on server");
     }
 
-    const restoredIds: string[] = Array.isArray(result?.restoredIds) ? result.restoredIds : emailIds;
-    const restoredItems: Array<{ id: string; folder: string }> = Array.isArray(result?.restoredItems)
-      ? result.restoredItems
-      : restoredIds.map(id => ({ id, folder: targetFolder || "inbox" }));
-    const failedIds: Array<{ id: string; reason: string }> = Array.isArray(result?.failedIds) ? result.failedIds : [];
+    removeClientTombstone(emailIds);
+    removeClientTrashed(emailIds);
+    purgeLocalCachesForEmails(emailIds, targetFolder);
 
-    if (restoredIds.length > 0) {
-      removeClientTombstone(restoredIds);
-      removeClientTrashed(restoredIds);
+    const updates: Record<string, any> = {};
+    emailIds.forEach(id => {
+      updates[id] = {
+        folder: targetFolder,
+        deleted: false,
+        trashedAt: null,
+        restoredAt: Date.now()
+      };
+    });
+    mutateLocalEmails([], updates);
 
-      const updates: Record<string, any> = {};
-      const byFolder = new Map<string, string[]>();
-      restoredItems.forEach(item => {
-        const dest = item.folder || targetFolder || "inbox";
-        updates[item.id] = {
-          folder: dest,
+    try {
+      const batch = writeBatch(db);
+      emailIds.forEach((id) => {
+        batch.update(doc(db, EMAILS_COL, id), {
+          folder: targetFolder,
           deleted: false,
           trashedAt: null,
           restoredAt: Date.now()
-        };
-        const arr = byFolder.get(dest) || [];
-        arr.push(item.id);
-        byFolder.set(dest, arr);
-      });
-      byFolder.forEach((idsInFolder, destFolder) => {
-        purgeLocalCachesForEmails(idsInFolder, destFolder);
-      });
-      mutateLocalEmails([], updates);
-
-      try {
-        const batch = writeBatch(db);
-        restoredItems.forEach((item) => {
-          batch.update(doc(db, EMAILS_COL, item.id), {
-            folder: item.folder || targetFolder || "inbox",
-            deleted: false,
-            trashedAt: null,
-            restoredAt: Date.now()
-          });
         });
-        await batch.commit();
-      } catch (dbErr: any) {
-        console.warn("[QUOTA] Failed to bulk restore emails in Firestore:", dbErr);
-      }
+      });
+      await batch.commit();
+    } catch (dbErr: any) {
+      console.warn("[QUOTA] Failed to bulk restore emails in Firestore:", dbErr);
     }
-
-    return { restoredIds, restoredItems, failedIds, partial: failedIds.length > 0 };
   },
 
   async emptyTrash(mailboxId?: string) {
@@ -3246,91 +3075,25 @@ export const dbService = {
     });
     const data = await safeParseJson(res);
     if (!res.ok || data?.success === false) {
-      throw new Error(data?.message || data?.error || "Failed to empty trash on server");
+      throw new Error(data?.error || "Failed to empty trash on server");
     }
-    const deletedIds: string[] = Array.isArray(data?.deletedIds) ? data.deletedIds : [];
+    const deletedIds = data.deletedIds || [];
     if (deletedIds.length > 0) {
       addClientTombstone(deletedIds);
       removeClientTrashed(deletedIds);
       purgeLocalCachesForEmails(deletedIds);
       mutateLocalEmails(deletedIds);
     }
-    if (mailboxId && typeof window !== "undefined" && window.localStorage) {
-      const cleanMb = mailboxId.trim().toLowerCase();
-      for (let i = localStorage.length - 1; i >= 0; i--) {
-        const k = localStorage.key(i);
-        if (k && k.startsWith(`tg_mail_emails_${cleanMb}_trash_`)) {
-          localStorage.setItem(k, JSON.stringify([]));
-        }
-      }
-    }
     return data;
   },
 
   async updateEmailLabels(emailId: string, labels: string[]) {
-    const res = await fetch("/api/mail/labels", {
-      method: "POST",
-      headers: getAuthHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ id: emailId, labels })
-    });
-    const data = await safeParseJson(res);
-    if (!res.ok || data?.success === false) {
-      throw new Error(data?.message || data?.error || "Failed to update email labels");
-    }
-
-    const updatedLabels = Array.isArray(data?.updatedItems?.[0]?.labels) ? data.updatedItems[0].labels : labels;
-    const now = Date.now();
-    mutateLocalEmails([], { [emailId]: { labels: updatedLabels, _userStatusTimestamp: now } });
+    mutateLocalEmails([], { [emailId]: { labels } });
     try {
-      await updateDoc(doc(db, EMAILS_COL, emailId), { labels: updatedLabels });
+      await updateDoc(doc(db, EMAILS_COL, emailId), { labels });
     } catch (dbErr: any) {
       console.warn("[QUOTA] Failed to update labels in Firestore:", dbErr);
     }
-
-    return {
-      updatedIds: Array.isArray(data?.updatedIds) ? data.updatedIds : [emailId],
-      updatedItems: Array.isArray(data?.updatedItems) ? data.updatedItems : [{ id: emailId, labels: updatedLabels }],
-      failedIds: Array.isArray(data?.failedIds) ? data.failedIds : [],
-      partial: Boolean(data?.partial)
-    };
-  },
-
-  async bulkUpdateEmailLabels(
-    emailIds: string[],
-    options: { labels?: string[]; addLabels?: string[]; removeLabels?: string[] }
-  ) {
-    if (emailIds.length === 0) return { updatedIds: [], updatedItems: [], failedIds: [], partial: false };
-    const res = await fetch("/api/mail/labels", {
-      method: "POST",
-      headers: getAuthHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ ids: emailIds, ...options })
-    });
-    const data = await safeParseJson(res);
-    if (!res.ok || data?.success === false) {
-      throw new Error(data?.message || data?.error || "Failed to update labels for selected emails");
-    }
-
-    const updatedIds: string[] = Array.isArray(data?.updatedIds) ? data.updatedIds : [];
-    const updatedItems: Array<{ id: string; labels: string[] }> = Array.isArray(data?.updatedItems) ? data.updatedItems : [];
-    const failedIds: Array<{ id: string; reason: string }> = Array.isArray(data?.failedIds) ? data.failedIds : [];
-    const now = Date.now();
-
-    if (updatedItems.length > 0) {
-      const updates: Record<string, any> = {};
-      updatedItems.forEach(item => {
-        updates[item.id] = { labels: item.labels, _userStatusTimestamp: now };
-      });
-      mutateLocalEmails([], updates);
-      try {
-        const batch = writeBatch(db);
-        updatedItems.forEach(item => batch.update(doc(db, EMAILS_COL, item.id), { labels: item.labels }));
-        await batch.commit();
-      } catch (dbErr: any) {
-        console.warn("[QUOTA] Failed to bulk update labels in Firestore:", dbErr);
-      }
-    }
-
-    return { updatedIds, updatedItems, failedIds, partial: failedIds.length > 0 };
   },
 
   // --- Folders Service ---

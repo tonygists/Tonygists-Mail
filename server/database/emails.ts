@@ -555,10 +555,10 @@ export function isEmailDeletedSqlite(idOrMsgId: string, mailboxId?: string): boo
 
   let query = `
     SELECT 1 FROM deleted_emails 
-    WHERE LOWER(id) = ? 
+    WHERE (LOWER(id) = ? 
        OR LOWER(message_id) = ? 
        OR LOWER(resend_message_id) = ? 
-       OR LOWER(resend_email_id) = ?
+       OR LOWER(resend_email_id) = ?)
   `;
   const params: any[] = [needle, needle, needle, needle];
 
@@ -571,16 +571,22 @@ export function isEmailDeletedSqlite(idOrMsgId: string, mailboxId?: string): boo
   return !!row;
 }
 
-export function unmarkEmailDeletedSqlite(idOrMsgId: string): boolean {
+export function unmarkEmailDeletedSqlite(idOrMsgId: string, mailboxId?: string): boolean {
   if (!idOrMsgId) return false;
   const needle = idOrMsgId.trim().toLowerCase();
-  sqlite.prepare(`
+  let query = `
     DELETE FROM deleted_emails 
-    WHERE LOWER(id) = ? 
+    WHERE (LOWER(id) = ? 
        OR LOWER(message_id) = ? 
        OR LOWER(resend_message_id) = ? 
-       OR LOWER(resend_email_id) = ?
-  `).run(needle, needle, needle, needle);
+       OR LOWER(resend_email_id) = ?)
+  `;
+  const params: any[] = [needle, needle, needle, needle];
+  if (mailboxId) {
+    query += " AND (mailbox_id IS NULL OR mailbox_id = '' OR LOWER(mailbox_id) = ?)";
+    params.push(mailboxId.trim().toLowerCase());
+  }
+  sqlite.prepare(query).run(...params);
   return true;
 }
 

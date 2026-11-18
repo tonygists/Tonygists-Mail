@@ -5692,9 +5692,9 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
       });
     }
 
-    const cleanUserEmail = userEmail.trim().toLowerCase();
-    if (!isUserAuthorizedForMailbox(user, cleanUserEmail)) {
-      console.warn(`[AUTH ERROR] User ${user.email} not authorized to access mailbox ${cleanUserEmail}`);
+    const targetMailbox = String(req.query.mailboxId || req.query.mailbox || userEmail).trim().toLowerCase();
+    if (!isUserAuthorizedForMailbox(user, targetMailbox)) {
+      console.warn(`[AUTH ERROR] User ${user.email} not authorized to access mailbox ${targetMailbox}`);
       return res.status(403).json({
         success: false,
         error: "FORBIDDEN",
@@ -5702,6 +5702,7 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
       });
     }
 
+    const cleanUserEmail = targetMailbox;
     console.log(`[INBOUND LOG] Fetching inbox messages for authenticated user: ${cleanUserEmail}`);
 
     const activeExists = await verifyActiveMailboxExists(cleanUserEmail);
@@ -5841,9 +5842,9 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
       });
     }
 
-    const cleanUserEmail = userEmail.trim().toLowerCase();
-    if (!isUserAuthorizedForMailbox(user, cleanUserEmail)) {
-      console.warn(`[AUTH ERROR] User ${user.email} not authorized to access sent mailbox ${cleanUserEmail}`);
+    const targetMailbox = String(req.query.mailboxId || req.query.mailbox || userEmail).trim().toLowerCase();
+    if (!isUserAuthorizedForMailbox(user, targetMailbox)) {
+      console.warn(`[AUTH ERROR] User ${user.email} not authorized to access sent mailbox ${targetMailbox}`);
       return res.status(403).json({
         success: false,
         error: "FORBIDDEN",
@@ -5851,6 +5852,7 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
       });
     }
 
+    const cleanUserEmail = targetMailbox;
     console.log(`[OUTBOUND LOG] Fetching sent messages for authenticated user: ${cleanUserEmail}`);
 
     const activeExists = await verifyActiveMailboxExists(cleanUserEmail);
@@ -5978,8 +5980,8 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
       });
     }
 
-    const cleanUserEmail = userEmail.trim().toLowerCase();
-    if (!isUserAuthorizedForMailbox(user, cleanUserEmail)) {
+    const targetMailbox = String(req.query.mailboxId || req.query.mailbox || userEmail).trim().toLowerCase();
+    if (!isUserAuthorizedForMailbox(user, targetMailbox)) {
       return res.status(403).json({
         success: false,
         error: "FORBIDDEN",
@@ -5987,6 +5989,7 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
       });
     }
 
+    const cleanUserEmail = targetMailbox;
     const targetFolder = (req.params.folderName || "inbox").trim().toLowerCase();
 
     const activeExists = await verifyActiveMailboxExists(cleanUserEmail);

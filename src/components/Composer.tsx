@@ -115,7 +115,8 @@ export default function Composer({
   const [ziaTone, setZiaTone] = useState<"professional" | "casual" | "persuasive">("professional");
   const [ziaPrompt, setZiaPrompt] = useState("");
   const [showZiaPanel, setShowZiaPanel] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [showColorPicker, setShowColorPicker] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<{ type: "success" | "error" | "info"; text: string } | null>(null);
 
   useEffect(() => {
     if (editorRef.current) {
@@ -440,7 +441,8 @@ export default function Composer({
         {
           inReplyTo: draftData?.inReplyTo,
           references: draftData?.references,
-          threadId: draftData?.threadId
+          threadId: draftData?.threadId,
+          replyTo: fromMailbox
         }
       );
 
@@ -514,7 +516,8 @@ export default function Composer({
         {
           inReplyTo: draftData?.inReplyTo,
           references: draftData?.references,
-          threadId: draftData?.threadId
+          threadId: draftData?.threadId,
+          replyTo: fromMailbox
         }
       );
       setStatusMsg({ type: "success", text: "Draft successfully saved." });
@@ -654,7 +657,9 @@ export default function Composer({
             <div className={`p-2.5 rounded text-xs font-medium flex items-center gap-2 ${
               statusMsg.type === "success" 
                 ? "bg-emerald-50 text-emerald-800 border border-emerald-200" 
-                : "bg-red-50 text-red-700 border border-red-200"
+                : statusMsg.type === "info"
+                  ? "bg-blue-50 text-blue-800 border border-blue-200"
+                  : "bg-red-50 text-red-700 border border-red-200"
             }`}>
               <span>{statusMsg.text}</span>
             </div>
@@ -935,17 +940,33 @@ export default function Composer({
 
               <div className="w-px h-3.5 bg-gray-300 mx-1" />
 
-              <button
-                type="button"
-                onClick={() => {
-                  const color = prompt("Enter a hex color or name (e.g. #ff0000):", "#1e1e2d");
-                  if (color) execEditorCommand("foreColor", color);
-                }}
-                className="p-1 hover:bg-gray-200 rounded text-gray-600 flex items-center gap-0.5 transition-colors"
-                title="Text Color"
-              >
-                <Palette className="w-3.5 h-3.5" />
-              </button>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShowColorPicker(!showColorPicker)}
+                  className="p-1 hover:bg-gray-200 rounded text-gray-600 flex items-center gap-0.5 transition-colors cursor-pointer"
+                  title="Text Color"
+                >
+                  <Palette className="w-3.5 h-3.5" />
+                </button>
+                {showColorPicker && (
+                  <div className="absolute left-0 top-7 bg-white border border-gray-200 shadow-lg rounded-md p-2 z-30 flex items-center gap-1.5">
+                    {["#1e1e2d", "#2563eb", "#059669", "#dc2626", "#d97706", "#7c3aed"].map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        onClick={() => {
+                          execEditorCommand("foreColor", hex);
+                          setShowColorPicker(false);
+                        }}
+                        className="w-4 h-4 rounded-full border border-gray-300 cursor-pointer"
+                        style={{ backgroundColor: hex }}
+                        title={hex}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
 
               <div className="w-px h-3.5 bg-gray-300 mx-1" />
 

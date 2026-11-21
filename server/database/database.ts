@@ -291,7 +291,8 @@ const emailColumns = [
   "ALTER TABLE emails ADD COLUMN bcc_addrs TEXT;",
   "ALTER TABLE emails ADD COLUMN reply_to TEXT;",
   "ALTER TABLE emails ADD COLUMN retry_count INTEGER DEFAULT 0;",
-  "ALTER TABLE emails ADD COLUMN sent_via TEXT;"
+  "ALTER TABLE emails ADD COLUMN sent_via TEXT;",
+  "ALTER TABLE emails ADD COLUMN previous_folder TEXT;"
 ];
 for (const alter of emailColumns) {
   try {

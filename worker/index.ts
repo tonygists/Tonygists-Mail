@@ -26,20 +26,80 @@ export interface Env {
   R2_BUCKET_NAME?: string;
   ALLOWED_MAIL_DOMAINS?: string;
   GEMINI_API_KEY?: string;
+  AI?: any; // Cloudflare Workers AI binding
+  CLOUDFLARE_ACCOUNT_ID?: string;
+  CLOUDFLARE_API_TOKEN?: string;
+  CLOUDFLARE_AI_MODEL?: string;
 }
 
 export async function callGeminiWorker(
   env: Env,
   { userPrompt, systemInstruction }: { userPrompt: string; systemInstruction?: string }
 ): Promise<string> {
+  const cfModel = env.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.1-8b-instruct";
+  const messages: Array<{ role: string; content: string }> = [];
+  if (systemInstruction) {
+    messages.push({ role: "system", content: systemInstruction });
+  }
+  messages.push({ role: "user", content: userPrompt });
+
+  // 1. Primary: Native Cloudflare Workers AI binding (`env.AI`)
+  if (env.AI && typeof env.AI.run === "function") {
+    try {
+      const aiRes: any = await env.AI.run(cfModel, {
+        messages,
+        max_tokens: 1200
+      });
+      const text =
+        aiRes?.response ||
+        aiRes?.choices?.[0]?.message?.content ||
+        (typeof aiRes === "string" ? aiRes : "");
+      if (text && String(text).trim()) {
+        return String(text).trim();
+      }
+    } catch (cfErr: any) {
+      console.warn("[WORKERS AI BINDING WARN]:", cfErr?.message || cfErr);
+    }
+  }
+
+  // 2. Secondary: Cloudflare Workers AI REST API
+  const accountId = env.CLOUDFLARE_ACCOUNT_ID || (typeof process !== "undefined" ? process.env?.CLOUDFLARE_ACCOUNT_ID : "");
+  const cfToken = env.CLOUDFLARE_API_TOKEN || (typeof process !== "undefined" ? process.env?.CLOUDFLARE_API_TOKEN : "");
+  if (accountId && cfToken) {
+    try {
+      const cfEndpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/${cfModel}`;
+      const cfRes = await fetch(cfEndpoint, {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${cfToken}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ messages, max_tokens: 1200 })
+      });
+      const cfData: any = await cfRes.json().catch(() => null);
+      if (cfRes.ok && cfData?.success !== false) {
+        const text =
+          cfData?.result?.response ||
+          cfData?.result?.choices?.[0]?.message?.content ||
+          (typeof cfData?.result === "string" ? cfData.result : "");
+        if (text && String(text).trim()) {
+          return String(text).trim();
+        }
+      }
+    } catch (cfRestErr: any) {
+      console.warn("[WORKERS AI REST WARN]:", cfRestErr?.message || cfRestErr);
+    }
+  }
+
+  // 3. Fallback: Gemini REST API using valid model name
   const apiKey = env.GEMINI_API_KEY || (typeof process !== "undefined" ? process.env?.GEMINI_API_KEY : "");
   if (!apiKey) {
-    const error: any = new Error("GEMINI_API_KEY is not configured in server environment secrets. Please set GEMINI_API_KEY in Cloudflare Worker environment variables or Google AI Studio Secrets.");
+    const error: any = new Error("Cloudflare Workers AI binding ([ai] in wrangler.toml) or API credentials (CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN / GEMINI_API_KEY) are not configured.");
     error.status = 503;
     throw error;
   }
 
-  const model = "gemini-3.8-flash";
+  const model = "gemini-4-hydrogen";
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const bodyPayload: any = {
@@ -76,7 +136,7 @@ export async function callGeminiWorker(
       err.status = 429;
       throw err;
     }
-    throw new Error(errMsg || `Gemini API returned HTTP ${res.status}`);
+    throw new Error(errMsg || `AI API returned HTTP ${res.status}`);
   }
 
   const data: any = await res.json();
@@ -94,7 +154,7 @@ export function jsonResponse(data: any, status = 200, headers: Record<string, st
       "Content-Type": "application/json",
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization, x-session-token, svix-id, svix-timestamp, svix-signature",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization, x-session-token, x-user-email, svix-id, svix-timestamp, svix-signature",
       ...headers
     }
   });
@@ -192,7 +252,60 @@ function extractToken(request: Request): string | null {
 }
 
 async function getAuthenticatedUser(request: Request, env: Env): Promise<any | null> {
-  // 1. Check x-user-email header
+  const token = extractToken(request);
+
+  // 1. Token / Cookie / x-session-token authentication first
+  if (token) {
+    if (token.includes("@")) {
+      const clean = token.trim().toLowerCase();
+      const user = inMemoryEdgeDb.users[clean];
+      if (user) return user;
+      if (env.DB) {
+        try {
+          const uRow = await env.DB.prepare("SELECT * FROM users WHERE LOWER(email) = ? LIMIT 1").bind(clean).first();
+          if (uRow) return uRow;
+        } catch (e) {}
+      }
+      const mb = inMemoryEdgeDb.mailboxes[clean];
+      if (mb) {
+        return { id: mb.ownerId || clean, email: mb.ownerId || clean, mailbox_id: clean, role: "user", status: "active" };
+      }
+    }
+
+    const memSession = inMemoryEdgeDb.sessions[token];
+    if (memSession && memSession.expiresAt > Date.now()) {
+      const user = inMemoryEdgeDb.users[memSession.userEmail] || inMemoryEdgeDb.users[memSession.userId];
+      if (user) return user;
+    }
+
+    if (env.MAIL_KV) {
+      try {
+        const stored = await env.MAIL_KV.get(`session:${token}`);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (parsed && parsed.email) {
+            return inMemoryEdgeDb.users[parsed.email.toLowerCase().trim()] || parsed;
+          }
+        }
+      } catch (e) {}
+    }
+
+    if (env.DB) {
+      try {
+        const sessRow = await env.DB.prepare("SELECT * FROM sessions WHERE id = ? AND expires_at > ? LIMIT 1")
+          .bind(token, Date.now())
+          .first();
+        if (sessRow && sessRow.user_email) {
+          const uRow = await env.DB.prepare("SELECT * FROM users WHERE LOWER(email) = ? LIMIT 1")
+            .bind(String(sessRow.user_email).toLowerCase())
+            .first();
+          if (uRow) return uRow;
+        }
+      } catch (e) {}
+    }
+  }
+
+  // 2. Fallback to x-user-email ONLY if it resolves to an actual registered user or mailbox (never accept query params)
   const xUserEmail = request.headers.get("x-user-email");
   if (xUserEmail && xUserEmail.includes("@")) {
     const clean = xUserEmail.trim().toLowerCase();
@@ -204,43 +317,13 @@ async function getAuthenticatedUser(request: Request, env: Env): Promise<any | n
         if (uRow) return uRow;
       } catch (e) {}
     }
-    return { id: clean, email: clean, mailbox_id: clean, role: clean.includes("admin") || clean.startsWith("tony") ? "super_admin" : "user", status: "active" };
+    const mb = inMemoryEdgeDb.mailboxes[clean];
+    if (mb) {
+      return { id: mb.ownerId || clean, email: mb.ownerId || clean, mailbox_id: clean, role: "user", status: "active" };
+    }
   }
 
-  // 2. Check query params for userEmail or mailboxId
-  try {
-    const url = new URL(request.url);
-    const qEmail = url.searchParams.get("userEmail") || url.searchParams.get("mailboxId") || url.searchParams.get("email");
-    if (qEmail && qEmail.includes("@")) {
-      const clean = qEmail.trim().toLowerCase();
-      const user = inMemoryEdgeDb.users[clean];
-      if (user) return user;
-      if (env.DB) {
-        try {
-          const uRow = await env.DB.prepare("SELECT * FROM users WHERE LOWER(email) = ? LIMIT 1").bind(clean).first();
-          if (uRow) return uRow;
-        } catch (e) {}
-      }
-      return { id: clean, email: clean, mailbox_id: clean, role: clean.includes("admin") || clean.startsWith("tony") ? "super_admin" : "user", status: "active" };
-    }
-  } catch (e) {}
-
-  const token = extractToken(request);
   if (!token) return null;
-
-  // 3. If token is directly an email address
-  if (token.includes("@")) {
-    const clean = token.trim().toLowerCase();
-    const user = inMemoryEdgeDb.users[clean];
-    if (user) return user;
-    if (env.DB) {
-      try {
-        const uRow = await env.DB.prepare("SELECT * FROM users WHERE LOWER(email) = ? LIMIT 1").bind(clean).first();
-        if (uRow) return uRow;
-      } catch (e) {}
-    }
-    return { id: clean, email: clean, mailbox_id: clean, role: clean.includes("admin") || clean.startsWith("tony") ? "super_admin" : "user", status: "active" };
-  }
 
   // 4. Check in-memory active sessions
   const memSession = inMemoryEdgeDb.sessions[token];
@@ -370,12 +453,14 @@ export function formatD1EmailRow(r: any): any {
     starred: Boolean(r.starred === 1 || r.starred === true),
     flagged: Boolean(r.flagged === 1 || r.flagged === true),
     folder: (r.folder || "inbox").toLowerCase(),
+    previousFolder: r.previous_folder || r.previousFolder || undefined,
     ownerId: r.owner_id || r.mailbox_id || "",
     mailboxId: r.mailbox_id || r.owner_id || "",
     attachments: Array.isArray(attachments) ? attachments : [],
     labels: Array.isArray(labels) ? labels : [],
     messageId: r.message_id || r.id,
-    resendMessageId: r.resend_message_id || ""
+    resendMessageId: r.resend_message_id || "",
+    replyTo: r.reply_to || r.replyTo || undefined
   };
 }
 
@@ -1354,6 +1439,23 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   // 3. Mail Management Endpoints (/api/mail/*) — Protected & Isolated
   // --------------------------------------------------------------------------
 
+  // Helper inside fetch handler to find email across D1 and edge memory
+  const resolveEdgeEmail = async (tid: string): Promise<{ existing: any | null; mailbox: string }> => {
+    let existing: any = inMemoryEdgeDb.emails[tid] || Object.values(inMemoryEdgeDb.emails).find(
+      (e: any) => e.id === tid || e.messageId === tid || e.resendMessageId === tid
+    ) || null;
+    if (!existing && env.DB) {
+      try {
+        const row = await env.DB.prepare("SELECT * FROM emails WHERE id = ? OR message_id = ? OR resend_message_id = ? LIMIT 1")
+          .bind(tid, tid, tid)
+          .first();
+        if (row) existing = formatD1EmailRow(row);
+      } catch (e) {}
+    }
+    const mailbox = existing ? String(existing.mailboxId || existing.ownerId || "").trim().toLowerCase() : "";
+    return { existing, mailbox };
+  };
+
   // POST /api/mail/read or /api/mail/mark-read: Update read/unread status (single or bulk)
   if ((path === "/api/mail/read" || path === "/api/mail/mark-read") && (method === "POST" || method === "PUT")) {
     try {
@@ -1374,34 +1476,39 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         return jsonResponse({ success: false, error: "Missing required parameter: id or ids" }, 400);
       }
 
-      // Check authorization and update in-memory edge DB
+      const updatedIds: string[] = [];
+      const failedIds: Array<{ id: string; reason: string; status: number }> = [];
+      const now = Date.now();
+
       for (const id of targetIds) {
-        let existing = inMemoryEdgeDb.emails[id] || Object.values(inMemoryEdgeDb.emails).find(
-          (e: any) => e.id === id || e.messageId === id || e.resendMessageId === id
-        );
-        if (existing) {
-          const mId = (existing.mailboxId || existing.ownerId || "").trim().toLowerCase();
-          if (isUserAuthorizedForMailbox(user, mId)) {
-            existing.read = isRead;
-            existing.isRead = isRead;
-            existing.updatedAt = Date.now();
-          }
+        const { existing, mailbox } = await resolveEdgeEmail(id);
+        if (!existing) {
+          failedIds.push({ id, reason: "Email not found", status: 404 });
+          continue;
         }
+        if (!mailbox || !isUserAuthorizedForMailbox(user, mailbox)) {
+          failedIds.push({ id, reason: "Forbidden: You do not own this email", status: 403 });
+          continue;
+        }
+        if (inMemoryEdgeDb.emails[existing.id || id]) {
+          inMemoryEdgeDb.emails[existing.id || id].read = isRead;
+          inMemoryEdgeDb.emails[existing.id || id].isRead = isRead;
+          inMemoryEdgeDb.emails[existing.id || id].updatedAt = now;
+        }
+        if (env.DB) {
+          try {
+            await env.DB.prepare("UPDATE emails SET read = ?, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?")
+              .bind(readVal, now, id, id, id).run();
+          } catch (e) {}
+        }
+        updatedIds.push(id);
       }
 
-      // Persist to Cloudflare D1
-      if (env.DB && targetIds.length > 0) {
-        try {
-          const placeholders = targetIds.map(() => "?").join(", ");
-          await env.DB.prepare(
-            `UPDATE emails SET read = ?, updated_at = ? WHERE id IN (${placeholders}) OR message_id IN (${placeholders}) OR resend_message_id IN (${placeholders})`
-          ).bind(readVal, Date.now(), ...targetIds, ...targetIds, ...targetIds).run();
-        } catch (e) {
-          console.warn("[D1 READ STATUS ERROR]", e);
-        }
+      if (updatedIds.length === 0 && failedIds.length > 0) {
+        return jsonResponse({ success: false, error: failedIds[0].reason, updatedIds, failedIds, count: 0 }, failedIds.some(f => f.status === 403) ? 403 : 404);
       }
 
-      return jsonResponse({ success: true, count: targetIds.length, read: isRead, ids: targetIds, persisted: true });
+      return jsonResponse({ success: true, partial: failedIds.length > 0, count: updatedIds.length, read: isRead, ids: updatedIds, updatedIds, failedIds, persisted: true });
     } catch (err: any) {
       return jsonResponse({ success: false, error: err.message || "Failed to update read status" }, 500);
     }
@@ -1427,26 +1534,38 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         return jsonResponse({ success: false, error: "Missing required parameter: id or ids" }, 400);
       }
 
+      const updatedIds: string[] = [];
+      const failedIds: Array<{ id: string; reason: string; status: number }> = [];
+      const now = Date.now();
+
       for (const id of targetIds) {
-        let existing = inMemoryEdgeDb.emails[id] || Object.values(inMemoryEdgeDb.emails).find(
-          (e: any) => e.id === id || e.messageId === id || e.resendMessageId === id
-        );
-        if (existing) {
-          existing.starred = isStarred;
-          existing.updatedAt = Date.now();
+        const { existing, mailbox } = await resolveEdgeEmail(id);
+        if (!existing) {
+          failedIds.push({ id, reason: "Email not found", status: 404 });
+          continue;
         }
+        if (!mailbox || !isUserAuthorizedForMailbox(user, mailbox)) {
+          failedIds.push({ id, reason: "Forbidden: You do not own this email", status: 403 });
+          continue;
+        }
+        if (inMemoryEdgeDb.emails[existing.id || id]) {
+          inMemoryEdgeDb.emails[existing.id || id].starred = isStarred;
+          inMemoryEdgeDb.emails[existing.id || id].updatedAt = now;
+        }
+        if (env.DB) {
+          try {
+            await env.DB.prepare("UPDATE emails SET starred = ?, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?")
+              .bind(starVal, now, id, id, id).run();
+          } catch (e) {}
+        }
+        updatedIds.push(id);
       }
 
-      if (env.DB && targetIds.length > 0) {
-        try {
-          const placeholders = targetIds.map(() => "?").join(", ");
-          await env.DB.prepare(
-            `UPDATE emails SET starred = ?, updated_at = ? WHERE id IN (${placeholders}) OR message_id IN (${placeholders}) OR resend_message_id IN (${placeholders})`
-          ).bind(starVal, Date.now(), ...targetIds, ...targetIds, ...targetIds).run();
-        } catch (e) {}
+      if (updatedIds.length === 0 && failedIds.length > 0) {
+        return jsonResponse({ success: false, error: failedIds[0].reason, updatedIds, failedIds, count: 0 }, failedIds.some(f => f.status === 403) ? 403 : 404);
       }
 
-      return jsonResponse({ success: true, count: targetIds.length, starred: isStarred, ids: targetIds, persisted: true });
+      return jsonResponse({ success: true, partial: failedIds.length > 0, count: updatedIds.length, starred: isStarred, ids: updatedIds, updatedIds, failedIds, persisted: true });
     } catch (err: any) {
       return jsonResponse({ success: false, error: err.message || "Failed to toggle star" }, 500);
     }
@@ -1472,32 +1591,120 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         return jsonResponse({ success: false, error: "Missing required parameter: id or ids" }, 400);
       }
 
+      const updatedIds: string[] = [];
+      const failedIds: Array<{ id: string; reason: string; status: number }> = [];
+      const now = Date.now();
+
       for (const id of targetIds) {
-        let existing = inMemoryEdgeDb.emails[id] || Object.values(inMemoryEdgeDb.emails).find(
-          (e: any) => e.id === id || e.messageId === id || e.resendMessageId === id
-        );
-        if (existing) {
-          existing.flagged = isFlagged;
-          existing.updatedAt = Date.now();
+        const { existing, mailbox } = await resolveEdgeEmail(id);
+        if (!existing) {
+          failedIds.push({ id, reason: "Email not found", status: 404 });
+          continue;
         }
+        if (!mailbox || !isUserAuthorizedForMailbox(user, mailbox)) {
+          failedIds.push({ id, reason: "Forbidden: You do not own this email", status: 403 });
+          continue;
+        }
+        if (inMemoryEdgeDb.emails[existing.id || id]) {
+          inMemoryEdgeDb.emails[existing.id || id].flagged = isFlagged;
+          inMemoryEdgeDb.emails[existing.id || id].updatedAt = now;
+        }
+        if (env.DB) {
+          try {
+            await env.DB.prepare("UPDATE emails SET flagged = ?, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?")
+              .bind(flagVal, now, id, id, id).run();
+          } catch (e) {}
+        }
+        updatedIds.push(id);
       }
 
-      if (env.DB && targetIds.length > 0) {
-        try {
-          const placeholders = targetIds.map(() => "?").join(", ");
-          await env.DB.prepare(
-            `UPDATE emails SET flagged = ?, updated_at = ? WHERE id IN (${placeholders}) OR message_id IN (${placeholders}) OR resend_message_id IN (${placeholders})`
-          ).bind(flagVal, Date.now(), ...targetIds, ...targetIds, ...targetIds).run();
-        } catch (e) {}
+      if (updatedIds.length === 0 && failedIds.length > 0) {
+        return jsonResponse({ success: false, error: failedIds[0].reason, updatedIds, failedIds, count: 0 }, failedIds.some(f => f.status === 403) ? 403 : 404);
       }
 
-      return jsonResponse({ success: true, count: targetIds.length, flagged: isFlagged, ids: targetIds, persisted: true });
+      return jsonResponse({ success: true, partial: failedIds.length > 0, count: updatedIds.length, flagged: isFlagged, ids: updatedIds, updatedIds, failedIds, persisted: true });
     } catch (err: any) {
       return jsonResponse({ success: false, error: err.message || "Failed to toggle flag" }, 500);
     }
   }
 
-  // POST /api/mail/move: Move email between folders (inbox, sent, archive, spam, trash, etc.)
+  // POST /api/mail/labels: Add, remove, or set labels (single or bulk)
+  if (path === "/api/mail/labels" && (method === "POST" || method === "PUT")) {
+    try {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) {
+        return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
+      }
+
+      const body: any = await request.json().catch(() => ({}));
+      const targetIds: string[] = Array.isArray(body.ids) && body.ids.length > 0
+        ? body.ids.map((id: any) => String(id).trim()).filter(Boolean)
+        : (body.id || body.emailId ? [String(body.id || body.emailId).trim()] : []);
+
+      if (targetIds.length === 0) {
+        return jsonResponse({ success: false, error: "Missing required parameter: id or ids" }, 400);
+      }
+      if (!Array.isArray(body.labels) && !Array.isArray(body.addLabels) && !Array.isArray(body.removeLabels)) {
+        return jsonResponse({ success: false, error: "Must provide labels, addLabels, or removeLabels" }, 400);
+      }
+
+      const updatedIds: string[] = [];
+      const updatedItems: Array<{ id: string; labels: string[] }> = [];
+      const failedIds: Array<{ id: string; reason: string; status: number }> = [];
+      const now = Date.now();
+
+      for (const id of targetIds) {
+        const { existing, mailbox } = await resolveEdgeEmail(id);
+        if (!existing) {
+          failedIds.push({ id, reason: "Email not found", status: 404 });
+          continue;
+        }
+        if (!mailbox || !isUserAuthorizedForMailbox(user, mailbox)) {
+          failedIds.push({ id, reason: "Forbidden: You do not own this email", status: 403 });
+          continue;
+        }
+
+        const curLabels: string[] = Array.isArray(existing.labels) ? existing.labels.map(String) : [];
+        let nextLabels: string[];
+        if (Array.isArray(body.labels)) {
+          nextLabels = Array.from(new Set(body.labels.map((l: any) => String(l || "").trim()).filter(Boolean)));
+        } else {
+          const nextSet = new Set(curLabels);
+          if (Array.isArray(body.addLabels)) {
+            body.addLabels.forEach((l: any) => { const c = String(l || "").trim(); if (c) nextSet.add(c); });
+          }
+          if (Array.isArray(body.removeLabels)) {
+            const remSet = new Set(body.removeLabels.map((l: any) => String(l || "").trim().toLowerCase()));
+            Array.from(nextSet).forEach(lbl => { if (remSet.has(lbl.toLowerCase())) nextSet.delete(lbl); });
+          }
+          nextLabels = Array.from(nextSet);
+        }
+
+        if (inMemoryEdgeDb.emails[existing.id || id]) {
+          inMemoryEdgeDb.emails[existing.id || id].labels = nextLabels;
+          inMemoryEdgeDb.emails[existing.id || id].updatedAt = now;
+        }
+        if (env.DB) {
+          try {
+            await env.DB.prepare("UPDATE emails SET labels = ?, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?")
+              .bind(JSON.stringify(nextLabels), now, id, id, id).run();
+          } catch (e) {}
+        }
+        updatedIds.push(id);
+        updatedItems.push({ id, labels: nextLabels });
+      }
+
+      if (updatedIds.length === 0 && failedIds.length > 0) {
+        return jsonResponse({ success: false, error: failedIds[0].reason, updatedIds, failedIds, count: 0 }, failedIds.some(f => f.status === 403) ? 403 : 404);
+      }
+
+      return jsonResponse({ success: true, partial: failedIds.length > 0, count: updatedIds.length, ids: updatedIds, updatedIds, updatedItems, failedIds, persisted: true });
+    } catch (err: any) {
+      return jsonResponse({ success: false, error: err.message || "Failed to update labels" }, 500);
+    }
+  }
+
+  // POST /api/mail/move: Move email between folders (inbox, sent, archive, spam, trash, etc., preserving previousFolder)
   if (path === "/api/mail/move") {
     try {
       const user = await getAuthenticatedUser(request, env);
@@ -1522,58 +1729,65 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
 
       const cleanFolder = String(folder).trim().toLowerCase();
       const isTrash = cleanFolder === "trash";
-
-      const updateData: any = {
-        folder: cleanFolder,
-        updatedAt: Date.now()
-      };
-
-      if (isTrash) {
-        updateData.deleted = true;
-        updateData.trashedAt = Date.now();
-      } else {
-        updateData.deleted = false;
-        updateData.trashedAt = null;
-        if (cleanFolder === "inbox") {
-          updateData.restoredAt = Date.now();
-        }
-      }
+      const now = Date.now();
+      const updatedIds: string[] = [];
+      const failedIds: Array<{ id: string; reason: string; status: number }> = [];
 
       for (const targetId of targetIds) {
-        let existing = inMemoryEdgeDb.emails[targetId] || Object.values(inMemoryEdgeDb.emails).find(
-          (e: any) => e.id === targetId || e.messageId === targetId || e.resendMessageId === targetId
-        );
-        if (existing) {
-          const emailMailbox = (existing.mailboxId || existing.ownerId || "").trim().toLowerCase();
-          if (isUserAuthorizedForMailbox(user, emailMailbox)) {
-            Object.assign(existing, updateData);
-          }
+        const { existing, mailbox } = await resolveEdgeEmail(targetId);
+        if (!existing) {
+          failedIds.push({ id: targetId, reason: "Email not found", status: 404 });
+          continue;
+        }
+        if (!mailbox || !isUserAuthorizedForMailbox(user, mailbox)) {
+          failedIds.push({ id: targetId, reason: "Forbidden: You do not own this email", status: 403 });
+          continue;
+        }
+
+        const currentFolder = String(existing.folder || "inbox").trim().toLowerCase();
+        const preservedPreviousFolder = isTrash
+          ? (currentFolder !== "trash" ? currentFolder : (existing.previousFolder || "inbox"))
+          : existing.previousFolder;
+
+        const updateData: any = {
+          folder: cleanFolder,
+          updatedAt: now,
+          ...(isTrash
+            ? { deleted: true, trashedAt: now, previousFolder: preservedPreviousFolder }
+            : { deleted: false, trashedAt: null, ...(cleanFolder === "inbox" ? { restoredAt: now } : {}) })
+        };
+
+        if (inMemoryEdgeDb.emails[existing.id || targetId]) {
+          Object.assign(inMemoryEdgeDb.emails[existing.id || targetId], updateData);
         }
         if (!isTrash) {
           delete inMemoryEdgeDb.deleted_emails[targetId];
         }
-      }
 
-      // 2. Synchronize to Cloudflare D1 if bound
-      if (env.DB && targetIds.length > 0) {
-        try {
-          const placeholders = targetIds.map(() => "?").join(", ");
-          const delVal = isTrash ? 1 : 0;
-          await env.DB.prepare(
-            `UPDATE emails SET folder = ?, deleted = ?, trashed_at = ?, updated_at = ? WHERE id IN (${placeholders}) OR message_id IN (${placeholders}) OR resend_message_id IN (${placeholders})`
-          ).bind(cleanFolder, delVal, updateData.trashedAt, Date.now(), ...targetIds, ...targetIds, ...targetIds).run();
-
-          if (!isTrash) {
+        if (env.DB) {
+          try {
+            const delVal = isTrash ? 1 : 0;
             await env.DB.prepare(
-              `DELETE FROM deleted_emails WHERE id IN (${placeholders}) OR message_id IN (${placeholders}) OR resend_message_id IN (${placeholders})`
-            ).bind(...targetIds, ...targetIds, ...targetIds).run();
+              `UPDATE emails SET folder = ?, deleted = ?, trashed_at = ?, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?`
+            ).bind(cleanFolder, delVal, isTrash ? now : null, now, targetId, targetId, targetId).run();
+
+            if (!isTrash) {
+              await env.DB.prepare(
+                `DELETE FROM deleted_emails WHERE id = ? OR message_id = ? OR resend_message_id = ?`
+              ).bind(targetId, targetId, targetId).run();
+            }
+          } catch (e) {
+            console.warn("[D1 MOVE ERROR]", e);
           }
-        } catch (e) {
-          console.warn("[D1 MOVE ERROR]", e);
         }
+        updatedIds.push(targetId);
       }
 
-      return jsonResponse({ success: true, ids: targetIds, count: targetIds.length, folder: cleanFolder, persisted: true });
+      if (updatedIds.length === 0 && failedIds.length > 0) {
+        return jsonResponse({ success: false, error: failedIds[0].reason, updatedIds, failedIds, count: 0 }, failedIds.some(f => f.status === 403) ? 403 : 404);
+      }
+
+      return jsonResponse({ success: true, partial: failedIds.length > 0, ids: updatedIds, updatedIds, failedIds, count: updatedIds.length, folder: cleanFolder, persisted: true });
     } catch (err: any) {
       return jsonResponse({ success: false, error: err.message || "Failed to move email" }, 500);
     }
@@ -1597,13 +1811,16 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       }
 
       const deletedItems: string[] = [];
+      const failedIds: Array<{ id: string; reason: string; status: number }> = [];
 
       for (const targetId of targetIds) {
-        const existing = inMemoryEdgeDb.emails[targetId] || Object.values(inMemoryEdgeDb.emails).find(
-          (e: any) => e.id === targetId || e.messageId === targetId || e.resendMessageId === targetId
-        ) || {};
-        const emailMailbox = (existing.mailboxId || existing.ownerId || body.mailboxId || "").trim().toLowerCase();
-        if (emailMailbox && !isUserAuthorizedForMailbox(user, emailMailbox)) {
+        const { existing, mailbox: emailMailbox } = await resolveEdgeEmail(targetId);
+        if (!existing) {
+          failedIds.push({ id: targetId, reason: "Email not found", status: 404 });
+          continue;
+        }
+        if (!emailMailbox || !isUserAuthorizedForMailbox(user, emailMailbox)) {
+          failedIds.push({ id: targetId, reason: "Forbidden: You do not own this email", status: 403 });
           continue;
         }
 
@@ -1637,13 +1854,17 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         }
       }
 
-      return jsonResponse({ success: true, count: deletedItems.length, ids: deletedItems, persisted: true, tombstoneCreated: true });
+      if (deletedItems.length === 0 && failedIds.length > 0) {
+        return jsonResponse({ success: false, error: failedIds[0].reason, deletedIds: deletedItems, failedIds, count: 0 }, failedIds.some(f => f.status === 403) ? 403 : 404);
+      }
+
+      return jsonResponse({ success: true, partial: failedIds.length > 0, count: deletedItems.length, ids: deletedItems, deletedIds: deletedItems, failedIds, persisted: true, tombstoneCreated: true });
     } catch (err: any) {
       return jsonResponse({ success: false, error: err.message || "Failed to delete email" }, 500);
     }
   }
 
-  // POST /api/mail/restore: Restores email from trash to inbox (single or bulk)
+  // POST /api/mail/restore: Restores email from trash to original previousFolder or specified folder (single or bulk)
   if (path === "/api/mail/restore") {
     try {
       const user = await getAuthenticatedUser(request, env);
@@ -1652,7 +1873,8 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       }
 
       const body: any = method === "GET" ? Object.fromEntries(url.searchParams) : await request.json().catch(() => ({}));
-      const targetFolder = String(body.targetFolder || url.searchParams.get("targetFolder") || "inbox").trim().toLowerCase();
+      const rawTargetFolder = body.targetFolder || url.searchParams.get("targetFolder") || "";
+      const explicitFolder = rawTargetFolder ? String(rawTargetFolder).trim().toLowerCase() : "";
 
       const targetIds: string[] = Array.isArray(body.ids) && body.ids.length > 0
         ? body.ids.map((id: any) => String(id).trim()).filter(Boolean)
@@ -1662,26 +1884,39 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         return jsonResponse({ success: false, error: "Missing required parameter: id or ids" }, 400);
       }
 
-      const restoredItems: string[] = [];
+      const restoredIds: string[] = [];
+      const restoredItems: Array<{ id: string; folder: string }> = [];
+      const failedIds: Array<{ id: string; reason: string; status: number }> = [];
+      const now = Date.now();
 
       for (const targetId of targetIds) {
-        let existing = inMemoryEdgeDb.emails[targetId] || Object.values(inMemoryEdgeDb.emails).find(
-          (e: any) => e.id === targetId || e.messageId === targetId || e.resendMessageId === targetId
-        );
+        const { existing, mailbox: emailMailbox } = await resolveEdgeEmail(targetId);
+        if (!existing) {
+          failedIds.push({ id: targetId, reason: "Email not found", status: 404 });
+          continue;
+        }
+        if (!emailMailbox || !isUserAuthorizedForMailbox(user, emailMailbox)) {
+          failedIds.push({ id: targetId, reason: "Forbidden: You do not own this email", status: 403 });
+          continue;
+        }
 
-        if (existing) {
-          const emailMailbox = (existing.mailboxId || existing.ownerId || "").trim().toLowerCase();
-          if (!isUserAuthorizedForMailbox(user, emailMailbox)) {
-            continue;
-          }
-          existing.folder = targetFolder;
-          existing.deleted = false;
-          existing.trashedAt = null;
-          existing.restoredAt = Date.now();
+        const prevFolder = existing.previousFolder && String(existing.previousFolder).trim().toLowerCase() !== "trash"
+          ? String(existing.previousFolder).trim().toLowerCase()
+          : "inbox";
+        const restoreDest = (explicitFolder && explicitFolder !== "auto" && explicitFolder !== "trash")
+          ? explicitFolder
+          : prevFolder;
+
+        if (inMemoryEdgeDb.emails[existing.id || targetId]) {
+          inMemoryEdgeDb.emails[existing.id || targetId].folder = restoreDest;
+          inMemoryEdgeDb.emails[existing.id || targetId].deleted = false;
+          inMemoryEdgeDb.emails[existing.id || targetId].trashedAt = null;
+          inMemoryEdgeDb.emails[existing.id || targetId].restoredAt = now;
         }
 
         delete inMemoryEdgeDb.deleted_emails[targetId];
-        restoredItems.push(targetId);
+        restoredIds.push(targetId);
+        restoredItems.push({ id: targetId, folder: restoreDest });
 
         if (env.DB) {
           try {
@@ -1689,13 +1924,27 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
               .bind(targetId, targetId, targetId)
               .run();
             await env.DB.prepare("UPDATE emails SET folder = ?, deleted = 0, trashed_at = NULL, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?")
-              .bind(targetFolder, Date.now(), targetId, targetId, targetId)
+              .bind(restoreDest, now, targetId, targetId, targetId)
               .run();
           } catch (e) {}
         }
       }
 
-      return jsonResponse({ success: true, count: restoredItems.length, ids: restoredItems, folder: targetFolder, persisted: true });
+      if (restoredIds.length === 0 && failedIds.length > 0) {
+        return jsonResponse({ success: false, error: failedIds[0].reason, restoredIds, failedIds, count: 0 }, failedIds.some(f => f.status === 403) ? 403 : 404);
+      }
+
+      return jsonResponse({
+        success: true,
+        partial: failedIds.length > 0,
+        count: restoredIds.length,
+        ids: restoredIds,
+        restoredIds,
+        restoredItems,
+        failedIds,
+        folder: restoredItems[0]?.folder || "inbox",
+        persisted: true
+      });
     } catch (err: any) {
       return jsonResponse({ success: false, error: err.message || "Failed to restore email" }, 500);
     }
@@ -1717,14 +1966,14 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         return jsonResponse({ success: false, error: "Forbidden: You do not have permission to empty trash for this mailbox" }, 403);
       }
 
-      const deletedIds: string[] = [];
+      const deletedSet = new Set<string>();
       for (const [id, email] of Object.entries(inMemoryEdgeDb.emails)) {
         const isTrash = email.folder === "trash" || email.deleted === true || email.deleted === 1 || Boolean(email.trashedAt);
         if (isTrash) {
           const mId = (email.mailboxId || "").toLowerCase().trim();
           const oId = (email.ownerId || "").toLowerCase().trim();
           if (mId === cleanMailboxId || oId === cleanMailboxId) {
-            deletedIds.push(id);
+            deletedSet.add(id);
             inMemoryEdgeDb.deleted_emails[id] = { id, deletedAt: Date.now(), subject: email.subject || "Empty Trash" };
             delete inMemoryEdgeDb.emails[id];
           }
@@ -1733,12 +1982,19 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
 
       if (env.DB) {
         try {
-          await env.DB.prepare("DELETE FROM emails WHERE (mailbox_id = ? OR owner_id = ?) AND (folder = 'trash' OR deleted = 1 OR trashed_at IS NOT NULL)")
+          const rows = await env.DB.prepare("SELECT id FROM emails WHERE (LOWER(mailbox_id) = ? OR LOWER(owner_id) = ?) AND (folder = 'trash' OR deleted = 1 OR trashed_at IS NOT NULL)")
+            .bind(cleanMailboxId, cleanMailboxId)
+            .all();
+          if (rows && Array.isArray(rows.results)) {
+            rows.results.forEach((r: any) => { if (r.id) deletedSet.add(r.id); });
+          }
+          await env.DB.prepare("DELETE FROM emails WHERE (LOWER(mailbox_id) = ? OR LOWER(owner_id) = ?) AND (folder = 'trash' OR deleted = 1 OR trashed_at IS NOT NULL)")
             .bind(cleanMailboxId, cleanMailboxId)
             .run();
         } catch (e) {}
       }
 
+      const deletedIds = Array.from(deletedSet);
       return jsonResponse({ success: true, count: deletedIds.length, deletedIds });
     } catch (err: any) {
       return jsonResponse({ success: false, error: err.message || "Failed to empty trash" }, 500);
@@ -1841,16 +2097,8 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       const mbList = Array.from(targetMailboxes);
       const placeholders = mbList.map(() => "?").join(", ");
 
-      // Auto-sync from Resend Receiving API if viewing inbox and not synced in the last 60s (Non-blocking background execution)
-      if (folderName === "inbox" && (Date.now() - lastInboundSyncTimestamp > 60000)) {
-        lastInboundSyncTimestamp = Date.now();
-        const syncPromise = syncInboundReceivingEmails(env).catch(syncErr => {
-          console.warn("[BACKGROUND INBOUND SYNC WARN]", syncErr);
-        });
-        if (ctx && typeof ctx.waitUntil === "function") {
-          ctx.waitUntil(syncPromise);
-        }
-      }
+      // Automatic Resend API polling removed from folder reads to minimize Resend API usage.
+      // Inbound arrival uses webhook ingestion + manual recovery sync (/api/mail/sync-receiving).
 
       // 1. Authoritative query from Cloudflare D1
       if (env.DB) {
@@ -2132,10 +2380,12 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       // 3. Save sent copy to sender's Sent folder ONLY (Strict isolation)
       const sentDocId = `sent-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
       const senderMailbox = fromEmailClean;
+      const effectiveReplyTo = (body.replyTo || fromEmailClean).trim();
       const sentEmail: any = {
         id: sentDocId,
         from: fromAddress,
         fromName: body.fromName || fromAddress.split("<")[0].trim(),
+        replyTo: effectiveReplyTo,
         to: toList.join(", "),
         ...(ccList.length > 0 ? { cc: ccList.join(", ") } : {}),
         ...(bccList.length > 0 ? { bcc: bccList.join(", ") } : {}),
@@ -2150,6 +2400,8 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         mailboxId: senderMailbox,
         resendMessageId: resendId,
         messageId: resendId,
+        inReplyTo: body.inReplyTo || undefined,
+        references: body.references || undefined,
         attachments: body.attachments || []
       };
 
@@ -2204,6 +2456,7 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           id: inboxDocId,
           from: fromAddress,
           fromName: body.fromName || fromAddress.split("<")[0].trim(),
+          replyTo: effectiveReplyTo,
           to: toList.join(", "),
           ...(ccList.length > 0 ? { cc: ccList.join(", ") } : {}),
           subject,
@@ -2217,6 +2470,8 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           mailboxId: recipient,
           resendMessageId: resendId,
           messageId: resendId,
+          inReplyTo: body.inReplyTo || undefined,
+          references: body.references || undefined,
           attachments: body.attachments || []
         };
         inMemoryEdgeDb.emails[inboxDocId] = inboxEmail;
@@ -2254,20 +2509,19 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   }
 
   // --------------------------------------------------------------------------
-  // 4b. Tonygists AI Endpoints (/api/gemini/*) — Zia Summary & Smart Reply Composer
+  // 4b. Tonygists AI Endpoints (/api/gemini/* & /api/ai/*) via Cloudflare Workers AI
   // --------------------------------------------------------------------------
 
-  // POST /api/gemini/zia-summary: Executive Summary generation via Gemini AI
-  if (path === "/api/gemini/zia-summary" && method === "POST") {
+  // POST /api/gemini/zia-summary or /api/ai/summarize
+  if ((path === "/api/gemini/zia-summary" || path === "/api/ai/summarize") && method === "POST") {
     try {
-      const user = await getAuthenticatedUser(request, env).catch(() => null);
       const body: any = await request.json().catch(() => ({}));
       const emailBody = (body.emailBody || body.body || body.text || "").toString().trim();
       const subject = (body.subject || "(No Subject)").toString().trim();
       const sender = (body.sender || body.from || "Unknown").toString().trim();
 
       if (!emailBody) {
-        return jsonResponse({ error: "Email body content is required for summary" }, 400);
+        return jsonResponse({ success: false, error: "Email body content is required for summary" }, 400);
       }
 
       const systemInstruction = "You are Tonygists AI, the executive AI assistant for Tonygists Mail. Provide an authoritative, structured, and action-oriented summary of the email with clear bullet points. Highlight the main objective, essential facts, action items, and deadlines.";
@@ -2282,19 +2536,19 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         success: true,
         summary: summaryText,
         subject,
+        provider: env.AI ? "cloudflare-workers-ai" : "ai-fallback",
         timestamp: Date.now()
       });
     } catch (err: any) {
-      console.error("[GEMINI WORKER ERROR] zia-summary:", err);
+      console.error("[TONYGISTS AI WORKER ERROR] zia-summary:", err);
       const status = err.status === 429 ? 429 : (err.status === 503 ? 503 : 500);
-      return jsonResponse({ error: err.message || "Failed to generate email summary with Tonygists AI" }, status);
+      return jsonResponse({ success: false, error: err.message || "Failed to generate email summary with Tonygists AI" }, status);
     }
   }
 
-  // POST /api/gemini/zia-compose: Smart Reply Composer via Gemini AI
-  if (path === "/api/gemini/zia-compose" && method === "POST") {
+  // POST /api/gemini/zia-compose, /api/ai/compose, /api/ai/draft
+  if ((path === "/api/gemini/zia-compose" || path === "/api/ai/compose" || path === "/api/ai/draft") && method === "POST") {
     try {
-      const user = await getAuthenticatedUser(request, env).catch(() => null);
       const body: any = await request.json().catch(() => ({}));
       const { action = "generate", text = "", prompt = "", tone = "professional", context = {}, emailBody = "" } = body;
 
@@ -2321,7 +2575,7 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       } else if (action === "changeTone") {
         userPrompt = `Rewrite this email draft to have a distinct ${tone || "professional"} tone:\n\n"""\n${text}\n"""\n\nReturn ONLY the rewritten email text.`;
       } else {
-        return jsonResponse({ error: "Invalid Zia action specified." }, 400);
+        return jsonResponse({ success: false, error: "Invalid Tonygists AI action specified." }, 400);
       }
 
       const generatedText = await callGeminiWorker(env, {
@@ -2332,26 +2586,27 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       return jsonResponse({
         success: true,
         text: generatedText,
-        action
+        action,
+        provider: env.AI ? "cloudflare-workers-ai" : "ai-fallback"
       });
     } catch (err: any) {
-      console.error("[GEMINI WORKER ERROR] zia-compose:", err);
+      console.error("[TONYGISTS AI WORKER ERROR] zia-compose:", err);
       const status = err.status === 429 ? 429 : (err.status === 503 ? 503 : 500);
-      return jsonResponse({ error: err.message || "Failed to generate draft with Tonygists AI" }, status);
+      return jsonResponse({ success: false, error: err.message || "Failed to generate draft with Tonygists AI" }, status);
     }
   }
 
-  // POST /api/gemini/ai-reply: Simulated contact auto-reply generator
-  if (path === "/api/gemini/ai-reply" && method === "POST") {
+  // POST /api/gemini/ai-reply or /api/ai/reply
+  if ((path === "/api/gemini/ai-reply" || path === "/api/ai/reply") && method === "POST") {
     try {
       const body: any = await request.json().catch(() => ({}));
       const { sender, recipient, subject, body: emailContent } = body;
       if (!emailContent) {
-        return jsonResponse({ error: "Email body is required to draft a response" }, 400);
+        return jsonResponse({ success: false, error: "Email body is required to draft a response" }, 400);
       }
 
-      const systemInstruction = `You are a simulated contact named "${sender || "Client"}". You are receiving an email from "${recipient || "Tony"}". Respond naturally, contextually, and creatively to their email. Maintain consistency with the subject "${subject || "(No Subject)"}".`;
-      const userPrompt = `Write a realistic, standard-length reply email to the message below. Since you are replying as "${sender}" to "${recipient}", make sure your tone is appropriate.\n\nOriginal Email Subject: ${subject}\nOriginal Email Content:\n"""\n${emailContent}\n"""\n\nReturn the reply body text. Start directly with the greeting.`;
+      const systemInstruction = `You are replying as "${sender || "Client"}" to "${recipient || "User"}". Respond naturally, contextually, and professionally. Maintain consistency with the subject "${subject || "(No Subject)"}".`;
+      const userPrompt = `Write a realistic, standard-length reply email to the message below.\n\nOriginal Email Subject: ${subject}\nOriginal Email Content:\n"""\n${emailContent}\n"""\n\nReturn the reply body text. Start directly with the greeting.`;
 
       const replyText = await callGeminiWorker(env, {
         userPrompt,
@@ -2360,12 +2615,13 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
 
       return jsonResponse({
         success: true,
-        replyText: replyText || "Auto-response could not be created."
+        replyText: replyText || "Auto-response could not be created.",
+        provider: env.AI ? "cloudflare-workers-ai" : "ai-fallback"
       });
     } catch (err: any) {
-      console.error("[GEMINI WORKER ERROR] ai-reply:", err);
+      console.error("[TONYGISTS AI WORKER ERROR] ai-reply:", err);
       const status = err.status === 429 ? 429 : (err.status === 503 ? 503 : 500);
-      return jsonResponse({ error: err.message || "Failed to generate auto-reply" }, status);
+      return jsonResponse({ success: false, error: err.message || "Failed to generate auto-reply" }, status);
     }
   }
 

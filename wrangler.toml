@@ -32,4 +32,7 @@ id = "tonygists-mail-kv"
 [observability]
 enabled = true
 
+# Cloudflare Workers AI binding for Tonygists AI assistant
+[ai]
+binding = "AI"
 

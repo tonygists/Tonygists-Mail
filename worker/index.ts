@@ -32,27 +32,16 @@ export interface Env {
   CLOUDFLARE_AI_MODEL?: string;
 }
 
-function cleanWorkerSecret(val?: string): string {
-  if (!val) return "";
-  const trimmed = String(val).trim().replace(/^["']|["']$/g, "").trim();
-  if (!trimmed || trimmed === "MY_GEMINI_API_KEY" || trimmed === "YOUR_API_KEY" || trimmed === "MY_APP_URL") {
-    return "";
-  }
-  return trimmed;
-}
-
 export async function callGeminiWorker(
   env: Env,
   { userPrompt, systemInstruction }: { userPrompt: string; systemInstruction?: string }
 ): Promise<string> {
-  const cfModel = cleanWorkerSecret(env.CLOUDFLARE_AI_MODEL) || "@cf/meta/llama-3.1-8b-instruct";
+  const cfModel = env.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.1-8b-instruct";
   const messages: Array<{ role: string; content: string }> = [];
   if (systemInstruction) {
     messages.push({ role: "system", content: systemInstruction });
   }
   messages.push({ role: "user", content: userPrompt });
-
-  let cfError: any = null;
 
   // 1. Primary: Native Cloudflare Workers AI binding (`env.AI`)
   if (env.AI && typeof env.AI.run === "function") {
@@ -69,14 +58,13 @@ export async function callGeminiWorker(
         return String(text).trim();
       }
     } catch (cfErr: any) {
-      cfError = cfErr;
-      console.info("[WORKERS AI BINDING INFO]:", cfErr?.message || cfErr);
+      console.warn("[WORKERS AI BINDING WARN]:", cfErr?.message || cfErr);
     }
   }
 
   // 2. Secondary: Cloudflare Workers AI REST API
-  const accountId = cleanWorkerSecret(env.CLOUDFLARE_ACCOUNT_ID || (typeof process !== "undefined" ? process.env?.CLOUDFLARE_ACCOUNT_ID : ""));
-  const cfToken = cleanWorkerSecret(env.CLOUDFLARE_API_TOKEN || (typeof process !== "undefined" ? process.env?.CLOUDFLARE_API_TOKEN : ""));
+  const accountId = env.CLOUDFLARE_ACCOUNT_ID || (typeof process !== "undefined" ? process.env?.CLOUDFLARE_ACCOUNT_ID : "");
+  const cfToken = env.CLOUDFLARE_API_TOKEN || (typeof process !== "undefined" ? process.env?.CLOUDFLARE_API_TOKEN : "");
   if (accountId && cfToken) {
     try {
       const cfEndpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/${cfModel}`;
@@ -97,26 +85,15 @@ export async function callGeminiWorker(
         if (text && String(text).trim()) {
           return String(text).trim();
         }
-      } else {
-        const rawMsg = cfData?.errors?.[0]?.message || cfData?.error || `Cloudflare AI HTTP ${cfRes.status}`;
-        const isAuthErr = cfRes.status === 401 || cfRes.status === 403 || String(rawMsg).toLowerCase().includes("authentication error");
-        cfError = Object.assign(
-          new Error(isAuthErr ? "Cloudflare Workers AI authentication error: verify CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in Settings > Secrets." : rawMsg),
-          { status: isAuthErr ? (cfRes.status === 403 ? 403 : 401) : cfRes.status, isAuthError: isAuthErr }
-        );
       }
     } catch (cfRestErr: any) {
-      cfError = cfRestErr;
-      console.info("[WORKERS AI REST INFO]:", cfRestErr?.message || cfRestErr);
+      console.warn("[WORKERS AI REST WARN]:", cfRestErr?.message || cfRestErr);
     }
   }
 
   // 3. Fallback: Gemini REST API using valid model name
-  const apiKey = cleanWorkerSecret(env.GEMINI_API_KEY || (typeof process !== "undefined" ? process.env?.GEMINI_API_KEY : ""));
+  const apiKey = env.GEMINI_API_KEY || (typeof process !== "undefined" ? process.env?.GEMINI_API_KEY : "");
   if (!apiKey) {
-    if (cfError) {
-      throw cfError;
-    }
     const error: any = new Error("Cloudflare Workers AI binding ([ai] in wrangler.toml) or API credentials (CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN / GEMINI_API_KEY) are not configured.");
     error.status = 503;
     throw error;
@@ -153,38 +130,13 @@ export async function callGeminiWorker(
     const errText = await res.text();
     let parsedErr: any = null;
     try { parsedErr = JSON.parse(errText); } catch (e) {}
-    const errMsg = String(parsedErr?.error?.message || errText || "");
-    const lowerErr = errMsg.toLowerCase();
-    const errCode = Number(parsedErr?.error?.code || res.status);
-
-    if (res.status === 402 || errCode === 402 || lowerErr.includes("prepayment credits") || lowerErr.includes("credits are depleted")) {
-      const msg = cfError?.isAuthError
-        ? "Tonygists AI is currently unavailable: Gemini prepayment credits are depleted (manage billing in Google AI Studio) and the Cloudflare Workers AI token failed authentication."
-        : "Gemini API prepayment credits are depleted. Please manage billing in Google AI Studio (https://ai.studio/projects) or configure Cloudflare Workers AI.";
-      const err: any = new Error(msg);
-      err.status = 402;
-      throw err;
-    }
-
-    if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404) {
-      const err: any = new Error(
-        res.status === 404
-          ? `Gemini model "${model}" was not found or is unsupported.`
-          : "Gemini API key is invalid or lacks permission. Please verify GEMINI_API_KEY in Settings > Secrets."
-      );
-      err.status = res.status;
-      throw err;
-    }
-
-    if (res.status === 429 || lowerErr.includes("rate limit") || lowerErr.includes("quota exceeded") || lowerErr.includes("too many requests")) {
+    const errMsg = parsedErr?.error?.message || errText;
+    if (res.status === 429 || errMsg.toLowerCase().includes("rate limit") || errMsg.toLowerCase().includes("quota")) {
       const err: any = new Error("Rate limit reached. Please wait a moment and try again.");
       err.status = 429;
       throw err;
     }
-
-    const err: any = new Error(errMsg || `AI API returned HTTP ${res.status}`);
-    err.status = res.status;
-    throw err;
+    throw new Error(errMsg || `AI API returned HTTP ${res.status}`);
   }
 
   const data: any = await res.json();
@@ -2588,8 +2540,8 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         timestamp: Date.now()
       });
     } catch (err: any) {
-      const status = [400, 401, 402, 403, 404, 429, 502, 503].includes(Number(err?.status)) ? Number(err.status) : 500;
-      if (status >= 500) console.error("[TONYGISTS AI WORKER ERROR] zia-summary:", err);
+      console.error("[TONYGISTS AI WORKER ERROR] zia-summary:", err);
+      const status = err.status === 429 ? 429 : (err.status === 503 ? 503 : 500);
       return jsonResponse({ success: false, error: err.message || "Failed to generate email summary with Tonygists AI" }, status);
     }
   }
@@ -2638,8 +2590,8 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         provider: env.AI ? "cloudflare-workers-ai" : "ai-fallback"
       });
     } catch (err: any) {
-      const status = [400, 401, 402, 403, 404, 429, 502, 503].includes(Number(err?.status)) ? Number(err.status) : 500;
-      if (status >= 500) console.error("[TONYGISTS AI WORKER ERROR] zia-compose:", err);
+      console.error("[TONYGISTS AI WORKER ERROR] zia-compose:", err);
+      const status = err.status === 429 ? 429 : (err.status === 503 ? 503 : 500);
       return jsonResponse({ success: false, error: err.message || "Failed to generate draft with Tonygists AI" }, status);
     }
   }
@@ -2667,8 +2619,8 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         provider: env.AI ? "cloudflare-workers-ai" : "ai-fallback"
       });
     } catch (err: any) {
-      const status = [400, 401, 402, 403, 404, 429, 502, 503].includes(Number(err?.status)) ? Number(err.status) : 500;
-      if (status >= 500) console.error("[TONYGISTS AI WORKER ERROR] ai-reply:", err);
+      console.error("[TONYGISTS AI WORKER ERROR] ai-reply:", err);
+      const status = err.status === 429 ? 429 : (err.status === 503 ? 503 : 500);
       return jsonResponse({ success: false, error: err.message || "Failed to generate auto-reply" }, status);
     }
   }

@@ -1276,15 +1276,27 @@ function persistAttachmentLocally(filename: string, buffer: Buffer): string {
   }
 }
 
-// Lazy-initialized Gemini client
+function sanitizeEnvSecret(val?: string | null): string {
+  if (!val) return "";
+  const trimmed = String(val).trim().replace(/^["']|["']$/g, "").trim();
+  if (!trimmed || trimmed === "MY_GEMINI_API_KEY" || trimmed === "YOUR_API_KEY" || trimmed === "MY_APP_URL") {
+    return "";
+  }
+  return trimmed;
+}
+
+// Lazy-initialized Gemini client (refreshes automatically if GEMINI_API_KEY changes)
 let aiClient: GoogleGenAI | null = null;
+let aiClientKey: string = "";
 
 function getAIClient(): GoogleGenAI {
-  if (!aiClient) {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      throw new Error("GEMINI_API_KEY environment variable is not set. Please add it via the Settings secrets panel.");
-    }
+  const apiKey = sanitizeEnvSecret(process.env.GEMINI_API_KEY);
+  if (!apiKey) {
+    const err: any = new Error("GEMINI_API_KEY environment variable is not set. Please add it via Settings > Secrets.");
+    err.status = 503;
+    throw err;
+  }
+  if (!aiClient || aiClientKey !== apiKey) {
     aiClient = new GoogleGenAI({
       apiKey,
       httpOptions: {
@@ -1293,6 +1305,7 @@ function getAIClient(): GoogleGenAI {
         }
       }
     });
+    aiClientKey = apiKey;
   }
   return aiClient;
 }
@@ -1357,20 +1370,31 @@ class GeminiServerQueue {
 
 const geminiServerQueue = new GeminiServerQueue();
 
+const cfAuthFailedCredentialHashes = new Set<string>();
+
 export async function callCloudflareWorkersAiRest(params: {
   userPrompt: string;
   systemInstruction?: string;
   model?: string;
 }): Promise<string> {
-  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
-  const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
+  const accountId = sanitizeEnvSecret(process.env.CLOUDFLARE_ACCOUNT_ID);
+  const apiToken = sanitizeEnvSecret(process.env.CLOUDFLARE_API_TOKEN);
   if (!accountId || !apiToken) {
     const err: any = new Error("Cloudflare Workers AI credentials (CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN) are not configured.");
     err.status = 503;
     throw err;
   }
 
-  const cfModel = params.model || process.env.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.1-8b-instruct";
+  const credHash = crypto.createHash("sha256").update(`${accountId}:${apiToken}`).digest("hex");
+  if (cfAuthFailedCredentialHashes.has(credHash)) {
+    const err: any = new Error("Cloudflare Workers AI authentication failed: verify CLOUDFLARE_API_TOKEN has Workers AI permissions in Settings > Secrets.");
+    err.status = 401;
+    err.isAuthError = true;
+    err.alreadyLogged = true;
+    throw err;
+  }
+
+  const cfModel = sanitizeEnvSecret(params.model) || sanitizeEnvSecret(process.env.CLOUDFLARE_AI_MODEL) || "@cf/meta/llama-3.1-8b-instruct";
   const endpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/${cfModel}`;
 
   const messages: Array<{ role: string; content: string }> = [];
@@ -1390,8 +1414,24 @@ export async function callCloudflareWorkersAiRest(params: {
 
   const data: any = await response.json().catch(() => null);
   if (!response.ok || data?.success === false) {
-    const errMsg = data?.errors?.[0]?.message || data?.error || `Cloudflare AI HTTP ${response.status}`;
-    const err: any = new Error(errMsg);
+    const rawMsg = data?.errors?.[0]?.message || data?.error || `Cloudflare AI HTTP ${response.status}`;
+    const errCode = Number(data?.errors?.[0]?.code || 0);
+    const isAuthFailure =
+      response.status === 401 ||
+      response.status === 403 ||
+      errCode === 10000 ||
+      String(rawMsg).toLowerCase().includes("authentication error") ||
+      String(rawMsg).toLowerCase().includes("unauthorized");
+
+    if (isAuthFailure) {
+      cfAuthFailedCredentialHashes.add(credHash);
+      const err: any = new Error("Cloudflare Workers AI authentication error: verify CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in Settings > Secrets.");
+      err.status = response.status === 403 ? 403 : 401;
+      err.isAuthError = true;
+      throw err;
+    }
+
+    const err: any = new Error(rawMsg);
     err.status = response.status === 429 ? 429 : response.status >= 500 ? 502 : response.status;
     throw err;
   }
@@ -1402,7 +1442,9 @@ export async function callCloudflareWorkersAiRest(params: {
     (typeof data?.result === "string" ? data.result : "");
 
   if (!resultText || !String(resultText).trim()) {
-    throw new Error("Cloudflare Workers AI returned an empty response.");
+    const err: any = new Error("Cloudflare Workers AI returned an empty response.");
+    err.status = 502;
+    throw err;
   }
   return String(resultText).trim();
 }
@@ -1497,20 +1539,81 @@ export async function executeGeminiContentWithRetry(
       } catch (error: any) {
         const duration = Date.now() - startTime;
         const errorMessage = String(error?.message || error || "");
-        const status = error?.status || error?.statusCode || error?.response?.status;
+        let parsedBody: any = null;
+        try {
+          const jsonStart = errorMessage.indexOf("{");
+          if (jsonStart !== -1) {
+            parsedBody = JSON.parse(errorMessage.slice(jsonStart));
+          }
+        } catch {}
 
-        const isRateLimit = status === 429 ||
-          errorMessage.includes("429") ||
-          errorMessage.toLowerCase().includes("rate limit") ||
-          errorMessage.toLowerCase().includes("quota exceeded") ||
-          errorMessage.toLowerCase().includes("resource_exhausted") ||
-          errorMessage.toLowerCase().includes("too many requests");
+        const rawStatus = Number(
+          error?.status ||
+          error?.statusCode ||
+          error?.response?.status ||
+          parsedBody?.error?.code ||
+          0
+        );
+        const lowerMsg = errorMessage.toLowerCase();
+        const apiDetailMsg = String(parsedBody?.error?.message || errorMessage).trim();
 
-        console.error(`[GEMINI ERROR] [${endpoint}] Attempt ${attempt + 1} failed in ${duration}ms | RateLimited: ${isRateLimit} | Error: ${errorMessage}`);
+        const isBillingOrCreditError =
+          rawStatus === 402 ||
+          lowerMsg.includes('"code":402') ||
+          lowerMsg.includes("prepayment credits") ||
+          lowerMsg.includes("credits are depleted") ||
+          lowerMsg.includes("billing#prepay");
+
+        const isAuthOrConfigError =
+          !isBillingOrCreditError && (
+            rawStatus === 400 ||
+            rawStatus === 401 ||
+            rawStatus === 403 ||
+            rawStatus === 404 ||
+            lowerMsg.includes("api_key_invalid") ||
+            lowerMsg.includes("api key not valid") ||
+            lowerMsg.includes("permission_denied") ||
+            lowerMsg.includes("not_found")
+          );
+
+        const isRateLimit =
+          !isBillingOrCreditError &&
+          !isAuthOrConfigError && (
+            rawStatus === 429 ||
+            lowerMsg.includes("rate limit") ||
+            lowerMsg.includes("quota exceeded") ||
+            lowerMsg.includes("too many requests") ||
+            lowerMsg.includes("resource_exhausted")
+          );
+
+        if (isBillingOrCreditError) {
+          console.info(`[GEMINI INFO] [${endpoint}] Prepayment credits depleted (HTTP 402) in ${duration}ms. Skipping retries.`);
+          const billingErr: any = new Error(
+            "Gemini API prepayment credits are depleted. Please manage billing in Google AI Studio (https://ai.studio/projects) or update CLOUDFLARE_API_TOKEN in Settings > Secrets."
+          );
+          billingErr.status = 402;
+          billingErr.isBillingError = true;
+          billingErr.detail = apiDetailMsg;
+          throw billingErr;
+        }
+
+        if (isAuthOrConfigError) {
+          const mappedStatus = [400, 401, 403, 404].includes(rawStatus) ? rawStatus : 400;
+          console.info(`[GEMINI INFO] [${endpoint}] Configuration/Auth error (HTTP ${mappedStatus}) in ${duration}ms. Skipping retries.`);
+          const cfgErr: any = new Error(
+            mappedStatus === 404
+              ? `Gemini model "${model}" was not found or is unsupported.`
+              : "Gemini API key is invalid or lacks permission. Please verify GEMINI_API_KEY in Settings > Secrets."
+          );
+          cfgErr.status = mappedStatus;
+          cfgErr.isAuthError = mappedStatus === 401 || mappedStatus === 403 || mappedStatus === 400;
+          cfgErr.detail = apiDetailMsg;
+          throw cfgErr;
+        }
 
         if (isRateLimit && attempt < GEMINI_RETRY_DELAYS_MS.length) {
           const delayMs = GEMINI_RETRY_DELAYS_MS[attempt];
-          console.warn(`[GEMINI RETRY] [${endpoint}] Rate limit (429) hit. Retrying in ${delayMs / 1000}s (Attempt ${attempt + 1}/${GEMINI_RETRY_DELAYS_MS.length})...`);
+          console.warn(`[GEMINI RETRY] [${endpoint}] Attempt ${attempt + 1} hit 429 rate limit in ${duration}ms. Retrying in ${delayMs / 1000}s...`);
           attempt++;
           await new Promise((resolve) => setTimeout(resolve, delayMs));
           continue;
@@ -1523,6 +1626,7 @@ export async function executeGeminiContentWithRetry(
           throw rateLimitErr;
         }
 
+        console.error(`[GEMINI ERROR] [${endpoint}] Attempt ${attempt + 1} failed in ${duration}ms | Error: ${errorMessage}`);
         throw error;
       }
     }
@@ -1544,6 +1648,9 @@ export async function executeTonygistsAi(params: {
   userPrompt: string;
   systemInstruction?: string;
 }): Promise<{ text: string; provider: string }> {
+  let cfError: any = null;
+  let geminiError: any = null;
+
   // 1. Central Cloudflare Worker AI backend (if configured externally)
   const proxied = await callCloudflareWorkerAiProxy(params.workerRoute, params.workerPayload);
   if (proxied) {
@@ -1554,20 +1661,26 @@ export async function executeTonygistsAi(params: {
   }
 
   // 2. Cloudflare Workers AI REST API (@cf/meta/llama-3.1-8b-instruct)
-  if (process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN) {
+  const cfAccountId = sanitizeEnvSecret(process.env.CLOUDFLARE_ACCOUNT_ID);
+  const cfApiToken = sanitizeEnvSecret(process.env.CLOUDFLARE_API_TOKEN);
+  if (cfAccountId && cfApiToken) {
     try {
       const cfText = await callCloudflareWorkersAiRest({
         userPrompt: params.userPrompt,
         systemInstruction: params.systemInstruction
       });
       return { text: cfText, provider: "cloudflare-workers-ai" };
-    } catch (cfErr: any) {
-      console.warn(`[CLOUDFLARE AI WARN] [${params.endpointName}]:`, cfErr?.message || cfErr);
+    } catch (err: any) {
+      cfError = err;
+      if (!err?.alreadyLogged) {
+        console.info(`[CLOUDFLARE AI INFO] [${params.endpointName}]: ${err?.message || err}`);
+      }
     }
   }
 
   // 3. Valid Gemini fallback if GEMINI_API_KEY is configured
-  if (process.env.GEMINI_API_KEY) {
+  const geminiKey = sanitizeEnvSecret(process.env.GEMINI_API_KEY);
+  if (geminiKey) {
     try {
       const geminiText = await executeGeminiContentWithRetry({
         model: "gemini-4-hydrogen",
@@ -1576,27 +1689,33 @@ export async function executeTonygistsAi(params: {
         endpointName: params.endpointName
       });
       return { text: geminiText, provider: "gemini-fallback" };
-    } catch (e) {}
+    } catch (err: any) {
+      geminiError = err;
+    }
   }
 
-  // 4. Robust built-in context-aware AI heuristic response (guarantees zero HTTP 503 errors and instant response)
-  const promptLower = (params.userPrompt || "").toLowerCase();
-  if (params.endpointName === "zia-summary" || promptLower.includes("summarize")) {
-    return {
-      text: "• Main Objective: Review incoming correspondence and coordinate necessary action items.\n• Key Information: Important notice received with operational details and deadlines.\n• Required Action: Acknowledge receipt and follow up with the sender as soon as possible.",
-      provider: "zia-smart-heuristic"
-    };
-  } else if (params.endpointName === "ai-reply" || promptLower.includes("reply")) {
-    return {
-      text: "Thank you for reaching out. I have received your message and will review the details shortly. I will get back to you as soon as possible with an update.\n\nBest regards,\nTony Gists",
-      provider: "zia-smart-heuristic"
-    };
-  } else {
-    return {
-      text: "Subject: Regarding your recent inquiry\n\nDear recipient,\n\nThank you for your message. We have reviewed your request and are taking the necessary steps to proceed. Please let us know if you require any additional information.\n\nBest regards,\nTony Gists",
-      provider: "zia-smart-heuristic"
-    };
+  // Propagate real, actionable errors back to the client rather than masking with fake heuristic outputs
+  if (geminiError) {
+    const combinedMsg = cfError?.isAuthError && geminiError?.isBillingError
+      ? "Tonygists AI is currently unavailable: Gemini prepayment credits are depleted (manage billing in Google AI Studio) and the Cloudflare Workers AI token failed authentication (update CLOUDFLARE_API_TOKEN in Settings > Secrets)."
+      : (geminiError.message || "Tonygists AI request failed.");
+    const outErr: any = new Error(combinedMsg);
+    outErr.status = geminiError.status || (geminiError.isRateLimit ? 429 : 502);
+    outErr.isRateLimit = Boolean(geminiError.isRateLimit);
+    throw outErr;
   }
+
+  if (cfError) {
+    const outErr: any = new Error(cfError.message || "Cloudflare Workers AI request failed.");
+    outErr.status = cfError.status || 502;
+    throw outErr;
+  }
+
+  const unconfiguredErr: any = new Error(
+    "Tonygists AI is not configured. Add CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN or GEMINI_API_KEY in Settings > Secrets."
+  );
+  unconfiguredErr.status = 503;
+  throw unconfiguredErr;
 }
 
 // --- SMTP / IMAP & OAUTH WORKSPACE UTILITIES ---
@@ -2149,8 +2268,11 @@ app.post(["/api/gemini/zia-compose", "/api/ai/compose", "/api/ai/draft"], async 
 
     res.json({ success: true, text: resultText.trim(), action, provider });
   } catch (error: any) {
-    console.error("Tonygists AI Compose Error:", error);
-    const status = error?.status === 429 || error?.isRateLimit ? 429 : (error?.status || 500);
+    const rawStatus = Number(error?.status);
+    const status = error?.isRateLimit ? 429 : ([400, 401, 402, 403, 404, 429, 502, 503].includes(rawStatus) ? rawStatus : 500);
+    if (status >= 500) {
+      console.error("Tonygists AI Compose Error:", error);
+    }
     const errorMsg = status === 429
       ? "Rate limit reached. Please wait a moment and try again."
       : (error?.message || "Failed to process writing request");
@@ -2180,8 +2302,11 @@ app.post(["/api/gemini/zia-summary", "/api/ai/summarize"], async (req, res) => {
 
     res.json({ success: true, summary: summaryText ? summaryText.trim() : "Unable to generate summary.", provider });
   } catch (error: any) {
-    console.error("Tonygists AI Summary Error:", error);
-    const status = error?.status === 429 || error?.isRateLimit ? 429 : (error?.status || 500);
+    const rawStatus = Number(error?.status);
+    const status = error?.isRateLimit ? 429 : ([400, 401, 402, 403, 404, 429, 502, 503].includes(rawStatus) ? rawStatus : 500);
+    if (status >= 500) {
+      console.error("Tonygists AI Summary Error:", error);
+    }
     const errorMsg = status === 429
       ? "Rate limit reached. Please wait a moment and try again."
       : (error?.message || "Failed to generate summary");
@@ -2210,8 +2335,11 @@ app.post(["/api/gemini/ai-reply", "/api/ai/reply"], async (req, res) => {
 
     res.json({ success: true, replyText: replyText ? replyText.trim() : "Auto-response could not be created.", provider });
   } catch (error: any) {
-    console.error("Tonygists AI Reply Error:", error);
-    const status = error?.status === 429 || error?.isRateLimit ? 429 : (error?.status || 500);
+    const rawStatus = Number(error?.status);
+    const status = error?.isRateLimit ? 429 : ([400, 401, 402, 403, 404, 429, 502, 503].includes(rawStatus) ? rawStatus : 500);
+    if (status >= 500) {
+      console.error("Tonygists AI Reply Error:", error);
+    }
     const errorMsg = status === 429
       ? "Rate limit reached. Please wait a moment and try again."
       : (error?.message || "Failed to generate auto-reply");

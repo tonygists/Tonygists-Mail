@@ -107,5 +107,8 @@ export async function callGeminiApi<T = any>(endpoint: string, payload: any, opt
 
 function responseErrorIsRateLimit(msg: string): boolean {
   const lower = (msg || "").toLowerCase();
+  if (lower.includes("402") || lower.includes("prepayment credits") || lower.includes("credits are depleted") || lower.includes("billing")) {
+    return false;
+  }
   return lower.includes("rate limit") || lower.includes("429") || lower.includes("quota exceeded") || lower.includes("resource_exhausted");
 }

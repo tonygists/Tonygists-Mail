@@ -78,8 +78,6 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction) {
     return res.status(401).json({ error: "Unauthorized: Admin session required" });
   }
   const isSuperAdminEmail = user.email === "tonygiststv@gmail.com" || 
-                           user.email === "tonygists@gmail.com" ||
-                           user.email === "tonygists2@gmail.com" ||
                            user.email === "tonygiststv@tonygistsmail.name.ng";
   const isAdminRole = user.role === "admin" || user.role === "super_admin";
 
@@ -159,7 +157,7 @@ export async function sendLoginNotificationEmail(user: any, req: Request) {
     console.error("[AUTH] Error saving login alert to local email table:", saveErr);
   }
 
-  const apiKey = process.env.RESEND_API_KEY_TONYGISTSMAIL || process.env.RESEND_API_KEY_TONYGISTS || process.env.RESEND_API_KEY;
+  const apiKey = process.env.RESEND_API_KEY_TONYGISTSMAIL || process.env.RESEND_API_KEY;
   if (apiKey && userEmail && userEmail.includes("@")) {
     try {
       fetch("https://api.resend.com/emails", {
@@ -177,11 +175,9 @@ export async function sendLoginNotificationEmail(user: any, req: Request) {
       }).then(async (resp) => {
         if (!resp.ok) {
           const errText = await resp.text();
-          console.warn(`[AUTH] Resend sign-in notification failed (${resp.status}): ${errText}`);
+          console.warn(`[AUTH] Resend sign-in notification warning: ${errText}`);
         }
-      }).catch((err) => {
-        console.warn("[AUTH] Resend sign-in notification network error:", err?.message || err);
-      });
+      }).catch(() => {});
     } catch (e) {}
   }
 }

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Mailbox, Folder, Label } from "../types";
-import { dbService, getAuthHeaders } from "../dbService";
+import { dbService } from "../dbService";
 import { 
   Signature, 
   RefreshCw, 
@@ -53,14 +53,14 @@ export default function SettingsPanel({
   const [autoReplyBody, setAutoReplyBody] = useState(activeMailbox?.autoReply?.body || "Hello, I am currently out of office. I will respond as soon as I return.");
 
   // SMTP States
-  const [smtpHost, setSmtpHost] = useState(activeMailbox?.smtpSettings?.host || "");
+  const [smtpHost, setSmtpHost] = useState(activeMailbox?.smtpSettings?.host || "smtp.tonygistsmail.name.ng");
   const [smtpPort, setSmtpPort] = useState(activeMailbox?.smtpSettings?.port || 465);
   const [smtpSecure, setSmtpSecure] = useState(activeMailbox?.smtpSettings?.secure !== false);
   const [smtpUser, setSmtpUser] = useState(activeMailbox?.smtpSettings?.user || activeMailbox?.id || "");
   const [smtpPass, setSmtpPass] = useState(""); // empty by default for safety
 
   // IMAP States
-  const [imapHost, setImapHost] = useState(activeMailbox?.imapSettings?.host || "");
+  const [imapHost, setImapHost] = useState(activeMailbox?.imapSettings?.host || "imap.tonygistsmail.name.ng");
   const [imapPort, setImapPort] = useState(activeMailbox?.imapSettings?.port || 993);
   const [imapSecure, setImapSecure] = useState(activeMailbox?.imapSettings?.secure !== false);
   const [imapUser, setImapUser] = useState(activeMailbox?.imapSettings?.user || activeMailbox?.id || "");
@@ -154,7 +154,7 @@ export default function SettingsPanel({
       // Save to Express REST API endpoint to trigger server-side encryption & verification!
       const res = await fetch("/api/mail/update-settings", {
         method: "POST",
-        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mailboxId: activeMailbox.id,
           smtpHost,
@@ -1052,7 +1052,7 @@ export default function SettingsPanel({
                         try {
                           const res = await fetch("/api/mail/sync", {
                             method: "POST",
-                            headers: getAuthHeaders({ "Content-Type": "application/json" }),
+                            headers: { "Content-Type": "application/json" },
                             body: JSON.stringify({ mailboxId: activeMailbox.id })
                           });
                           const d = await res.json();

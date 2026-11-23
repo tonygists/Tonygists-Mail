@@ -2,27 +2,6 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <script>
-      // Gracefully handle benign Vite HMR WebSocket connection notices in proxy/container environments
-      window.addEventListener('unhandledrejection', function (e) {
-        if (
-          e.reason &&
-          (String(e.reason.message || e.reason).includes('WebSocket') ||
-            String(e.reason.stack || '').includes('@vite/client') ||
-            String(e.reason.stack || '').includes('createWebSocketModuleRunnerTransport'))
-        ) {
-          e.preventDefault();
-        }
-      });
-      window.addEventListener('error', function (e) {
-        if (
-          String(e.message || '').includes('WebSocket') ||
-          String(e.filename || '').includes('@vite/client')
-        ) {
-          e.preventDefault();
-        }
-      });
-    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
     <meta name="theme-color" content="#0f172a" />
     <link rel="icon" type="image/jpeg" href="/logo.jpg" />

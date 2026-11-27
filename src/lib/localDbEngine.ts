@@ -384,7 +384,12 @@ export function executeGetDocs(colName: string, constraints: any[] = []) {
     }
   }
 
-  return docs;
+  return docs.map(doc => ({
+    ...(doc || {}),
+    id: doc?.id || "",
+    exists: true,
+    data: () => doc || {}
+  }));
 }
 
 // Emulates firestore setDoc

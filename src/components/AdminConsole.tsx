@@ -79,7 +79,7 @@ export default function AdminConsole({
   currentUserEmail, 
   onClose 
 }: AdminConsoleProps) {
-  const [activeTab, setActiveTab] = useState<"domains" | "custom-domains" | "users" | "aliases" | "groups" | "audit-logs" | "diagnostics" | "superadmin" | "dashboard" | "inbound-debug" | "analytics">("domains");
+  const [activeTab, setActiveTab] = useState<"domains" | "custom-domains" | "users" | "aliases" | "groups" | "audit-logs" | "diagnostics" | "superadmin" | "dashboard" | "inbound-debug" | "analytics" | "delivery-troubleshooting">("domains");
   const [dashboardLoaded, setDashboardLoaded] = useState(false);
   
   // Visitor Analytics State
@@ -180,44 +180,97 @@ export default function AdminConsole({
   const [inboundWebhookLogs, setInboundWebhookLogs] = useState<any[]>([]);
   const [expandedInboundLogId, setExpandedInboundLogId] = useState<string | null>(null);
   const [deliveryLogs, setDeliveryLogs] = useState<any[]>([]);
+  const [deliveryStats, setDeliveryStats] = useState<any>({
+    totalSent: 0,
+    totalReceived: 0,
+    delivered: 0,
+    pending: 0,
+    failed: 0,
+    bounced: 0,
+    resendApiErrors: 0,
+    inboundErrors: 0
+  });
+  const [inboundErrorsList, setInboundErrorsList] = useState<any[]>([]);
+  const [deliveryFilter, setDeliveryFilter] = useState<"all" | "outbound" | "inbound" | "delivered" | "pending" | "failed" | "bounced">("all");
+  const [deliverySearch, setDeliverySearch] = useState("");
+  const [retryingLogId, setRetryingLogId] = useState<string | null>(null);
   const [isSyncingInbound, setIsSyncingInbound] = useState(false);
+  const [isLoadingDns, setIsLoadingDns] = useState(false);
   const [dnsStatusData, setDnsStatusData] = useState<any>(null);
 
   const fetchDeliveryLogs = async () => {
     try {
-      const res = await fetch("/api/admin/delivery-logs");
+      const res = await fetch("/api/admin/delivery-logs", {
+        headers: getAuthHeaders()
+      });
       const data = await res.json();
       if (data.success && Array.isArray(data.logs)) {
         setDeliveryLogs(data.logs);
+        if (data.stats) setDeliveryStats(data.stats);
+        if (Array.isArray(data.inboundErrors)) setInboundErrorsList(data.inboundErrors);
       }
     } catch (e) {}
   };
 
   const fetchDnsStatus = async () => {
+    setIsLoadingDns(true);
     try {
-      const res = await fetch("/api/admin/dns-status");
+      const res = await fetch("/api/admin/dns-status", {
+        headers: getAuthHeaders()
+      });
       const data = await res.json();
       if (data.success) {
         setDnsStatusData(data);
       }
-    } catch (e) {}
+    } catch (e) {
+    } finally {
+      setIsLoadingDns(false);
+    }
   };
 
   const handleSyncInbound = async () => {
     try {
       setIsSyncingInbound(true);
-      const res = await fetch("/api/mail/sync-receiving", { method: "POST" });
+      setErrorMsg("");
+      setSuccessMsg("");
+      const res = await fetch("/api/mail/sync-receiving", {
+        method: "POST",
+        headers: getAuthHeaders({ "Content-Type": "application/json" })
+      });
       const data = await res.json();
       if (data.success) {
-        alert(data.message || `Inbound sync complete! Saved ${data.result?.totalSaved || 0} new emails.`);
+        setSuccessMsg(data.message || `Inbound sync complete! Saved ${data.result?.totalSaved || 0} new emails.`);
         fetchDeliveryLogs();
       } else {
-        alert("Sync failed: " + (data.error || "Unknown error"));
+        setErrorMsg("Inbound sync failed: " + (data.error || "Unknown error"));
       }
     } catch (err: any) {
-      alert("Sync error: " + err.message);
+      setErrorMsg("Inbound sync error: " + err.message);
     } finally {
       setIsSyncingInbound(false);
+    }
+  };
+
+  const handleRetryDeliveryLog = async (logId: string) => {
+    try {
+      setRetryingLogId(logId);
+      setErrorMsg("");
+      setSuccessMsg("");
+      const res = await fetch(`/api/admin/delivery-logs/${encodeURIComponent(logId)}/retry`, {
+        method: "POST",
+        headers: getAuthHeaders({ "Content-Type": "application/json" })
+      });
+      const data = await res.json();
+      if (data.success) {
+        setSuccessMsg(data.message || "Email re-dispatched successfully.");
+      } else {
+        setErrorMsg("Retry failed: " + (data.message || data.error || "Unknown error"));
+      }
+      await fetchDeliveryLogs();
+    } catch (err: any) {
+      setErrorMsg("Retry request failed: " + err.message);
+    } finally {
+      setRetryingLogId(null);
     }
   };
 
@@ -463,8 +516,10 @@ export default function AdminConsole({
       setLoadingCatchAll(true);
       const email = currentUserEmail || "tonygiststv@gmail.com";
       const res = await fetch(`/api/admin/users?userEmail=${encodeURIComponent(email)}`, {
-        headers: getAuthHeaders(),
-        cache: "no-store"
+        headers: {
+          "Authorization": `Bearer ${email}`,
+          "x-user-email": email
+        }
       });
       const data = await res.json();
       if (data.success) {
@@ -1013,7 +1068,7 @@ export default function AdminConsole({
             <button
               onClick={() => {
                 setActiveTab("diagnostics");
-                fetch("/api/admin/diagnostics")
+                fetch("/api/admin/diagnostics", { headers: getAuthHeaders() })
                   .then(r => r.headers.get("content-type")?.includes("application/json") ? r.json() : { diagnostics: null })
                   .then(d => { if (d.diagnostics) setDiagnosticsData(d.diagnostics); });
               }}
@@ -3472,9 +3527,10 @@ export default function AdminConsole({
                     onClick={async () => {
                       setDiagnosticsLoading(true);
                       try {
-                        const r = await fetch("/api/admin/diagnostics");
+                        const r = await fetch("/api/admin/diagnostics", { headers: getAuthHeaders() });
                         const d = await r.json();
                         if (d.diagnostics) setDiagnosticsData(d.diagnostics);
+                        else if (d.error) setErrorMsg("Diagnostics error: " + d.error);
                       } catch (e: any) {
                         setErrorMsg("Diagnostics failed: " + e.message);
                       } finally {
@@ -3489,53 +3545,37 @@ export default function AdminConsole({
 
                 {diagnosticsData ? (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                    <div className="p-3 border border-gray-200 rounded-lg bg-gray-50">
-                      <div className="flex items-center justify-between font-bold text-gray-900">
-                        <span>Firebase Authentication</span>
-                        <span className="text-emerald-600 font-bold flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> PASSED</span>
-                      </div>
-                      <p className="text-gray-500 mt-1">{diagnosticsData.firebaseAuth?.details}</p>
-                    </div>
-
-                    <div className="p-3 border border-gray-200 rounded-lg bg-gray-50">
-                      <div className="flex items-center justify-between font-bold text-gray-900">
-                        <span>Firestore Database</span>
-                        <span className="text-emerald-600 font-bold flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> PASSED ({diagnosticsData.firestore?.latencyMs}ms)</span>
-                      </div>
-                      <p className="text-gray-500 mt-1">{diagnosticsData.firestore?.details}</p>
-                    </div>
-
-                    <div className="p-3 border border-gray-200 rounded-lg bg-gray-50">
-                      <div className="flex items-center justify-between font-bold text-gray-900">
-                        <span>Attachment Direct Uploads (50MB)</span>
-                        <span className="text-emerald-600 font-bold flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> PASSED</span>
-                      </div>
-                      <p className="text-gray-500 mt-1">{diagnosticsData.firebaseStorage?.details}</p>
-                    </div>
-
-                    <div className="p-3 border border-gray-200 rounded-lg bg-gray-50">
-                      <div className="flex items-center justify-between font-bold text-gray-900">
-                        <span>SMTP & Resend Email Service</span>
-                        <span className="text-emerald-600 font-bold flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> PASSED</span>
-                      </div>
-                      <p className="text-gray-500 mt-1">{diagnosticsData.smtp?.details}</p>
-                    </div>
-
-                    <div className="p-3 border border-gray-200 rounded-lg bg-gray-50">
-                      <div className="flex items-center justify-between font-bold text-gray-900">
-                        <span>Outbound Email API (/api/email/send)</span>
-                        <span className="text-emerald-600 font-bold flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> PASSED</span>
-                      </div>
-                      <p className="text-gray-500 mt-1">{diagnosticsData.emailApi?.details}</p>
-                    </div>
-
-                    <div className="p-3 border border-gray-200 rounded-lg bg-gray-50">
-                      <div className="flex items-center justify-between font-bold text-gray-900">
-                        <span>Zero-Trust Security Rules</span>
-                        <span className="text-emerald-600 font-bold flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> ENFORCED</span>
-                      </div>
-                      <p className="text-gray-500 mt-1">{diagnosticsData.securityRules?.details}</p>
-                    </div>
+                    {[
+                      { title: "Session Authentication", item: diagnosticsData.auth },
+                      { title: "SQLite & Local DB Engine", item: diagnosticsData.database },
+                      { title: "Attachment Storage (R2 / Disk)", item: diagnosticsData.storage },
+                      { title: "Resend Provider Keys", item: diagnosticsData.resend },
+                      { title: "Webhook Signature Secrets", item: diagnosticsData.webhooks },
+                      { title: "Domain DNS Health Audit", item: diagnosticsData.dnsAudit }
+                    ].map((card, cIdx) => {
+                      const status = card.item?.status || "warning";
+                      return (
+                        <div key={cIdx} className="p-3 border border-gray-200 rounded-lg bg-gray-50">
+                          <div className="flex items-center justify-between font-bold text-gray-900">
+                            <span>{card.title}</span>
+                            {status === "ok" ? (
+                              <span className="text-emerald-600 font-bold flex items-center gap-1">
+                                <CheckCircle2 className="w-3.5 h-3.5" /> PASSED {card.item?.latencyMs !== undefined ? `(${card.item.latencyMs}ms)` : ""}
+                              </span>
+                            ) : status === "error" ? (
+                              <span className="text-red-600 font-bold flex items-center gap-1">
+                                <XCircle className="w-3.5 h-3.5" /> ERROR
+                              </span>
+                            ) : (
+                              <span className="text-amber-600 font-bold flex items-center gap-1">
+                                <AlertTriangle className="w-3.5 h-3.5" /> WARNING
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-gray-600 mt-1">{card.item?.details || "Unavailable"}</p>
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : (
                   <div className="py-8 text-center text-gray-400">Click "Run Diagnostics" to execute full system status checks.</div>
@@ -4265,13 +4305,31 @@ export default function AdminConsole({
                 <div>
                   <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
                     <CheckCircle className="w-5 h-5 text-emerald-600" />
-                    Delivery Troubleshooting & Cloudflare R2 Audit
+                    Email Delivery Monitoring & DNS Audit
                   </h2>
                   <p className="text-xs text-slate-500 mt-1">
-                    Live delivery status, real-time Inbound Resend sync, SPF/DKIM/MX/DMARC diagnostics for all hosted domains.
+                    Real-time Resend & SMTP status tracking, inbound webhook error logging, live DNS inspection, and failed message retries.
                   </p>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    onClick={async () => {
+                      try {
+                        await fetch("/api/admin/delivery-logs/sync-status", {
+                          method: "POST",
+                          headers: getAuthHeaders({ "Content-Type": "application/json" })
+                        });
+                      } catch (e) {}
+                      fetchDeliveryLogs();
+                      fetchDnsStatus();
+                    }}
+                    disabled={isLoadingDns}
+                    className="px-3 py-1.5 bg-white border border-slate-300 text-slate-700 font-bold rounded-lg text-xs hover:bg-slate-50 disabled:opacity-50 cursor-pointer flex items-center gap-1.5 shadow-xs"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isLoadingDns ? "animate-spin" : ""}`} />
+                    <span>Refresh Telemetry & DNS</span>
+                  </button>
+
                   <button
                     onClick={handleSyncInbound}
                     disabled={isSyncingInbound}
@@ -4284,176 +4342,296 @@ export default function AdminConsole({
                   <button
                     onClick={async () => {
                       try {
-                        const res = await fetch("/api/admin/test-delivery", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
+                        setErrorMsg("");
+                        setSuccessMsg("");
+                        const res = await fetch("/api/admin/test-delivery", {
+                          method: "POST",
+                          headers: getAuthHeaders({ "Content-Type": "application/json" }),
+                          body: JSON.stringify({})
+                        });
                         const data = await res.json();
                         if (data.success) {
-                          alert("E2E Test Delivery successful! Message routed and saved to recipient inbox.");
+                          setSuccessMsg("Internal E2E routing test completed: message routed and saved to local recipient inbox.");
                           fetchDeliveryLogs();
                         } else {
-                          alert("Test failed: " + (data.error || "Unknown error"));
+                          setErrorMsg("Test failed: " + (data.error || "Unknown error"));
                         }
                       } catch (err: any) {
-                        alert("Test error: " + err.message);
+                        setErrorMsg("Test error: " + err.message);
                       }
                     }}
                     className="px-3 py-1.5 bg-emerald-600 text-white font-bold rounded-lg text-xs hover:bg-emerald-700 cursor-pointer flex items-center gap-1.5 shadow-xs"
                   >
-                    <span>Run E2E Test Delivery</span>
+                    <span>Run Internal Routing Test</span>
                   </button>
                 </div>
               </div>
 
-              {/* DNS Verification Status Cards for Both Domains */}
+              {/* 8 Required Email Delivery Monitoring Counters */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+                <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs">
+                  <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Total Sent</p>
+                  <p className="text-xl font-extrabold text-slate-900 mt-1">{deliveryStats.totalSent || 0}</p>
+                </div>
+                <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs">
+                  <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Total Received</p>
+                  <p className="text-xl font-extrabold text-blue-700 mt-1">{deliveryStats.totalReceived || 0}</p>
+                </div>
+                <div className="bg-white p-3 rounded-xl border border-emerald-200 bg-emerald-50/30 shadow-2xs">
+                  <p className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider">Delivered</p>
+                  <p className="text-xl font-extrabold text-emerald-700 mt-1">{deliveryStats.delivered || 0}</p>
+                </div>
+                <div className="bg-white p-3 rounded-xl border border-amber-200 bg-amber-50/30 shadow-2xs">
+                  <p className="text-[10px] font-bold text-amber-700 uppercase tracking-wider">Pending / Queued</p>
+                  <p className="text-xl font-extrabold text-amber-700 mt-1">{deliveryStats.pending || 0}</p>
+                </div>
+                <div className="bg-white p-3 rounded-xl border border-rose-200 bg-rose-50/30 shadow-2xs">
+                  <p className="text-[10px] font-bold text-rose-700 uppercase tracking-wider">Failed</p>
+                  <p className="text-xl font-extrabold text-rose-700 mt-1">{deliveryStats.failed || 0}</p>
+                </div>
+                <div className="bg-white p-3 rounded-xl border border-red-200 bg-red-50/30 shadow-2xs">
+                  <p className="text-[10px] font-bold text-red-700 uppercase tracking-wider">Bounced</p>
+                  <p className="text-xl font-extrabold text-red-700 mt-1">{deliveryStats.bounced || 0}</p>
+                </div>
+                <div className="bg-white p-3 rounded-xl border border-orange-200 bg-orange-50/30 shadow-2xs">
+                  <p className="text-[10px] font-bold text-orange-700 uppercase tracking-wider">Resend Errors</p>
+                  <p className="text-xl font-extrabold text-orange-700 mt-1">{deliveryStats.resendApiErrors || 0}</p>
+                </div>
+                <div className="bg-white p-3 rounded-xl border border-purple-200 bg-purple-50/30 shadow-2xs">
+                  <p className="text-[10px] font-bold text-purple-700 uppercase tracking-wider">Inbound Errors</p>
+                  <p className="text-xl font-extrabold text-purple-700 mt-1">{deliveryStats.inboundErrors || 0}</p>
+                </div>
+              </div>
+
+              {/* Environment Secret Readiness Bar */}
+              {dnsStatusData?.secrets && (
+                <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs flex flex-wrap items-center gap-3 text-xs">
+                  <span className="font-bold text-slate-700 mr-1">Server Secret Readiness:</span>
+                  {[
+                    { label: "RESEND_API_KEY_TONYGISTSMAIL", ok: dnsStatusData.secrets.resendApiKeyTonygistsMail },
+                    { label: "RESEND_API_KEY_TONYGISTS", ok: dnsStatusData.secrets.resendApiKeyTonygists },
+                    { label: "RESEND_API_KEY (Default)", ok: dnsStatusData.secrets.resendApiKeyDefault },
+                    { label: "RESEND_WEBHOOK_SECRET", ok: dnsStatusData.secrets.resendWebhookSecret },
+                    { label: "INBOUND_WEBHOOK_SECRET", ok: dnsStatusData.secrets.inboundWebhookSecret },
+                    { label: "R2 Storage", ok: dnsStatusData.secrets.r2Configured }
+                  ].map((s, sIdx) => (
+                    <span
+                      key={sIdx}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-mono text-[10px] font-bold border ${
+                        s.ok ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-rose-50 text-rose-700 border-rose-200"
+                      }`}
+                    >
+                      {s.ok ? <CheckCircle2 className="w-3 h-3" /> : <XCircle className="w-3 h-3" />}
+                      {s.label}: {s.ok ? "SET" : "MISSING"}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Live DNS Verification Status Cards for Both Domains */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {/* Domain 1: tonygistsmail.name.ng */}
-                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h3 className="text-sm font-bold text-slate-900">Domain: tonygistsmail.name.ng</h3>
-                      <p className="text-xs text-slate-500">Primary workspace domain for mailboxes & inbound receiving.</p>
-                    </div>
-                    <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-bold rounded-full">Resend Active</span>
-                  </div>
-                  <div className="space-y-3">
-                    <div className="p-3 rounded-lg border border-amber-200 bg-amber-50/50 space-y-1">
-                      <div className="flex items-center justify-between text-xs font-bold text-slate-700">
-                        <span>SPF Record (Deliverability to Gmail/Yahoo)</span>
-                        <span className="text-amber-700 font-bold text-[10px]">Action Recommended</span>
+                {["tonygistsmail.name.ng", "tonygists.name.ng"].map((domainName) => {
+                  const domainAudit = dnsStatusData?.domains?.[domainName];
+                  const records = domainAudit?.records || {};
+                  const recordList = [
+                    { key: "mx", label: "MX Record (Inbound Receiving)", rec: records.mx },
+                    { key: "spf", label: "SPF Record (Sending Authorization)", rec: records.spf },
+                    { key: "dkim", label: "DKIM Record (resend._domainkey)", rec: records.dkim },
+                    { key: "dmarc", label: "DMARC Policy (_dmarc)", rec: records.dmarc },
+                    { key: "returnPath", label: "Return-Path / MAIL FROM (send.)", rec: records.returnPath }
+                  ];
+                  return (
+                    <div key={domainName} className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs space-y-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-sm font-bold text-slate-900">Domain: {domainName}</h3>
+                          <p className="text-xs text-slate-500">
+                            Live DNS lookup {domainAudit?.resendDomainInfo?.status ? `• Resend status: ${domainAudit.resendDomainInfo.status}` : ""}
+                          </p>
+                        </div>
+                        {!domainAudit ? (
+                          <span className="px-2 py-0.5 bg-slate-100 text-slate-600 text-[10px] font-bold rounded-full">Checking...</span>
+                        ) : domainAudit.verified && domainAudit.apiKeyConfigured ? (
+                          <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-bold rounded-full">Verified & Ready</span>
+                        ) : (
+                          <span className="px-2 py-0.5 bg-rose-100 text-rose-800 text-[10px] font-bold rounded-full">Action Required</span>
+                        )}
                       </div>
-                      <p className="text-[11px] text-amber-800">Must include <code>include:amazonses.com</code> so Gmail, Yahoo & Outlook accept outgoing mail from Resend without bouncing.</p>
-                      <code className="text-[11px] text-slate-700 block bg-white p-1.5 rounded border select-all font-mono">v=spf1 include:amazonses.com include:spf.forwardemail.net ~all</code>
-                    </div>
 
-                    <div className="p-3 rounded-lg border border-slate-100 bg-slate-50 space-y-1">
-                      <div className="flex items-center justify-between text-xs font-bold text-slate-700">
-                        <span>DKIM Record (Authentication)</span>
-                        <span className="text-emerald-600 font-bold text-[10px]">Verified</span>
-                      </div>
-                      <code className="text-[11px] text-slate-600 block bg-white p-1.5 rounded border select-all font-mono">resend._domainkey.tonygistsmail.name.ng TXT</code>
-                    </div>
+                      {domainAudit?.resendError && (
+                        <div className="p-2.5 rounded-lg border border-amber-200 bg-amber-50 text-[11px] text-amber-800">
+                          Resend API notice: {domainAudit.resendError}
+                        </div>
+                      )}
 
-                    <div className="p-3 rounded-lg border border-slate-100 bg-slate-50 space-y-1">
-                      <div className="flex items-center justify-between text-xs font-bold text-slate-700">
-                        <span>MX Record (Inbound Mail Receiving)</span>
-                        <span className="text-emerald-600 font-bold text-[10px]">Active</span>
+                      <div className="space-y-2.5">
+                        {recordList.map(({ key, label, rec }) => {
+                          const ok = rec?.valid === true;
+                          return (
+                            <div
+                              key={key}
+                              className={`p-3 rounded-lg border space-y-1 ${
+                                !rec
+                                  ? "border-slate-200 bg-slate-50"
+                                  : ok
+                                    ? "border-emerald-200 bg-emerald-50/40"
+                                    : "border-rose-200 bg-rose-50/50"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between text-xs font-bold text-slate-800">
+                                <span>{label}</span>
+                                <span className={`text-[10px] font-bold ${!rec ? "text-slate-500" : ok ? "text-emerald-700" : "text-rose-700"}`}>
+                                  {!rec ? "Pending" : ok ? "VALID" : "INVALID / MISSING"}
+                                </span>
+                              </div>
+                              {rec?.issue && (
+                                <p className="text-[11px] text-rose-800 font-medium">{rec.issue}</p>
+                              )}
+                              {rec?.values && rec.values.length > 0 ? (
+                                <code className="text-[10px] text-slate-700 block bg-white p-1.5 rounded border font-mono break-all">
+                                  {rec.values.join(" | ")}
+                                </code>
+                              ) : (
+                                <p className="text-[10px] text-slate-400 italic">No DNS record detected.</p>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
-                      <code className="text-[11px] text-slate-600 block bg-white p-1.5 rounded border select-all font-mono">inbound-smtp.eu-west-1.amazonaws.com (Priority 10)</code>
                     </div>
-
-                    <div className="p-3 rounded-lg border border-slate-100 bg-slate-50 space-y-1">
-                      <div className="flex items-center justify-between text-xs font-bold text-slate-700">
-                        <span>DMARC Policy</span>
-                        <span className="text-emerald-600 font-bold text-[10px]">Configured</span>
-                      </div>
-                      <code className="text-[11px] text-slate-600 block bg-white p-1.5 rounded border select-all font-mono">_dmarc.tonygistsmail.name.ng TXT "v=DMARC1; p=none;"</code>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Domain 2: tonygists.name.ng */}
-                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h3 className="text-sm font-bold text-slate-900">Domain: tonygists.name.ng</h3>
-                      <p className="text-xs text-slate-500">Secondary domain for enterprise & marketing emails.</p>
-                    </div>
-                    <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-bold rounded-full">Resend Active</span>
-                  </div>
-                  <div className="space-y-3">
-                    <div className="p-3 rounded-lg border border-red-200 bg-red-50/50 space-y-1">
-                      <div className="flex items-center justify-between text-xs font-bold text-slate-700">
-                        <span>SPF Record (Fix RFC PermError)</span>
-                        <span className="text-red-700 font-bold text-[10px]">Fix Required</span>
-                      </div>
-                      <p className="text-[11px] text-red-800">Multiple SPF records detected in DNS! RFC 7208 forbids multiple SPF TXT records. Delete both and add this single record:</p>
-                      <code className="text-[11px] text-slate-700 block bg-white p-1.5 rounded border select-all font-mono">v=spf1 include:amazonses.com include:spf.resend.com ~all</code>
-                    </div>
-
-                    <div className="p-3 rounded-lg border border-amber-200 bg-amber-50/50 space-y-1">
-                      <div className="flex items-center justify-between text-xs font-bold text-slate-700">
-                        <span>DMARC Record (Fix Syntax Error)</span>
-                        <span className="text-amber-700 font-bold text-[10px]">Syntax Fix</span>
-                      </div>
-                      <p className="text-[11px] text-amber-800">Remove the <code>Value: </code> prefix in Cloudflare DNS TXT record:</p>
-                      <code className="text-[11px] text-slate-700 block bg-white p-1.5 rounded border select-all font-mono">v=DMARC1; p=quarantine; pct=100; rua=mailto:dmarc-reports@tonygistsmail.name.ng</code>
-                    </div>
-
-                    <div className="p-3 rounded-lg border border-slate-100 bg-slate-50 space-y-1">
-                      <div className="flex items-center justify-between text-xs font-bold text-slate-700">
-                        <span>Inbound MX Clean-up</span>
-                        <span className="text-slate-700 font-bold text-[10px]">Clean-up</span>
-                      </div>
-                      <p className="text-[11px] text-slate-600">Remove non-existent <code>mx.tonygistsmail.name.ng</code> from MX. Keep:</p>
-                      <code className="text-[11px] text-slate-600 block bg-white p-1.5 rounded border select-all font-mono">inbound-smtp.eu-west-1.amazonaws.com (Priority 10)</code>
-                    </div>
-
-                    <div className="p-3 rounded-lg border border-slate-100 bg-slate-50 space-y-1">
-                      <div className="flex items-center justify-between text-xs font-bold text-slate-700">
-                        <span>DKIM Record</span>
-                        <span className="text-emerald-600 font-bold text-[10px]">Verified</span>
-                      </div>
-                      <code className="text-[11px] text-slate-600 block bg-white p-1.5 rounded border select-all font-mono">resend._domainkey.tonygists.name.ng TXT</code>
-                    </div>
-                  </div>
-                </div>
+                  );
+                })}
               </div>
 
               {/* Delivery Logs Table */}
               <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
-                <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-                  <h3 className="text-sm font-bold text-slate-900">Recent Message Delivery & R2 Logs</h3>
-                  <span className="text-xs text-slate-500">Live Tracking</span>
+                <div className="p-4 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">Email Delivery & Provider Response Logs</h3>
+                    <p className="text-[11px] text-slate-500">Shows actual provider responses, failure reasons, and manual retry controls.</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                      <input
+                        type="text"
+                        value={deliverySearch}
+                        onChange={(e) => setDeliverySearch(e.target.value)}
+                        placeholder="Filter sender, recipient, error..."
+                        className="pl-7 pr-2.5 py-1 text-xs border border-slate-300 rounded-lg focus:outline-blue-500"
+                      />
+                    </div>
+                    {(["all", "outbound", "inbound", "delivered", "pending", "failed", "bounced"] as const).map((f) => (
+                      <button
+                        key={f}
+                        onClick={() => setDeliveryFilter(f)}
+                        className={`px-2 py-1 rounded text-[10px] font-bold uppercase cursor-pointer ${
+                          deliveryFilter === f
+                            ? "bg-slate-900 text-white"
+                            : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                        }`}
+                      >
+                        {f}
+                      </button>
+                    ))}
+                  </div>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
                         <th className="p-3">Sender / Recipient</th>
-                        <th className="p-3">Subject / IDs</th>
+                        <th className="p-3">Subject / Provider</th>
                         <th className="p-3">Status</th>
-                        <th className="p-3">Inbox Saved</th>
-                        <th className="p-3">R2 Storage</th>
+                        <th className="p-3">Actual Provider Response</th>
+                        <th className="p-3">Failure Reason</th>
                         <th className="p-3">Timestamp</th>
+                        <th className="p-3 text-right">Action</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {deliveryLogs.map((log: any, idx: number) => (
-                        <tr key={idx} className="hover:bg-slate-50/50">
-                          <td className="p-3 font-medium text-slate-900">
-                            <div>{log.sender}</div>
-                            <div className="text-[10px] text-slate-400">to: {log.recipient}</div>
-                          </td>
-                          <td className="p-3">
-                            <div className="font-semibold text-slate-800">{log.subject}</div>
-                            <div className="text-[10px] text-slate-400">Resend ID: {log.resendMessageId}</div>
-                          </td>
-                          <td className="p-3">
-                            <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold ${
-                              log.status === "delivered" || log.status === "sent" ? "bg-emerald-100 text-emerald-800" :
-                              log.status === "bounced" || log.status === "failed" ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"
-                            }`}>
-                              {log.status}
-                            </span>
-                          </td>
-                          <td className="p-3 text-emerald-600 font-bold">
-                            {log.savedToInbox ? "Yes (Saved)" : "Pending"}
-                          </td>
-                          <td className="p-3 text-slate-600">
-                            {log.r2References && log.r2References.length > 0 ? (
-                              <span className="text-indigo-600 font-bold">R2 Object ({log.r2References.length})</span>
-                            ) : (
-                              <span className="text-slate-400">No Attachments</span>
-                            )}
-                          </td>
-                          <td className="p-3 text-slate-500 text-[11px]">
-                            {new Date(log.submissionTime || Date.now()).toLocaleTimeString()}
-                          </td>
-                        </tr>
-                      ))}
+                      {deliveryLogs
+                        .filter((log: any) => {
+                          const st = String(log.status || "").toLowerCase();
+                          const dir = String(log.direction || "outbound").toLowerCase();
+                          if (deliveryFilter === "outbound" && dir !== "outbound") return false;
+                          if (deliveryFilter === "inbound" && dir !== "inbound") return false;
+                          if (deliveryFilter === "delivered" && !["delivered", "delivered_inbound", "received"].includes(st)) return false;
+                          if (deliveryFilter === "pending" && !["queued", "pending", "sent", "delayed"].includes(st)) return false;
+                          if (deliveryFilter === "failed" && st !== "failed") return false;
+                          if (deliveryFilter === "bounced" && !["bounced", "complained"].includes(st)) return false;
+                          if (deliverySearch.trim()) {
+                            const q = deliverySearch.trim().toLowerCase();
+                            const hay = `${log.sender} ${log.recipient} ${log.subject} ${log.providerResponse} ${log.failureReason} ${log.resendMessageId}`.toLowerCase();
+                            if (!hay.includes(q)) return false;
+                          }
+                          return true;
+                        })
+                        .map((log: any, idx: number) => {
+                          const st = String(log.status || "queued").toLowerCase();
+                          const badgeClass =
+                            st === "delivered" || st === "received" || st === "delivered_inbound"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : st === "sent"
+                                ? "bg-blue-100 text-blue-800"
+                                : st === "bounced" || st === "failed" || st === "complained"
+                                  ? "bg-red-100 text-red-800"
+                                  : "bg-amber-100 text-amber-800";
+                          return (
+                            <tr key={log.id || idx} className="hover:bg-slate-50/50 align-top">
+                              <td className="p-3 font-medium text-slate-900">
+                                <div className="truncate max-w-[200px]" title={log.sender}>{log.sender}</div>
+                                <div className="text-[10px] text-slate-500 truncate max-w-[200px]" title={log.recipient}>to: {log.recipient}</div>
+                              </td>
+                              <td className="p-3">
+                                <div className="font-semibold text-slate-800 truncate max-w-[200px]" title={log.subject}>{log.subject}</div>
+                                <div className="text-[10px] text-slate-400">
+                                  {(log.direction || "outbound").toUpperCase()} • {log.provider || "Resend"}
+                                  {log.resendMessageId ? ` • ID: ${log.resendMessageId}` : ""}
+                                </div>
+                              </td>
+                              <td className="p-3">
+                                <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase ${badgeClass}`}>
+                                  {st}
+                                </span>
+                                {typeof log.retryCount === "number" && log.retryCount > 0 && (
+                                  <div className="text-[10px] text-slate-400 mt-0.5">Retries: {log.retryCount}</div>
+                                )}
+                              </td>
+                              <td className="p-3 text-slate-600 max-w-[220px]">
+                                <div className="font-mono text-[10px] break-words line-clamp-3" title={log.providerResponse || ""}>
+                                  {log.providerResponse || "—"}
+                                </div>
+                              </td>
+                              <td className="p-3 text-rose-700 max-w-[220px]">
+                                <div className="text-[11px] font-medium break-words">
+                                  {log.failureReason || <span className="text-slate-400 font-normal">None</span>}
+                                </div>
+                              </td>
+                              <td className="p-3 text-slate-500 text-[11px] whitespace-nowrap">
+                                {new Date(log.lastEventTime || log.submissionTime || Date.now()).toLocaleString()}
+                              </td>
+                              <td className="p-3 text-right whitespace-nowrap">
+                                {log.canRetry ? (
+                                  <button
+                                    onClick={() => handleRetryDeliveryLog(log.id)}
+                                    disabled={retryingLogId === log.id}
+                                    className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded text-[10px] font-bold cursor-pointer inline-flex items-center gap-1"
+                                  >
+                                    <RefreshCw className={`w-3 h-3 ${retryingLogId === log.id ? "animate-spin" : ""}`} />
+                                    {retryingLogId === log.id ? "Retrying..." : "Retry"}
+                                  </button>
+                                ) : (
+                                  <span className="text-[10px] text-slate-400">—</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       {deliveryLogs.length === 0 && (
                         <tr>
-                          <td colSpan={6} className="p-6 text-center text-slate-400 font-medium">
-                            No delivery logs recorded yet. Run an E2E test or send a message to populate telemetry.
+                          <td colSpan={7} className="p-6 text-center text-slate-400 font-medium">
+                            No delivery logs recorded yet. Send an email or sync inbound messages to inspect real telemetry.
                           </td>
                         </tr>
                       )}
@@ -4461,6 +4639,33 @@ export default function AdminConsole({
                   </table>
                 </div>
               </div>
+
+              {/* Inbound Processing Errors Panel */}
+              {inboundErrorsList.length > 0 && (
+                <div className="bg-white rounded-xl border border-rose-200 shadow-2xs overflow-hidden">
+                  <div className="p-4 border-b border-rose-100 bg-rose-50/40 flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-rose-900 flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-rose-600" />
+                      Incoming Email Processing Errors ({inboundErrorsList.length})
+                    </h3>
+                  </div>
+                  <div className="divide-y divide-rose-100 max-h-64 overflow-y-auto">
+                    {inboundErrorsList.map((errLog: any, eIdx: number) => (
+                      <div key={errLog.id || eIdx} className="p-3 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-slate-800">
+                            {errLog.sender || "unknown"} → {errLog.recipient || "unknown recipient"}
+                          </div>
+                          <div className="text-rose-700 font-medium mt-0.5">{errLog.errorMessage || errLog.details || "Unknown inbound error"}</div>
+                        </div>
+                        <div className="text-[10px] text-slate-400 whitespace-nowrap font-mono">
+                          {new Date(errLog.timestamp || Date.now()).toLocaleString()}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

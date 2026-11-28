@@ -242,7 +242,7 @@ function getRpcAuthHeaders(): Record<string, string> {
   if (typeof window === "undefined" || !window.localStorage) return headers;
 
   let token = localStorage.getItem("tg_session_token");
-  if (token && token.startsWith("cf-token-")) {
+  if (!token || token === "null" || token === "undefined" || token.startsWith("cf-token-")) {
     token = null;
   }
   let userEmail = "";
@@ -253,7 +253,7 @@ function getRpcAuthHeaders(): Record<string, string> {
       userEmail = String(u.email || u.id || u.mailboxId || "").trim().toLowerCase();
       if (!token) {
         const candidate = u.sessionToken || u.token || "";
-        if (candidate && !String(candidate).startsWith("cf-token-")) {
+        if (candidate && candidate !== "null" && candidate !== "undefined" && !String(candidate).startsWith("cf-token-")) {
           token = String(candidate);
         }
       }

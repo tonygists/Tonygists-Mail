@@ -26,99 +26,15 @@ export interface Env {
   R2_BUCKET_NAME?: string;
   ALLOWED_MAIL_DOMAINS?: string;
   GEMINI_API_KEY?: string;
-  AI?: any; // Cloudflare Workers AI binding
-  CLOUDFLARE_ACCOUNT_ID?: string;
-  CLOUDFLARE_API_TOKEN?: string;
-  CLOUDFLARE_AI_MODEL?: string;
-  SESSION_SECRET?: string;
-}
-
-function cleanWorkerSecret(val?: string): string {
-  if (!val) return "";
-  const trimmed = String(val).trim().replace(/^["']|["']$/g, "").trim();
-  if (!trimmed || trimmed === "MY_GEMINI_API_KEY" || trimmed === "YOUR_API_KEY" || trimmed === "MY_APP_URL") {
-    return "";
-  }
-  return trimmed;
 }
 
 export async function callGeminiWorker(
   env: Env,
   { userPrompt, systemInstruction }: { userPrompt: string; systemInstruction?: string }
 ): Promise<string> {
-  const cfModel = cleanWorkerSecret(env.CLOUDFLARE_AI_MODEL) || "@cf/meta/llama-3.1-8b-instruct";
-  const messages: Array<{ role: string; content: string }> = [];
-  if (systemInstruction) {
-    messages.push({ role: "system", content: systemInstruction });
-  }
-  messages.push({ role: "user", content: userPrompt });
-
-  let cfError: any = null;
-
-  // 1. Primary: Native Cloudflare Workers AI binding (`env.AI`)
-  if (env.AI && typeof env.AI.run === "function") {
-    try {
-      const aiRes: any = await env.AI.run(cfModel, {
-        messages,
-        max_tokens: 1200
-      });
-      const text =
-        aiRes?.response ||
-        aiRes?.choices?.[0]?.message?.content ||
-        (typeof aiRes === "string" ? aiRes : "");
-      if (text && String(text).trim()) {
-        return String(text).trim();
-      }
-    } catch (cfErr: any) {
-      cfError = cfErr;
-      console.info("[WORKERS AI BINDING INFO]:", cfErr?.message || cfErr);
-    }
-  }
-
-  // 2. Secondary: Cloudflare Workers AI REST API
-  const accountId = cleanWorkerSecret(env.CLOUDFLARE_ACCOUNT_ID || (typeof process !== "undefined" ? process.env?.CLOUDFLARE_ACCOUNT_ID : ""));
-  const cfToken = cleanWorkerSecret(env.CLOUDFLARE_API_TOKEN || (typeof process !== "undefined" ? process.env?.CLOUDFLARE_API_TOKEN : ""));
-  if (accountId && cfToken) {
-    try {
-      const cfEndpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/${cfModel}`;
-      const cfRes = await fetch(cfEndpoint, {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${cfToken}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({ messages, max_tokens: 1200 })
-      });
-      const cfData: any = await cfRes.json().catch(() => null);
-      if (cfRes.ok && cfData?.success !== false) {
-        const text =
-          cfData?.result?.response ||
-          cfData?.result?.choices?.[0]?.message?.content ||
-          (typeof cfData?.result === "string" ? cfData.result : "");
-        if (text && String(text).trim()) {
-          return String(text).trim();
-        }
-      } else {
-        const rawMsg = cfData?.errors?.[0]?.message || cfData?.error || `Cloudflare AI HTTP ${cfRes.status}`;
-        const isAuthErr = cfRes.status === 401 || cfRes.status === 403 || String(rawMsg).toLowerCase().includes("authentication error");
-        cfError = Object.assign(
-          new Error(isAuthErr ? "Cloudflare Workers AI authentication error: verify CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in Settings > Secrets." : rawMsg),
-          { status: isAuthErr ? (cfRes.status === 403 ? 403 : 401) : cfRes.status, isAuthError: isAuthErr }
-        );
-      }
-    } catch (cfRestErr: any) {
-      cfError = cfRestErr;
-      console.info("[WORKERS AI REST INFO]:", cfRestErr?.message || cfRestErr);
-    }
-  }
-
-  // 3. Fallback: Gemini REST API using valid model name
-  const apiKey = cleanWorkerSecret(env.GEMINI_API_KEY || (typeof process !== "undefined" ? process.env?.GEMINI_API_KEY : ""));
+  const apiKey = env.GEMINI_API_KEY || (typeof process !== "undefined" ? process.env?.GEMINI_API_KEY : "");
   if (!apiKey) {
-    if (cfError) {
-      throw cfError;
-    }
-    const error: any = new Error("Cloudflare Workers AI binding ([ai] in wrangler.toml) or API credentials (CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN / GEMINI_API_KEY) are not configured.");
+    const error: any = new Error("GEMINI_API_KEY is not configured in server environment secrets. Please set GEMINI_API_KEY in Cloudflare Worker environment variables or Google AI Studio Secrets.");
     error.status = 503;
     throw error;
   }
@@ -141,59 +57,53 @@ export async function callGeminiWorker(
     };
   }
 
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "User-Agent": "aistudio-build"
-    },
-    body: JSON.stringify(bodyPayload)
-  });
+  const retryDelays = [500, 1200];
+  let lastError: any = null;
 
-  if (!res.ok) {
+  for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "User-Agent": "aistudio-build"
+      },
+      body: JSON.stringify(bodyPayload)
+    });
+
+    if (res.ok) {
+      const data: any = await res.json();
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) {
+        throw new Error("No text was generated by Tonygists AI.");
+      }
+      return text.trim();
+    }
+
     const errText = await res.text();
     let parsedErr: any = null;
     try { parsedErr = JSON.parse(errText); } catch (e) {}
-    const errMsg = String(parsedErr?.error?.message || errText || "");
-    const lowerErr = errMsg.toLowerCase();
-    const errCode = Number(parsedErr?.error?.code || res.status);
+    const errMsg = parsedErr?.error?.message || errText;
+    const isRateLimit = res.status === 429 || errMsg.toLowerCase().includes("rate limit") || errMsg.toLowerCase().includes("quota");
+    const isTransient = isRateLimit || res.status === 503 || res.status === 502;
 
-    if (res.status === 402 || errCode === 402 || lowerErr.includes("prepayment credits") || lowerErr.includes("credits are depleted")) {
-      const msg = cfError?.isAuthError
-        ? "Tonygists AI is currently unavailable: Gemini prepayment credits are depleted (manage billing in Google AI Studio) and the Cloudflare Workers AI token failed authentication."
-        : "Gemini API prepayment credits are depleted. Please manage billing in Google AI Studio (https://ai.studio/projects) or configure Cloudflare Workers AI.";
-      const err: any = new Error(msg);
-      err.status = 402;
-      throw err;
+    if (isTransient && attempt < retryDelays.length) {
+      await new Promise((r) => setTimeout(r, retryDelays[attempt]));
+      continue;
     }
 
-    if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404) {
-      const err: any = new Error(
-        res.status === 404
-          ? `Gemini model "${model}" was not found or is unsupported.`
-          : "Gemini API key is invalid or lacks permission. Please verify GEMINI_API_KEY in Settings > Secrets."
-      );
-      err.status = res.status;
-      throw err;
-    }
-
-    if (res.status === 429 || lowerErr.includes("rate limit") || lowerErr.includes("quota exceeded") || lowerErr.includes("too many requests")) {
+    if (isRateLimit) {
       const err: any = new Error("Rate limit reached. Please wait a moment and try again.");
       err.status = 429;
       throw err;
     }
 
-    const err: any = new Error(errMsg || `AI API returned HTTP ${res.status}`);
+    const err: any = new Error(errMsg || `Gemini API returned HTTP ${res.status}`);
     err.status = res.status;
-    throw err;
+    lastError = err;
+    break;
   }
 
-  const data: any = await res.json();
-  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!text) {
-    throw new Error("No text was generated by Tonygists AI.");
-  }
-  return text.trim();
+  throw lastError || new Error("Tonygists AI request failed.");
 }
 
 export function jsonResponse(data: any, status = 200, headers: Record<string, string> = {}): Response {
@@ -201,6 +111,7 @@ export function jsonResponse(data: any, status = 200, headers: Record<string, st
     status,
     headers: {
       "Content-Type": "application/json",
+      "Cache-Control": "no-store, no-cache, must-revalidate, private",
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization, x-session-token, x-user-email, svix-id, svix-timestamp, svix-signature",
@@ -227,33 +138,7 @@ const inMemoryEdgeDb: Record<string, Record<string, any>> = {
     "tonygistsmail.name.ng": { id: "tonygistsmail.name.ng", name: "tonygistsmail.name.ng", verified: true, mxConfigured: true, spfConfigured: true, dkimConfigured: true },
     "tonygists.name.ng": { id: "tonygists.name.ng", name: "tonygists.name.ng", verified: true, mxConfigured: true, spfConfigured: true, dkimConfigured: true }
   },
-  mailboxes: {
-    "tonygiststv@tonygistsmail.name.ng": {
-      id: "tonygiststv@tonygistsmail.name.ng",
-      name: "Tony Gists Super Admin",
-      domain: "tonygistsmail.name.ng",
-      avatarColor: "#007eff",
-      createdAt: 1700000000000,
-      ownerId: "tonygiststv@gmail.com"
-    },
-    "support@tonygistsmail.name.ng": {
-      id: "support@tonygistsmail.name.ng",
-      name: "Customer Support",
-      domain: "tonygistsmail.name.ng",
-      avatarColor: "#10b981",
-      createdAt: 1700000000000,
-      ownerId: "tonygiststv@gmail.com"
-    },
-    "info@tonygists.name.ng": {
-      id: "info@tonygists.name.ng",
-      name: "General Inquiries",
-      domain: "tonygists.name.ng",
-      avatarColor: "#6366f1",
-      createdAt: 1700000000000,
-      ownerId: "tonygiststv@gmail.com"
-    },
-    ...((dbJson as any).mailboxes || {})
-  },
+  mailboxes: (dbJson as any).mailboxes || {},
   folders: (dbJson as any).folders || {
     inbox: { id: "inbox", name: "Inbox", color: "#3b82f6" },
     sent: { id: "sent", name: "Sent", color: "#10b981" },
@@ -297,125 +182,45 @@ function sanitizeUser(user: any) {
   };
 }
 
-const KNOWN_SUPER_ADMINS = new Set([
-  "tonygiststv@gmail.com",
-  "tonygists@gmail.com",
-  "tonygists2@gmail.com",
-  "tonygiststv@tonygistsmail.name.ng"
-]);
-
-function isValidTokenString(t: string | null | undefined): t is string {
-  if (!t) return false;
-  const trimmed = String(t).trim();
-  return Boolean(trimmed && trimmed !== "null" && trimmed !== "undefined");
-}
-
-function toBase64Url(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
+function extractToken(request: Request): string | null {
+  // 1. Authorization: Bearer <token>
+  const authHeader = request.headers.get("Authorization") || "";
+  if (authHeader.startsWith("Bearer ")) {
+    const t = authHeader.substring(7).trim();
+    if (t) return t;
   }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
 
-function fromBase64Url(str: string): Uint8Array {
-  const padded = str.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((str.length + 3) % 4);
-  const binary = atob(padded);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
-function decodeJwtPayload(jwtToken: string): Record<string, any> | null {
-  try {
-    const parts = jwtToken.split(".");
-    if (parts.length !== 3) return null;
-    const jsonStr = new TextDecoder().decode(fromBase64Url(parts[1]));
-    return JSON.parse(jsonStr);
-  } catch (e) {
-    return null;
-  }
-}
-
-function getEdgeSessionSecret(env: Env): string {
-  return (
-    cleanWorkerSecret(env.SESSION_SECRET) ||
-    cleanWorkerSecret(env.RESEND_WEBHOOK_SECRET) ||
-    cleanWorkerSecret(env.INBOUND_WEBHOOK_SECRET) ||
-    "tonygists-mail-edge-session-secret-v1"
-  );
-}
-
-async function signEdgeSessionToken(user: any, env: Env, expiresAt: number): Promise<string> {
-  try {
-    const cleanEmail = String(user?.email || user?.id || "").trim().toLowerCase();
-    const payload = {
-      uid: String(user?.id || cleanEmail),
-      email: cleanEmail,
-      mailboxId: String(user?.mailbox_id || user?.mailboxId || (cleanEmail.includes("@") ? `${cleanEmail.split("@")[0]}@tonygistsmail.name.ng` : "")).trim().toLowerCase(),
-      role: String(user?.role || (KNOWN_SUPER_ADMINS.has(cleanEmail) ? "super_admin" : "user")),
-      exp: expiresAt
-    };
-    const payloadB64 = toBase64Url(new TextEncoder().encode(JSON.stringify(payload)));
-    const key = await crypto.subtle.importKey(
-      "raw",
-      new TextEncoder().encode(getEdgeSessionSecret(env)),
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign"]
-    );
-    const sigBuf = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payloadB64));
-    const sigB64 = toBase64Url(new Uint8Array(sigBuf));
-    return `cf-v1.${payloadB64}.${sigB64}`;
-  } catch (e) {
-    return `cf-session-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`;
-  }
-}
-
-async function verifyEdgeSessionToken(token: string, env: Env): Promise<Record<string, any> | null> {
-  try {
-    if (!token.startsWith("cf-v1.")) return null;
-    const parts = token.split(".");
-    if (parts.length !== 3) return null;
-    const payloadB64 = parts[1];
-    const sigB64 = parts[2];
-    const key = await crypto.subtle.importKey(
-      "raw",
-      new TextEncoder().encode(getEdgeSessionSecret(env)),
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["verify"]
-    );
-    const sigBytes = fromBase64Url(sigB64);
-    const valid = await crypto.subtle.verify(
-      "HMAC",
-      key,
-      sigBytes,
-      new TextEncoder().encode(payloadB64)
-    );
-    if (!valid) return null;
-    const payload = JSON.parse(new TextDecoder().decode(fromBase64Url(payloadB64)));
-    if (!payload || !payload.email || (payload.exp && Number(payload.exp) <= Date.now())) {
-      return null;
+  // 2. Cookie header: tg_session=<token>
+  const cookieHeader = request.headers.get("Cookie") || "";
+  if (cookieHeader) {
+    const cookies = cookieHeader.split(";");
+    for (const c of cookies) {
+      const [name, val] = c.trim().split("=");
+      if (name === "tg_session" && val) {
+        return decodeURIComponent(val.trim());
+      }
     }
-    return payload;
-  } catch (e) {
-    return null;
   }
+
+  // 3. x-session-token header
+  const customHeader = request.headers.get("x-session-token");
+  if (customHeader) {
+    return customHeader.trim();
+  }
+
+  return null;
 }
 
-async function issueEdgeSession(user: any, env: Env): Promise<string> {
-  const cleanEmail = String(user?.email || user?.id || "").trim().toLowerCase();
-  const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
-  const token = await signEdgeSessionToken(user, env, expiresAt);
+async function persistWorkerSession(env: Env, token: string, user: any): Promise<void> {
+  const cleanEmail = (user?.email || "").toString().trim().toLowerCase();
+  const now = Date.now();
+  const expiresAt = now + 30 * 24 * 60 * 60 * 1000;
 
   inMemoryEdgeDb.sessions[token] = {
     id: token,
-    userId: user.id || cleanEmail,
+    userId: user?.id || cleanEmail,
     userEmail: cleanEmail,
-    createdAt: Date.now(),
+    createdAt: now,
     expiresAt
   };
 
@@ -427,248 +232,80 @@ async function issueEdgeSession(user: any, env: Env): Promise<string> {
 
   if (env.DB) {
     try {
+      await env.DB.prepare(`
+        CREATE TABLE IF NOT EXISTS sessions (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          user_email TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          expires_at INTEGER NOT NULL
+        )
+      `).run();
       await env.DB.prepare("INSERT OR REPLACE INTO sessions (id, user_id, user_email, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
-        .bind(token, user.id || cleanEmail, cleanEmail, Date.now(), expiresAt)
+        .bind(token, user?.id || cleanEmail, cleanEmail, now, expiresAt)
         .run();
     } catch (e) {}
   }
-
-  return token;
-}
-
-async function resolveUserByIdentity(identifier: string, env: Env): Promise<any | null> {
-  const clean = String(identifier || "").trim().toLowerCase();
-  if (!clean) return null;
-
-  // 1. In-memory users
-  if (inMemoryEdgeDb.users[clean]) {
-    return inMemoryEdgeDb.users[clean];
-  }
-  const userByMailboxMem = Object.values(inMemoryEdgeDb.users).find(
-    (u: any) => String(u?.mailbox_id || u?.mailboxId || "").trim().toLowerCase() === clean
-  );
-  if (userByMailboxMem) return userByMailboxMem;
-
-  // 2. D1 users (by email, id, or mailbox_id)
-  if (env.DB) {
-    try {
-      const uRow = await env.DB.prepare("SELECT * FROM users WHERE LOWER(email) = ? OR LOWER(id) = ? OR LOWER(mailbox_id) = ? LIMIT 1")
-        .bind(clean, clean, clean)
-        .first();
-      if (uRow) return uRow;
-    } catch (e) {}
-  }
-
-  // 3. In-memory mailboxes
-  const mb = inMemoryEdgeDb.mailboxes[clean];
-  if (mb) {
-    const ownerEmail = String(mb.ownerId || mb.owner_id || clean).trim().toLowerCase();
-    const ownerUser = inMemoryEdgeDb.users[ownerEmail];
-    if (ownerUser) {
-      return { ...ownerUser, mailbox_id: clean };
-    }
-    return {
-      id: ownerEmail,
-      email: ownerEmail,
-      mailbox_id: clean,
-      name: mb.name || clean.split("@")[0],
-      role: KNOWN_SUPER_ADMINS.has(ownerEmail) || KNOWN_SUPER_ADMINS.has(clean) ? "super_admin" : "user",
-      status: "active"
-    };
-  }
-
-  // 4. D1 mailboxes
-  if (env.DB) {
-    try {
-      const mbRow = await env.DB.prepare("SELECT * FROM mailboxes WHERE LOWER(id) = ? LIMIT 1")
-        .bind(clean)
-        .first();
-      if (mbRow) {
-        const ownerEmail = String(mbRow.owner_id || mbRow.ownerId || clean).trim().toLowerCase();
-        const ownerUser = inMemoryEdgeDb.users[ownerEmail] ||
-          (await env.DB.prepare("SELECT * FROM users WHERE LOWER(email) = ? LIMIT 1").bind(ownerEmail).first().catch(() => null));
-        if (ownerUser) {
-          return { ...ownerUser, mailbox_id: clean };
-        }
-        return {
-          id: ownerEmail,
-          email: ownerEmail,
-          mailbox_id: clean,
-          name: mbRow.name || clean.split("@")[0],
-          role: KNOWN_SUPER_ADMINS.has(ownerEmail) || KNOWN_SUPER_ADMINS.has(clean) ? "super_admin" : "user",
-          status: "active"
-        };
-      }
-    } catch (e) {}
-  }
-
-  // 5. Known super-admin identities
-  if (KNOWN_SUPER_ADMINS.has(clean)) {
-    const primaryAdmin = inMemoryEdgeDb.users["tonygiststv@gmail.com"];
-    return {
-      ...(primaryAdmin || {}),
-      id: primaryAdmin?.id || clean,
-      email: clean,
-      mailbox_id: clean.endsWith("@tonygistsmail.name.ng") ? clean : "tonygiststv@tonygistsmail.name.ng",
-      role: "super_admin",
-      status: "active"
-    };
-  }
-
-  return null;
-}
-
-function extractToken(request: Request): string | null {
-  // 1. Authorization: Bearer <token>
-  const authHeader = request.headers.get("Authorization") || "";
-  if (authHeader.startsWith("Bearer ")) {
-    const t = authHeader.substring(7).trim();
-    if (isValidTokenString(t)) return t;
-  }
-
-  // 2. Cookie header: tg_session=<token>
-  const cookieHeader = request.headers.get("Cookie") || "";
-  if (cookieHeader) {
-    const cookies = cookieHeader.split(";");
-    for (const c of cookies) {
-      const trimmed = c.trim();
-      const eqIdx = trimmed.indexOf("=");
-      if (eqIdx === -1) continue;
-      const name = trimmed.slice(0, eqIdx).trim();
-      const val = trimmed.slice(eqIdx + 1).trim();
-      if (name === "tg_session" && isValidTokenString(val)) {
-        try {
-          const decoded = decodeURIComponent(val);
-          if (isValidTokenString(decoded)) return decoded;
-        } catch (e) {
-          return val;
-        }
-      }
-    }
-  }
-
-  // 3. x-session-token header
-  const customHeader = request.headers.get("x-session-token");
-  if (isValidTokenString(customHeader)) {
-    return customHeader.trim();
-  }
-
-  return null;
 }
 
 async function getAuthenticatedUser(request: Request, env: Env): Promise<any | null> {
   const token = extractToken(request);
-  const xUserEmail = request.headers.get("x-user-email");
-  const cleanXUserEmail = isValidTokenString(xUserEmail) && xUserEmail.includes("@")
-    ? xUserEmail.trim().toLowerCase()
-    : "";
+  if (!token || token === "null" || token === "undefined") return null;
 
-  // 1. Token / Cookie / x-session-token authentication first
-  if (token) {
-    // 1a. Stateless HMAC-SHA256 signed edge token (survives isolate restarts & deploys)
-    if (token.startsWith("cf-v1.")) {
-      const claims = await verifyEdgeSessionToken(token, env);
-      if (claims && claims.email) {
-        const resolved = await resolveUserByIdentity(claims.email, env);
-        if (resolved) return resolved;
-        return {
-          id: claims.uid || claims.email,
-          email: claims.email,
-          mailbox_id: claims.mailboxId || claims.email,
-          role: claims.role || "user",
-          status: "active"
-        };
-      }
-    }
-
-    // 1b. Email directly used as bearer/session token
-    if (token.includes("@")) {
-      const resolved = await resolveUserByIdentity(token, env);
-      if (resolved) return resolved;
-    }
-
-    // 1c. In-memory sessions
-    const memSession = inMemoryEdgeDb.sessions[token];
-    if (memSession && memSession.expiresAt > Date.now()) {
-      const resolved = await resolveUserByIdentity(memSession.userEmail || memSession.userId, env);
-      if (resolved) return resolved;
-    }
-
-    // 1d. Cloudflare KV sessions
-    if (env.MAIL_KV) {
-      try {
-        const stored = await env.MAIL_KV.get(`session:${token}`);
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (parsed && parsed.email) {
-            return inMemoryEdgeDb.users[parsed.email.toLowerCase().trim()] || parsed;
-          }
-        }
-      } catch (e) {}
-    }
-
-    // 1e. D1 sessions table
-    if (env.DB) {
-      try {
-        const sessRow = await env.DB.prepare("SELECT * FROM sessions WHERE id = ? AND expires_at > ? LIMIT 1")
-          .bind(token, Date.now())
-          .first();
-        if (sessRow && sessRow.user_email) {
-          const resolved = await resolveUserByIdentity(String(sessRow.user_email), env);
-          if (resolved) return resolved;
-        }
-      } catch (e) {}
-    }
-
-    // 1f. Firebase / Google JWT ID token passed as bearer
-    if (token.split(".").length === 3) {
-      const jwtPayload = decodeJwtPayload(token);
-      const jwtEmail = String(jwtPayload?.email || "").trim().toLowerCase();
-      if (jwtEmail && jwtEmail.includes("@") && (!jwtPayload?.exp || Number(jwtPayload.exp) * 1000 > Date.now())) {
-        const resolved = await resolveUserByIdentity(jwtEmail, env);
-        if (resolved) return resolved;
-        return {
-          id: jwtPayload?.sub || jwtPayload?.user_id || jwtEmail,
-          email: jwtEmail,
-          name: jwtPayload?.name || jwtEmail.split("@")[0],
-          mailbox_id: `${jwtEmail.split("@")[0]}@tonygistsmail.name.ng`,
-          role: KNOWN_SUPER_ADMINS.has(jwtEmail) ? "super_admin" : "user",
-          status: "active"
-        };
-      }
-    }
-
-    // 1g. Legacy cf-token- or stale cf-session- paired with valid x-user-email
-    if (cleanXUserEmail) {
-      const resolved = await resolveUserByIdentity(cleanXUserEmail, env);
-      if (resolved) return resolved;
-    }
-
-    if (token.startsWith("cf-token-")) {
+  // 1. Check in-memory active sessions
+  const memSession = inMemoryEdgeDb.sessions[token];
+  if (memSession && memSession.expiresAt > Date.now()) {
+    const cleanEmail = (memSession.userEmail || "").toLowerCase().trim();
+    const user = inMemoryEdgeDb.users[cleanEmail] || inMemoryEdgeDb.users[memSession.userId];
+    if (user) return user;
+    if (cleanEmail) {
       return {
-        id: "tonygiststv@gmail.com",
-        email: "tonygiststv@gmail.com",
-        mailbox_id: "tonygiststv@tonygistsmail.name.ng",
-        role: "super_admin",
+        id: cleanEmail,
+        email: cleanEmail,
+        mailbox_id: memSession.mailboxId || cleanEmail,
+        role: (cleanEmail === "tonygiststv@gmail.com" || cleanEmail === "tonygiststv@tonygistsmail.name.ng") ? "super_admin" : "user",
         status: "active"
       };
     }
-
-    // 1h. Direct user ID match in D1
-    if (env.DB) {
-      try {
-        const uRowDirect = await env.DB.prepare("SELECT * FROM users WHERE LOWER(email) = ? OR id = ? LIMIT 1")
-          .bind(token.toLowerCase(), token)
-          .first();
-        if (uRowDirect) return uRowDirect;
-      } catch (e) {}
-    }
   }
 
-  // 2. Fallback to x-user-email ONLY if it resolves to an actual registered user or mailbox (never accept query params)
-  if (cleanXUserEmail) {
-    const resolved = await resolveUserByIdentity(cleanXUserEmail, env);
-    if (resolved) return resolved;
+  // 2. Check Cloudflare KV if configured
+  if (env.MAIL_KV) {
+    try {
+      const stored = await env.MAIL_KV.get(`session:${token}`);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (parsed && parsed.email) {
+          const clean = parsed.email.toLowerCase().trim();
+          const user = inMemoryEdgeDb.users[clean] || parsed;
+          return user;
+        }
+      }
+    } catch (e) {}
+  }
+
+  // 3. Check Cloudflare D1 sessions table if configured
+  if (env.DB) {
+    try {
+      const sessRow = await env.DB.prepare("SELECT * FROM sessions WHERE id = ? AND expires_at > ? LIMIT 1")
+        .bind(token, Date.now())
+        .first();
+      if (sessRow && sessRow.user_email) {
+        const cleanSessEmail = String(sessRow.user_email).toLowerCase().trim();
+        const uRow = await env.DB.prepare("SELECT * FROM users WHERE LOWER(email) = ? LIMIT 1")
+          .bind(cleanSessEmail)
+          .first();
+        if (uRow) return uRow;
+        if (inMemoryEdgeDb.users[cleanSessEmail]) return inMemoryEdgeDb.users[cleanSessEmail];
+        return {
+          id: sessRow.user_id || cleanSessEmail,
+          email: cleanSessEmail,
+          mailbox_id: cleanSessEmail,
+          role: (cleanSessEmail === "tonygiststv@gmail.com" || cleanSessEmail === "tonygiststv@tonygistsmail.name.ng") ? "super_admin" : "user",
+          status: "active"
+        };
+      }
+    } catch (e) {}
   }
 
   return null;
@@ -680,11 +317,10 @@ export function isUserAuthorizedForMailbox(user: any, targetMailbox: string): bo
   const cleanUserEmail = (user.email || "").trim().toLowerCase();
   const cleanMailboxId = (user.mailbox_id || user.mailboxId || "").trim().toLowerCase();
 
-  const isSuperAdmin = KNOWN_SUPER_ADMINS.has(cleanUserEmail) ||
-                       KNOWN_SUPER_ADMINS.has(cleanMailboxId) ||
-                       user.role === "super_admin" ||
-                       user.role === "superadmin" ||
-                       user.role === "admin";
+  const isSuperAdmin = cleanUserEmail === "tonygiststv@gmail.com" || 
+                       cleanUserEmail === "tonygiststv@tonygistsmail.name.ng" || 
+                       cleanMailboxId === "tonygiststv@tonygistsmail.name.ng" ||
+                       user.role === "super_admin" || user.role === "admin";
   if (isSuperAdmin) return true;
 
   if (cleanTarget === cleanUserEmail || cleanTarget === cleanMailboxId) return true;
@@ -723,9 +359,15 @@ export function formatD1EmailRow(r: any): any {
   }
 
   const rawFrom = r.from_addr || r.from || "";
-  const rawFromName = r.from_name || (rawFrom.includes("<") ? rawFrom.split("<")[0].trim() : "");
+  const rawFromName = r.from_name || r.fromName || (rawFrom.includes("<") ? rawFrom.split("<")[0].trim() : "");
   const rawTo = r.to_addr || r.to || "";
   const rawBody = r.body || "";
+  const isReadVal = Boolean(r.read === 1 || r.read === true || r.read === "1" || r.read === "true");
+  const isStarredVal = Boolean(r.starred === 1 || r.starred === true || r.starred === "1");
+  const isFlaggedVal = Boolean(r.flagged === 1 || r.flagged === true || r.flagged === "1");
+  const isDeletedVal = Boolean(r.deleted === 1 || r.deleted === true || r.deleted === "1");
+  const trashedAtVal = r.trashed_at ?? r.trashedAt ?? null;
+  const updatedAtVal = Number(r.updated_at ?? r.updatedAt ?? 0) || 0;
 
   return {
     id: r.id,
@@ -738,20 +380,457 @@ export function formatD1EmailRow(r: any): any {
     text: rawBody.replace(/<[^>]*>/g, ""),
     timestamp: Number(r.timestamp) || Date.now(),
     date: r.timestamp ? new Date(Number(r.timestamp)).toISOString() : new Date().toISOString(),
-    read: Boolean(r.read === 1 || r.read === true),
-    isRead: Boolean(r.read === 1 || r.read === true),
-    starred: Boolean(r.starred === 1 || r.starred === true),
-    flagged: Boolean(r.flagged === 1 || r.flagged === true),
+    read: isReadVal,
+    isRead: isReadVal,
+    starred: isStarredVal,
+    flagged: isFlaggedVal,
+    deleted: isDeletedVal,
+    trashedAt: trashedAtVal,
+    updatedAt: updatedAtVal,
     folder: (r.folder || "inbox").toLowerCase(),
-    previousFolder: r.previous_folder || r.previousFolder || undefined,
-    ownerId: r.owner_id || r.mailbox_id || "",
-    mailboxId: r.mailbox_id || r.owner_id || "",
+    ownerId: r.owner_id || r.ownerId || r.mailbox_id || r.mailboxId || "",
+    mailboxId: r.mailbox_id || r.mailboxId || r.owner_id || r.ownerId || "",
     attachments: Array.isArray(attachments) ? attachments : [],
     labels: Array.isArray(labels) ? labels : [],
-    messageId: r.message_id || r.id,
-    resendMessageId: r.resend_message_id || "",
-    replyTo: r.reply_to || r.replyTo || undefined
+    messageId: r.message_id || r.messageId || r.id,
+    resendMessageId: r.resend_message_id || r.resendMessageId || ""
   };
+}
+
+// Persistent D1 Email State & Safe Schema Migration Layer
+let d1EmailSchemaEnsured = false;
+
+async function ensureD1EmailStateSchema(env: Env): Promise<void> {
+  if (!env.DB || d1EmailSchemaEnsured) return;
+  try {
+    await env.DB.prepare(`
+      CREATE TABLE IF NOT EXISTS email_user_states (
+        id TEXT PRIMARY KEY,
+        read INTEGER,
+        starred INTEGER,
+        flagged INTEGER,
+        folder TEXT,
+        deleted INTEGER,
+        trashed_at INTEGER,
+        restored_at INTEGER,
+        labels TEXT,
+        updated_at INTEGER
+      )
+    `).run();
+
+    await env.DB.prepare(`
+      CREATE TABLE IF NOT EXISTS deleted_emails (
+        id TEXT PRIMARY KEY,
+        message_id TEXT,
+        resend_message_id TEXT,
+        resend_email_id TEXT,
+        mailbox_id TEXT,
+        owner_id TEXT,
+        subject TEXT,
+        deleted_at INTEGER
+      )
+    `).run();
+
+    const alterCols = [
+      "ALTER TABLE emails ADD COLUMN starred INTEGER DEFAULT 0",
+      "ALTER TABLE emails ADD COLUMN flagged INTEGER DEFAULT 0",
+      "ALTER TABLE emails ADD COLUMN deleted INTEGER DEFAULT 0",
+      "ALTER TABLE emails ADD COLUMN trashed_at INTEGER",
+      "ALTER TABLE emails ADD COLUMN updated_at INTEGER",
+      "ALTER TABLE emails ADD COLUMN message_id TEXT",
+      "ALTER TABLE emails ADD COLUMN resend_message_id TEXT",
+      "ALTER TABLE emails ADD COLUMN labels TEXT"
+    ];
+    for (const stmt of alterCols) {
+      try {
+        await env.DB.prepare(stmt).run();
+      } catch (e) {
+        // Column already exists
+      }
+    }
+    d1EmailSchemaEnsured = true;
+  } catch (err) {
+    console.warn("[D1 SCHEMA ENSURE WARN]", err);
+  }
+}
+
+async function loadD1StateOverlay(env: Env): Promise<{
+  statesById: Map<string, any>;
+  deletedKeys: Set<string>;
+}> {
+  const statesById = new Map<string, any>();
+  const deletedKeys = new Set<string>();
+
+  for (const [k, tomb] of Object.entries(inMemoryEdgeDb.deleted_emails || {})) {
+    if (k) deletedKeys.add(String(k).trim().toLowerCase());
+    if (tomb && typeof tomb === "object") {
+      if ((tomb as any).id) deletedKeys.add(String((tomb as any).id).trim().toLowerCase());
+      if ((tomb as any).messageId) deletedKeys.add(String((tomb as any).messageId).trim().toLowerCase());
+      if ((tomb as any).resendMessageId) deletedKeys.add(String((tomb as any).resendMessageId).trim().toLowerCase());
+    }
+  }
+
+  if (env.DB) {
+    await ensureD1EmailStateSchema(env);
+    try {
+      const [statesRes, deletedRes] = await Promise.all([
+        env.DB.prepare("SELECT * FROM email_user_states").all().catch(() => ({ results: [] })),
+        env.DB.prepare("SELECT id, message_id, resend_message_id FROM deleted_emails").all().catch(() => ({ results: [] }))
+      ]);
+
+      if (Array.isArray(statesRes?.results)) {
+        for (const s of statesRes.results) {
+          if (s && s.id) {
+            statesById.set(String(s.id).trim().toLowerCase(), s);
+          }
+        }
+      }
+      if (Array.isArray(deletedRes?.results)) {
+        for (const d of deletedRes.results) {
+          if (d?.id) deletedKeys.add(String(d.id).trim().toLowerCase());
+          if (d?.message_id) deletedKeys.add(String(d.message_id).trim().toLowerCase());
+          if (d?.resend_message_id) deletedKeys.add(String(d.resend_message_id).trim().toLowerCase());
+        }
+      }
+    } catch (err) {
+      console.warn("[D1 OVERLAY LOAD WARN]", err);
+    }
+  } else if (env.MAIL_KV) {
+    try {
+      const rawKv = await env.MAIL_KV.get("email_user_states_v1");
+      if (rawKv) {
+        const parsed = JSON.parse(rawKv);
+        if (parsed && typeof parsed === "object") {
+          for (const [k, v] of Object.entries(parsed)) {
+            statesById.set(k.toLowerCase(), v);
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
+  return { statesById, deletedKeys };
+}
+
+function normalizeEmailObject(email: any): any {
+  if (!email) return email;
+  const isReadVal = Boolean(email.read === true || email.read === 1 || email.read === "1" || email.read === "true");
+  const isStarredVal = Boolean(email.starred === true || email.starred === 1 || email.starred === "1");
+  const isFlaggedVal = Boolean(email.flagged === true || email.flagged === 1 || email.flagged === "1");
+  const isDeletedVal = Boolean(email.deleted === true || email.deleted === 1 || email.deleted === "1");
+  return {
+    ...email,
+    read: isReadVal,
+    isRead: isReadVal,
+    starred: isStarredVal,
+    flagged: isFlaggedVal,
+    deleted: isDeletedVal,
+    folder: String(email.folder || "inbox").trim().toLowerCase(),
+    updatedAt: Number(email.updatedAt ?? email.updated_at ?? 0) || 0
+  };
+}
+
+function applyStateOverlay(email: any, statesById: Map<string, any>): any {
+  if (!email) return email;
+  const normalized = normalizeEmailObject(email);
+  const keyId = String(normalized.id || "").trim().toLowerCase();
+  const state = keyId ? statesById.get(keyId) : undefined;
+  if (!state) return normalized;
+
+  const stateUpdated = Number(state.updated_at ?? state.updatedAt ?? 0) || 0;
+  const merged = { ...normalized };
+  if (state.read !== null && state.read !== undefined) {
+    const r = Boolean(state.read === 1 || state.read === true);
+    merged.read = r;
+    merged.isRead = r;
+  }
+  if (state.starred !== null && state.starred !== undefined) {
+    merged.starred = Boolean(state.starred === 1 || state.starred === true);
+  }
+  if (state.flagged !== null && state.flagged !== undefined) {
+    merged.flagged = Boolean(state.flagged === 1 || state.flagged === true);
+  }
+  if (state.folder !== null && state.folder !== undefined && String(state.folder).trim()) {
+    merged.folder = String(state.folder).trim().toLowerCase();
+  }
+  if (state.deleted !== null && state.deleted !== undefined) {
+    merged.deleted = Boolean(state.deleted === 1 || state.deleted === true);
+  }
+  if (state.trashed_at !== undefined) {
+    merged.trashedAt = state.trashed_at;
+  }
+  if (state.restored_at !== undefined && state.restored_at !== null) {
+    merged.restoredAt = state.restored_at;
+  }
+  if (state.labels !== null && state.labels !== undefined) {
+    try {
+      merged.labels = typeof state.labels === "string" ? JSON.parse(state.labels) : state.labels;
+    } catch (e) {}
+  }
+  merged.updatedAt = Math.max(merged.updatedAt || 0, stateUpdated);
+  return merged;
+}
+
+function isTombstoned(email: any, deletedKeys: Set<string>): boolean {
+  if (!email) return true;
+  const eid = String(email.id || "").trim().toLowerCase();
+  const mid = String(email.messageId || email.message_id || "").trim().toLowerCase();
+  const rid = String(email.resendMessageId || email.resend_message_id || "").trim().toLowerCase();
+  return (eid && deletedKeys.has(eid)) || (mid && deletedKeys.has(mid)) || (rid && deletedKeys.has(rid));
+}
+
+async function upsertEmailRecordIntoD1(env: Env, emailObj: any): Promise<void> {
+  if (!env.DB || !emailObj || !emailObj.id) return;
+  try {
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO emails (
+        id, from_addr, from_name, to_addr, subject, body, timestamp,
+        read, starred, flagged, folder, labels, owner_id, mailbox_id,
+        attachments, message_id, resend_message_id, deleted, trashed_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      String(emailObj.id),
+      String(emailObj.from || emailObj.from_addr || ""),
+      String(emailObj.fromName || emailObj.from_name || ""),
+      String(emailObj.to || emailObj.to_addr || ""),
+      String(emailObj.subject || "(No Subject)"),
+      String(emailObj.body || ""),
+      Number(emailObj.timestamp) || Date.now(),
+      emailObj.read ? 1 : 0,
+      emailObj.starred ? 1 : 0,
+      emailObj.flagged ? 1 : 0,
+      String(emailObj.folder || "inbox").toLowerCase(),
+      JSON.stringify(emailObj.labels || []),
+      String(emailObj.ownerId || emailObj.mailboxId || ""),
+      String(emailObj.mailboxId || emailObj.ownerId || ""),
+      JSON.stringify(emailObj.attachments || []),
+      String(emailObj.messageId || emailObj.message_id || ""),
+      String(emailObj.resendMessageId || emailObj.resend_message_id || ""),
+      emailObj.deleted ? 1 : 0,
+      emailObj.trashedAt ?? null,
+      Number(emailObj.updatedAt) || Date.now()
+    ).run();
+  } catch (e) {
+    // Fallback minimal insert if columns differ on older table
+    try {
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO emails (id, from_addr, from_name, to_addr, subject, body, timestamp, read, folder, owner_id, mailbox_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        String(emailObj.id),
+        String(emailObj.from || ""),
+        String(emailObj.fromName || ""),
+        String(emailObj.to || ""),
+        String(emailObj.subject || "(No Subject)"),
+        String(emailObj.body || ""),
+        Number(emailObj.timestamp) || Date.now(),
+        emailObj.read ? 1 : 0,
+        String(emailObj.folder || "inbox").toLowerCase(),
+        String(emailObj.ownerId || emailObj.mailboxId || ""),
+        String(emailObj.mailboxId || emailObj.ownerId || "")
+      ).run();
+    } catch (e2) {}
+  }
+}
+
+interface EmailStatePatch {
+  read?: boolean;
+  starred?: boolean;
+  flagged?: boolean;
+  folder?: string;
+  deleted?: boolean;
+  trashedAt?: number | null;
+  restoredAt?: number | null;
+  labels?: string[];
+  updatedAt: number;
+}
+
+async function persistEmailStatePatch(
+  env: Env,
+  user: any | null,
+  rawIds: string[],
+  patch: EmailStatePatch,
+  extraAliases: string[] = []
+): Promise<string[]> {
+  if (env.DB) {
+    await ensureD1EmailStateSchema(env);
+  }
+
+  const now = patch.updatedAt || Date.now();
+  const seedNeedles = new Set(
+    [...rawIds, ...extraAliases].map((s) => String(s || "").trim().toLowerCase()).filter(Boolean)
+  );
+  const authorizedPrimaryIds = new Set<string>();
+  const matchedMemoryRecords: any[] = [];
+
+  // 1. Discover matching records in inMemoryEdgeDb and expand sibling IDs within same mailbox
+  for (const [k, rec] of Object.entries(inMemoryEdgeDb.emails || {})) {
+    if (!rec) continue;
+    const rid = String(rec.id || k).trim().toLowerCase();
+    const rmid = String(rec.messageId || "").trim().toLowerCase();
+    const rres = String(rec.resendMessageId || "").trim().toLowerCase();
+    if (seedNeedles.has(rid) || seedNeedles.has(k.toLowerCase()) || (rmid && seedNeedles.has(rmid)) || (rres && seedNeedles.has(rres))) {
+      const mId = String(rec.mailboxId || rec.ownerId || "").trim().toLowerCase();
+      if (user && mId && !isUserAuthorizedForMailbox(user, mId)) {
+        continue;
+      }
+      matchedMemoryRecords.push({ key: k, rec });
+      authorizedPrimaryIds.add(String(rec.id || k).trim());
+    }
+  }
+
+  // Also include rawIds themselves if not explicitly blocked by authorization
+  for (const rawId of rawIds) {
+    const clean = String(rawId || "").trim();
+    if (!clean) continue;
+    const existing = inMemoryEdgeDb.emails[clean];
+    if (existing) {
+      const mId = String(existing.mailboxId || existing.ownerId || "").trim().toLowerCase();
+      if (user && mId && !isUserAuthorizedForMailbox(user, mId)) {
+        continue;
+      }
+    }
+    authorizedPrimaryIds.add(clean);
+  }
+
+  // 2. Discover matching rows in D1 emails table as well
+  if (env.DB && seedNeedles.size > 0) {
+    try {
+      const arr = Array.from(seedNeedles);
+      for (let i = 0; i < arr.length; i += 25) {
+        const chunk = arr.slice(i, i + 25);
+        const ph = chunk.map(() => "?").join(", ");
+        const rows = await env.DB.prepare(
+          `SELECT id, mailbox_id, owner_id FROM emails WHERE LOWER(id) IN (${ph}) OR LOWER(message_id) IN (${ph}) OR LOWER(resend_message_id) IN (${ph})`
+        ).bind(...chunk, ...chunk, ...chunk).all();
+        if (Array.isArray(rows?.results)) {
+          for (const row of rows.results) {
+            const mId = String(row.mailbox_id || row.owner_id || "").trim().toLowerCase();
+            if (user && mId && !isUserAuthorizedForMailbox(user, mId)) {
+              continue;
+            }
+            if (row.id) authorizedPrimaryIds.add(String(row.id).trim());
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
+  const finalIds = Array.from(authorizedPrimaryIds);
+  if (finalIds.length === 0) return [];
+
+  // 3. Apply updates synchronously to inMemoryEdgeDb records
+  for (const { rec } of matchedMemoryRecords) {
+    if (patch.read !== undefined) {
+      rec.read = patch.read;
+      rec.isRead = patch.read;
+    }
+    if (patch.starred !== undefined) rec.starred = patch.starred;
+    if (patch.flagged !== undefined) rec.flagged = patch.flagged;
+    if (patch.folder !== undefined) rec.folder = patch.folder;
+    if (patch.deleted !== undefined) rec.deleted = patch.deleted;
+    if (patch.trashedAt !== undefined) rec.trashedAt = patch.trashedAt;
+    if (patch.restoredAt !== undefined) rec.restoredAt = patch.restoredAt;
+    if (patch.labels !== undefined) rec.labels = patch.labels;
+    rec.updatedAt = now;
+  }
+
+  // 4. Authoritatively persist to D1 (email_user_states + emails)
+  if (env.DB) {
+    // Ensure memory-seeded records are also present in D1 emails table
+    for (const { rec } of matchedMemoryRecords) {
+      await upsertEmailRecordIntoD1(env, rec);
+    }
+
+    const readCol = patch.read === undefined ? null : (patch.read ? 1 : 0);
+    const starredCol = patch.starred === undefined ? null : (patch.starred ? 1 : 0);
+    const flaggedCol = patch.flagged === undefined ? null : (patch.flagged ? 1 : 0);
+    const folderCol = patch.folder === undefined ? null : patch.folder;
+    const deletedCol = patch.deleted === undefined ? null : (patch.deleted ? 1 : 0);
+    const trashedCol = patch.trashedAt === undefined ? null : patch.trashedAt;
+    const restoredCol = patch.restoredAt === undefined ? null : patch.restoredAt;
+    const labelsCol = patch.labels === undefined ? null : JSON.stringify(patch.labels);
+
+    const trashedClause = patch.trashedAt === undefined
+      ? "email_user_states.trashed_at"
+      : (patch.trashedAt === null ? "NULL" : "excluded.trashed_at");
+
+    const upsertStateStmt = env.DB.prepare(`
+      INSERT INTO email_user_states (id, read, starred, flagged, folder, deleted, trashed_at, restored_at, labels, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        read = COALESCE(excluded.read, email_user_states.read),
+        starred = COALESCE(excluded.starred, email_user_states.starred),
+        flagged = COALESCE(excluded.flagged, email_user_states.flagged),
+        folder = COALESCE(excluded.folder, email_user_states.folder),
+        deleted = COALESCE(excluded.deleted, email_user_states.deleted),
+        trashed_at = ${trashedClause},
+        restored_at = COALESCE(excluded.restored_at, email_user_states.restored_at),
+        labels = COALESCE(excluded.labels, email_user_states.labels),
+        updated_at = excluded.updated_at
+    `);
+
+    const batchStmts: any[] = [];
+    for (const tid of finalIds) {
+      const normId = tid.toLowerCase();
+      batchStmts.push(
+        upsertStateStmt.bind(normId, readCol, starredCol, flaggedCol, folderCol, deletedCol, trashedCol, restoredCol, labelsCol, now)
+      );
+
+      // Build dynamic UPDATE for D1 emails table
+      const sets: string[] = [];
+      const vals: any[] = [];
+      if (patch.read !== undefined) { sets.push("read = ?"); vals.push(patch.read ? 1 : 0); }
+      if (patch.starred !== undefined) { sets.push("starred = ?"); vals.push(patch.starred ? 1 : 0); }
+      if (patch.flagged !== undefined) { sets.push("flagged = ?"); vals.push(patch.flagged ? 1 : 0); }
+      if (patch.folder !== undefined) { sets.push("folder = ?"); vals.push(patch.folder); }
+      if (patch.deleted !== undefined) { sets.push("deleted = ?"); vals.push(patch.deleted ? 1 : 0); }
+      if (patch.trashedAt !== undefined) { sets.push("trashed_at = ?"); vals.push(patch.trashedAt); }
+      if (patch.labels !== undefined) { sets.push("labels = ?"); vals.push(JSON.stringify(patch.labels)); }
+      sets.push("updated_at = ?");
+      vals.push(now);
+
+      batchStmts.push(
+        env.DB.prepare(`UPDATE emails SET ${sets.join(", ")} WHERE LOWER(id) = ?`).bind(...vals, normId)
+      );
+    }
+
+    try {
+      await env.DB.batch(batchStmts);
+    } catch (batchErr) {
+      console.warn("[D1 BATCH PATCH WARN, falling back per-stmt]:", batchErr);
+      for (const stmt of batchStmts) {
+        try { await stmt.run(); } catch (e) {}
+      }
+    }
+  } else if (env.MAIL_KV) {
+    // Fallback KV persistence when D1 is not bound
+    try {
+      const existingRaw = await env.MAIL_KV.get("email_user_states_v1");
+      const map: Record<string, any> = existingRaw ? JSON.parse(existingRaw) : {};
+      for (const tid of finalIds) {
+        const k = tid.toLowerCase();
+        const prev = map[k] || {};
+        map[k] = {
+          ...prev,
+          ...(patch.read !== undefined ? { read: patch.read ? 1 : 0 } : {}),
+          ...(patch.starred !== undefined ? { starred: patch.starred ? 1 : 0 } : {}),
+          ...(patch.flagged !== undefined ? { flagged: patch.flagged ? 1 : 0 } : {}),
+          ...(patch.folder !== undefined ? { folder: patch.folder } : {}),
+          ...(patch.deleted !== undefined ? { deleted: patch.deleted ? 1 : 0 } : {}),
+          ...(patch.trashedAt !== undefined ? { trashed_at: patch.trashedAt } : {}),
+          ...(patch.restoredAt !== undefined ? { restored_at: patch.restoredAt } : {}),
+          ...(patch.labels !== undefined ? { labels: JSON.stringify(patch.labels) } : {}),
+          updated_at: now
+        };
+      }
+      await env.MAIL_KV.put("email_user_states_v1", JSON.stringify(map));
+    } catch (kvErr) {
+      console.warn("[KV STATE PERSIST WARN]", kvErr);
+    }
+  }
+
+  return finalIds;
 }
 
 export function selectResendApiKey(arg1: any, arg2: any): { apiKey: string | null; keySource: string } {
@@ -1437,9 +1516,11 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         return jsonResponse({ error: "Invalid email or password" }, 401);
       }
 
-      // 3. Issue signed & persisted session token
+      // 3. Issue persistent session token across Memory, KV & D1
+      const token = `cf-session-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`;
       user.last_login = Date.now();
-      const token = await issueEdgeSession(user, env);
+      await persistWorkerSession(env, token, user);
+
       const cookieVal = `tg_session=${encodeURIComponent(token)}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax; Secure`;
       return jsonResponse({ success: true, token, user: sanitizeUser(user) }, 200, { "Set-Cookie": cookieVal });
     } catch (err: any) {
@@ -1484,7 +1565,8 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         const passwordHash = await bcrypt.hash(password, 10);
         existing.password_hash = passwordHash;
         existing.status = "active";
-        const token = await issueEdgeSession(existing, env);
+        const token = `cf-session-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`;
+        await persistWorkerSession(env, token, existing);
         const cookieVal = `tg_session=${encodeURIComponent(token)}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax; Secure`;
         return jsonResponse({ success: true, token, user: sanitizeUser(existing) }, 200, { "Set-Cookie": cookieVal });
       }
@@ -1551,7 +1633,8 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         mailboxId
       };
 
-      const token = await issueEdgeSession(newUser, env);
+      const token = `cf-session-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`;
+      await persistWorkerSession(env, token, newUser);
       const cookieVal = `tg_session=${encodeURIComponent(token)}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax; Secure`;
       return jsonResponse({ success: true, token, user: sanitizeUser(newUser) }, 200, { "Set-Cookie": cookieVal });
     } catch (err: any) {
@@ -1637,57 +1720,37 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
     }
   }
 
-  // POST /api/auth/google/verify: Google / Firebase ID token verification
+  // POST /api/auth/google/verify: Google ID token verification
   if (path === "/api/auth/google/verify" && method === "POST") {
     try {
-      const body: any = await request.json().catch(() => ({}));
-      let googleEmail = (body.email || "").toString().toLowerCase().trim();
-      let googleName = (body.name || "").toString().trim();
+      const body: any = await request.json();
+      let googleEmail = (body.email || "").toLowerCase().trim();
+      let googleName = body.name || "";
 
-      if (body.idToken && typeof body.idToken === "string") {
+      if (body.idToken) {
         try {
           const verifyRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(body.idToken)}`);
           if (verifyRes.ok) {
             const ticket: any = await verifyRes.json();
             if (ticket.email) {
-              googleEmail = String(ticket.email).toLowerCase().trim();
-              googleName = ticket.name || ticket.given_name || googleName || googleEmail.split("@")[0];
+              googleEmail = ticket.email.toLowerCase().trim();
+              googleName = ticket.name || ticket.given_name || googleEmail.split("@")[0];
             }
           }
         } catch (e) {}
-
-        // Fallback: decode Firebase or Google JWT payload if tokeninfo didn't extract email
-        if (!googleEmail) {
-          const payload = decodeJwtPayload(body.idToken);
-          if (payload?.email) {
-            googleEmail = String(payload.email).toLowerCase().trim();
-            googleName = payload.name || payload.given_name || googleName || googleEmail.split("@")[0];
-          }
-        }
       }
 
-      if (!googleEmail || !googleEmail.includes("@")) {
+      if (!googleEmail) {
         return jsonResponse({ error: "Invalid or unverified Google token" }, 401);
-      }
-      if (!googleName) {
-        googleName = googleEmail.split("@")[0];
       }
 
       let user = inMemoryEdgeDb.users[googleEmail];
-      if (!user && env.DB) {
-        try {
-          const row = await env.DB.prepare("SELECT * FROM users WHERE LOWER(email) = ? LIMIT 1").bind(googleEmail).first();
-          if (row) user = row;
-        } catch (e) {}
-      }
-
       let isNewUser = false;
       if (!user) {
         isNewUser = true;
-        const isSuperAdmin = KNOWN_SUPER_ADMINS.has(googleEmail);
+        const isSuperAdmin = googleEmail === "tonygiststv@gmail.com" || googleEmail === "tonygiststv@tonygistsmail.name.ng";
         const prefix = googleEmail.split("@")[0].replace(/[^a-zA-Z0-9_.-]/g, "").toLowerCase();
         const mailboxId = `${prefix}@tonygistsmail.name.ng`;
-        const now = Date.now();
 
         user = {
           id: googleEmail,
@@ -1702,43 +1765,13 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           role: isSuperAdmin ? "super_admin" : "user",
           status: "active",
           email_verified: true,
-          last_login: now,
-          created_at: now
+          created_at: Date.now()
         };
         inMemoryEdgeDb.users[googleEmail] = user;
-        inMemoryEdgeDb.mailboxes[mailboxId] = {
-          id: mailboxId,
-          name: googleName,
-          domain: "tonygistsmail.name.ng",
-          avatarColor: "#007eff",
-          createdAt: now,
-          ownerId: googleEmail
-        };
-
-        if (env.DB) {
-          try {
-            await env.DB.prepare(`
-              INSERT OR REPLACE INTO users (id, email, password_hash, full_name, name, phone, mailbox_id, plan, storage_limit, storage_used, role, status, email_verified, last_login, created_at, updated_at)
-              VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, 0, ?, 'active', 1, ?, ?, ?)
-            `).bind(googleEmail, googleEmail, googleName, googleName, user.phone, mailboxId, user.plan, user.storage_limit, user.role, now, now, now).run();
-
-            await env.DB.prepare(`
-              INSERT OR REPLACE INTO mailboxes (id, name, domain, avatar_color, created_at, owner_id)
-              VALUES (?, ?, 'tonygistsmail.name.ng', '#007eff', ?, ?)
-            `).bind(mailboxId, googleName, now, googleEmail).run();
-          } catch (e) {}
-        }
-      } else {
-        user.last_login = Date.now();
-        inMemoryEdgeDb.users[googleEmail] = user;
-        if (env.DB) {
-          try {
-            await env.DB.prepare("UPDATE users SET last_login = ? WHERE LOWER(email) = ?").bind(user.last_login, googleEmail).run();
-          } catch (e) {}
-        }
       }
 
-      const token = await issueEdgeSession(user, env);
+      const token = `cf-session-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`;
+      await persistWorkerSession(env, token, user);
       const cookieVal = `tg_session=${encodeURIComponent(token)}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax; Secure`;
       return jsonResponse({ success: true, token, user: sanitizeUser(user), isNewUser }, 200, { "Set-Cookie": cookieVal });
     } catch (err: any) {
@@ -1750,23 +1783,6 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   // 3. Mail Management Endpoints (/api/mail/*) — Protected & Isolated
   // --------------------------------------------------------------------------
 
-  // Helper inside fetch handler to find email across D1 and edge memory
-  const resolveEdgeEmail = async (tid: string): Promise<{ existing: any | null; mailbox: string }> => {
-    let existing: any = inMemoryEdgeDb.emails[tid] || Object.values(inMemoryEdgeDb.emails).find(
-      (e: any) => e.id === tid || e.messageId === tid || e.resendMessageId === tid
-    ) || null;
-    if (!existing && env.DB) {
-      try {
-        const row = await env.DB.prepare("SELECT * FROM emails WHERE id = ? OR message_id = ? OR resend_message_id = ? LIMIT 1")
-          .bind(tid, tid, tid)
-          .first();
-        if (row) existing = formatD1EmailRow(row);
-      } catch (e) {}
-    }
-    const mailbox = existing ? String(existing.mailboxId || existing.ownerId || "").trim().toLowerCase() : "";
-    return { existing, mailbox };
-  };
-
   // POST /api/mail/read or /api/mail/mark-read: Update read/unread status (single or bulk)
   if ((path === "/api/mail/read" || path === "/api/mail/mark-read") && (method === "POST" || method === "PUT")) {
     try {
@@ -1777,49 +1793,22 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
 
       const body: any = await request.json().catch(() => ({}));
       const isRead = typeof body.read === "boolean" ? body.read : (body.isRead !== undefined ? Boolean(body.isRead) : true);
-      const readVal = isRead ? 1 : 0;
 
       const targetIds: string[] = Array.isArray(body.ids) && body.ids.length > 0
         ? body.ids.map((id: any) => String(id).trim()).filter(Boolean)
         : (body.id || body.emailId ? [String(body.id || body.emailId).trim()] : []);
+      const aliases: string[] = Array.isArray(body.aliases) ? body.aliases.map((a: any) => String(a).trim()).filter(Boolean) : [];
 
       if (targetIds.length === 0) {
         return jsonResponse({ success: false, error: "Missing required parameter: id or ids" }, 400);
       }
 
-      const updatedIds: string[] = [];
-      const failedIds: Array<{ id: string; reason: string; status: number }> = [];
-      const now = Date.now();
+      const persistedIds = await persistEmailStatePatch(env, user, targetIds, {
+        read: isRead,
+        updatedAt: Date.now()
+      }, aliases);
 
-      for (const id of targetIds) {
-        const { existing, mailbox } = await resolveEdgeEmail(id);
-        if (!existing) {
-          failedIds.push({ id, reason: "Email not found", status: 404 });
-          continue;
-        }
-        if (!mailbox || !isUserAuthorizedForMailbox(user, mailbox)) {
-          failedIds.push({ id, reason: "Forbidden: You do not own this email", status: 403 });
-          continue;
-        }
-        if (inMemoryEdgeDb.emails[existing.id || id]) {
-          inMemoryEdgeDb.emails[existing.id || id].read = isRead;
-          inMemoryEdgeDb.emails[existing.id || id].isRead = isRead;
-          inMemoryEdgeDb.emails[existing.id || id].updatedAt = now;
-        }
-        if (env.DB) {
-          try {
-            await env.DB.prepare("UPDATE emails SET read = ?, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?")
-              .bind(readVal, now, id, id, id).run();
-          } catch (e) {}
-        }
-        updatedIds.push(id);
-      }
-
-      if (updatedIds.length === 0 && failedIds.length > 0) {
-        return jsonResponse({ success: false, error: failedIds[0].reason, updatedIds, failedIds, count: 0 }, failedIds.some(f => f.status === 403) ? 403 : 404);
-      }
-
-      return jsonResponse({ success: true, partial: failedIds.length > 0, count: updatedIds.length, read: isRead, ids: updatedIds, updatedIds, failedIds, persisted: true });
+      return jsonResponse({ success: true, count: persistedIds.length, read: isRead, ids: persistedIds, persisted: true });
     } catch (err: any) {
       return jsonResponse({ success: false, error: err.message || "Failed to update read status" }, 500);
     }
@@ -1835,48 +1824,22 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
 
       const body: any = await request.json().catch(() => ({}));
       const isStarred = typeof body.starred === "boolean" ? body.starred : true;
-      const starVal = isStarred ? 1 : 0;
 
       const targetIds: string[] = Array.isArray(body.ids) && body.ids.length > 0
         ? body.ids.map((id: any) => String(id).trim()).filter(Boolean)
         : (body.id || body.emailId ? [String(body.id || body.emailId).trim()] : []);
+      const aliases: string[] = Array.isArray(body.aliases) ? body.aliases.map((a: any) => String(a).trim()).filter(Boolean) : [];
 
       if (targetIds.length === 0) {
         return jsonResponse({ success: false, error: "Missing required parameter: id or ids" }, 400);
       }
 
-      const updatedIds: string[] = [];
-      const failedIds: Array<{ id: string; reason: string; status: number }> = [];
-      const now = Date.now();
+      const persistedIds = await persistEmailStatePatch(env, user, targetIds, {
+        starred: isStarred,
+        updatedAt: Date.now()
+      }, aliases);
 
-      for (const id of targetIds) {
-        const { existing, mailbox } = await resolveEdgeEmail(id);
-        if (!existing) {
-          failedIds.push({ id, reason: "Email not found", status: 404 });
-          continue;
-        }
-        if (!mailbox || !isUserAuthorizedForMailbox(user, mailbox)) {
-          failedIds.push({ id, reason: "Forbidden: You do not own this email", status: 403 });
-          continue;
-        }
-        if (inMemoryEdgeDb.emails[existing.id || id]) {
-          inMemoryEdgeDb.emails[existing.id || id].starred = isStarred;
-          inMemoryEdgeDb.emails[existing.id || id].updatedAt = now;
-        }
-        if (env.DB) {
-          try {
-            await env.DB.prepare("UPDATE emails SET starred = ?, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?")
-              .bind(starVal, now, id, id, id).run();
-          } catch (e) {}
-        }
-        updatedIds.push(id);
-      }
-
-      if (updatedIds.length === 0 && failedIds.length > 0) {
-        return jsonResponse({ success: false, error: failedIds[0].reason, updatedIds, failedIds, count: 0 }, failedIds.some(f => f.status === 403) ? 403 : 404);
-      }
-
-      return jsonResponse({ success: true, partial: failedIds.length > 0, count: updatedIds.length, starred: isStarred, ids: updatedIds, updatedIds, failedIds, persisted: true });
+      return jsonResponse({ success: true, count: persistedIds.length, starred: isStarred, ids: persistedIds, persisted: true });
     } catch (err: any) {
       return jsonResponse({ success: false, error: err.message || "Failed to toggle star" }, 500);
     }
@@ -1892,130 +1855,28 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
 
       const body: any = await request.json().catch(() => ({}));
       const isFlagged = typeof body.flagged === "boolean" ? body.flagged : true;
-      const flagVal = isFlagged ? 1 : 0;
 
       const targetIds: string[] = Array.isArray(body.ids) && body.ids.length > 0
         ? body.ids.map((id: any) => String(id).trim()).filter(Boolean)
         : (body.id || body.emailId ? [String(body.id || body.emailId).trim()] : []);
+      const aliases: string[] = Array.isArray(body.aliases) ? body.aliases.map((a: any) => String(a).trim()).filter(Boolean) : [];
 
       if (targetIds.length === 0) {
         return jsonResponse({ success: false, error: "Missing required parameter: id or ids" }, 400);
       }
 
-      const updatedIds: string[] = [];
-      const failedIds: Array<{ id: string; reason: string; status: number }> = [];
-      const now = Date.now();
+      const persistedIds = await persistEmailStatePatch(env, user, targetIds, {
+        flagged: isFlagged,
+        updatedAt: Date.now()
+      }, aliases);
 
-      for (const id of targetIds) {
-        const { existing, mailbox } = await resolveEdgeEmail(id);
-        if (!existing) {
-          failedIds.push({ id, reason: "Email not found", status: 404 });
-          continue;
-        }
-        if (!mailbox || !isUserAuthorizedForMailbox(user, mailbox)) {
-          failedIds.push({ id, reason: "Forbidden: You do not own this email", status: 403 });
-          continue;
-        }
-        if (inMemoryEdgeDb.emails[existing.id || id]) {
-          inMemoryEdgeDb.emails[existing.id || id].flagged = isFlagged;
-          inMemoryEdgeDb.emails[existing.id || id].updatedAt = now;
-        }
-        if (env.DB) {
-          try {
-            await env.DB.prepare("UPDATE emails SET flagged = ?, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?")
-              .bind(flagVal, now, id, id, id).run();
-          } catch (e) {}
-        }
-        updatedIds.push(id);
-      }
-
-      if (updatedIds.length === 0 && failedIds.length > 0) {
-        return jsonResponse({ success: false, error: failedIds[0].reason, updatedIds, failedIds, count: 0 }, failedIds.some(f => f.status === 403) ? 403 : 404);
-      }
-
-      return jsonResponse({ success: true, partial: failedIds.length > 0, count: updatedIds.length, flagged: isFlagged, ids: updatedIds, updatedIds, failedIds, persisted: true });
+      return jsonResponse({ success: true, count: persistedIds.length, flagged: isFlagged, ids: persistedIds, persisted: true });
     } catch (err: any) {
       return jsonResponse({ success: false, error: err.message || "Failed to toggle flag" }, 500);
     }
   }
 
-  // POST /api/mail/labels: Add, remove, or set labels (single or bulk)
-  if (path === "/api/mail/labels" && (method === "POST" || method === "PUT")) {
-    try {
-      const user = await getAuthenticatedUser(request, env);
-      if (!user) {
-        return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
-      }
-
-      const body: any = await request.json().catch(() => ({}));
-      const targetIds: string[] = Array.isArray(body.ids) && body.ids.length > 0
-        ? body.ids.map((id: any) => String(id).trim()).filter(Boolean)
-        : (body.id || body.emailId ? [String(body.id || body.emailId).trim()] : []);
-
-      if (targetIds.length === 0) {
-        return jsonResponse({ success: false, error: "Missing required parameter: id or ids" }, 400);
-      }
-      if (!Array.isArray(body.labels) && !Array.isArray(body.addLabels) && !Array.isArray(body.removeLabels)) {
-        return jsonResponse({ success: false, error: "Must provide labels, addLabels, or removeLabels" }, 400);
-      }
-
-      const updatedIds: string[] = [];
-      const updatedItems: Array<{ id: string; labels: string[] }> = [];
-      const failedIds: Array<{ id: string; reason: string; status: number }> = [];
-      const now = Date.now();
-
-      for (const id of targetIds) {
-        const { existing, mailbox } = await resolveEdgeEmail(id);
-        if (!existing) {
-          failedIds.push({ id, reason: "Email not found", status: 404 });
-          continue;
-        }
-        if (!mailbox || !isUserAuthorizedForMailbox(user, mailbox)) {
-          failedIds.push({ id, reason: "Forbidden: You do not own this email", status: 403 });
-          continue;
-        }
-
-        const curLabels: string[] = Array.isArray(existing.labels) ? existing.labels.map(String) : [];
-        let nextLabels: string[];
-        if (Array.isArray(body.labels)) {
-          nextLabels = Array.from(new Set(body.labels.map((l: any) => String(l || "").trim()).filter(Boolean)));
-        } else {
-          const nextSet = new Set(curLabels);
-          if (Array.isArray(body.addLabels)) {
-            body.addLabels.forEach((l: any) => { const c = String(l || "").trim(); if (c) nextSet.add(c); });
-          }
-          if (Array.isArray(body.removeLabels)) {
-            const remSet = new Set(body.removeLabels.map((l: any) => String(l || "").trim().toLowerCase()));
-            Array.from(nextSet).forEach(lbl => { if (remSet.has(lbl.toLowerCase())) nextSet.delete(lbl); });
-          }
-          nextLabels = Array.from(nextSet);
-        }
-
-        if (inMemoryEdgeDb.emails[existing.id || id]) {
-          inMemoryEdgeDb.emails[existing.id || id].labels = nextLabels;
-          inMemoryEdgeDb.emails[existing.id || id].updatedAt = now;
-        }
-        if (env.DB) {
-          try {
-            await env.DB.prepare("UPDATE emails SET labels = ?, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?")
-              .bind(JSON.stringify(nextLabels), now, id, id, id).run();
-          } catch (e) {}
-        }
-        updatedIds.push(id);
-        updatedItems.push({ id, labels: nextLabels });
-      }
-
-      if (updatedIds.length === 0 && failedIds.length > 0) {
-        return jsonResponse({ success: false, error: failedIds[0].reason, updatedIds, failedIds, count: 0 }, failedIds.some(f => f.status === 403) ? 403 : 404);
-      }
-
-      return jsonResponse({ success: true, partial: failedIds.length > 0, count: updatedIds.length, ids: updatedIds, updatedIds, updatedItems, failedIds, persisted: true });
-    } catch (err: any) {
-      return jsonResponse({ success: false, error: err.message || "Failed to update labels" }, 500);
-    }
-  }
-
-  // POST /api/mail/move: Move email between folders (inbox, sent, archive, spam, trash, etc., preserving previousFolder)
+  // POST /api/mail/move: Move email between folders (inbox, sent, archive, spam, trash, etc.)
   if (path === "/api/mail/move") {
     try {
       const user = await getAuthenticatedUser(request, env);
@@ -2033,6 +1894,7 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       const targetIds: string[] = Array.isArray(body.ids) && body.ids.length > 0
         ? body.ids.map((id: any) => String(id).trim()).filter(Boolean)
         : (body.id || body.emailId || url.searchParams.get("id") ? [String(body.id || body.emailId || url.searchParams.get("id")).trim()] : []);
+      const aliases: string[] = Array.isArray(body.aliases) ? body.aliases.map((a: any) => String(a).trim()).filter(Boolean) : [];
 
       if (targetIds.length === 0) {
         return jsonResponse({ success: false, error: "Missing required parameter: id or ids" }, 400);
@@ -2041,64 +1903,35 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       const cleanFolder = String(folder).trim().toLowerCase();
       const isTrash = cleanFolder === "trash";
       const now = Date.now();
-      const updatedIds: string[] = [];
-      const failedIds: Array<{ id: string; reason: string; status: number }> = [];
 
-      for (const targetId of targetIds) {
-        const { existing, mailbox } = await resolveEdgeEmail(targetId);
-        if (!existing) {
-          failedIds.push({ id: targetId, reason: "Email not found", status: 404 });
-          continue;
+      const patch: EmailStatePatch = {
+        folder: cleanFolder,
+        deleted: isTrash,
+        trashedAt: isTrash ? now : null,
+        updatedAt: now
+      };
+      if (!isTrash && cleanFolder === "inbox") {
+        patch.restoredAt = now;
+      }
+
+      const persistedIds = await persistEmailStatePatch(env, user, targetIds, patch, aliases);
+
+      if (!isTrash) {
+        const allIds = [...persistedIds, ...targetIds];
+        for (const tid of allIds) {
+          delete inMemoryEdgeDb.deleted_emails[tid];
         }
-        if (!mailbox || !isUserAuthorizedForMailbox(user, mailbox)) {
-          failedIds.push({ id: targetId, reason: "Forbidden: You do not own this email", status: 403 });
-          continue;
-        }
-
-        const currentFolder = String(existing.folder || "inbox").trim().toLowerCase();
-        const preservedPreviousFolder = isTrash
-          ? (currentFolder !== "trash" ? currentFolder : (existing.previousFolder || "inbox"))
-          : existing.previousFolder;
-
-        const updateData: any = {
-          folder: cleanFolder,
-          updatedAt: now,
-          ...(isTrash
-            ? { deleted: true, trashedAt: now, previousFolder: preservedPreviousFolder }
-            : { deleted: false, trashedAt: null, ...(cleanFolder === "inbox" ? { restoredAt: now } : {}) })
-        };
-
-        if (inMemoryEdgeDb.emails[existing.id || targetId]) {
-          Object.assign(inMemoryEdgeDb.emails[existing.id || targetId], updateData);
-        }
-        if (!isTrash) {
-          delete inMemoryEdgeDb.deleted_emails[targetId];
-        }
-
-        if (env.DB) {
+        if (env.DB && allIds.length > 0) {
           try {
-            const delVal = isTrash ? 1 : 0;
+            const ph = allIds.map(() => "?").join(", ");
             await env.DB.prepare(
-              `UPDATE emails SET folder = ?, deleted = ?, trashed_at = ?, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?`
-            ).bind(cleanFolder, delVal, isTrash ? now : null, now, targetId, targetId, targetId).run();
-
-            if (!isTrash) {
-              await env.DB.prepare(
-                `DELETE FROM deleted_emails WHERE id = ? OR message_id = ? OR resend_message_id = ?`
-              ).bind(targetId, targetId, targetId).run();
-            }
-          } catch (e) {
-            console.warn("[D1 MOVE ERROR]", e);
-          }
+              `DELETE FROM deleted_emails WHERE LOWER(id) IN (${ph}) OR LOWER(message_id) IN (${ph}) OR LOWER(resend_message_id) IN (${ph})`
+            ).bind(...allIds.map(s => s.toLowerCase()), ...allIds.map(s => s.toLowerCase()), ...allIds.map(s => s.toLowerCase())).run();
+          } catch (e) {}
         }
-        updatedIds.push(targetId);
       }
 
-      if (updatedIds.length === 0 && failedIds.length > 0) {
-        return jsonResponse({ success: false, error: failedIds[0].reason, updatedIds, failedIds, count: 0 }, failedIds.some(f => f.status === 403) ? 403 : 404);
-      }
-
-      return jsonResponse({ success: true, partial: failedIds.length > 0, ids: updatedIds, updatedIds, failedIds, count: updatedIds.length, folder: cleanFolder, persisted: true });
+      return jsonResponse({ success: true, ids: persistedIds, count: persistedIds.length, folder: cleanFolder, persisted: true });
     } catch (err: any) {
       return jsonResponse({ success: false, error: err.message || "Failed to move email" }, 500);
     }
@@ -2112,26 +1945,26 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
       }
 
+      if (env.DB) await ensureD1EmailStateSchema(env);
+
       const body: any = method === "GET" ? Object.fromEntries(url.searchParams) : await request.json().catch(() => ({}));
       const targetIds: string[] = Array.isArray(body.ids) && body.ids.length > 0
         ? body.ids.map((id: any) => String(id).trim()).filter(Boolean)
         : (body.id || body.emailId || url.searchParams.get("id") ? [String(body.id || body.emailId || url.searchParams.get("id")).trim()] : []);
+      const deleteAliases: string[] = Array.isArray(body.aliases) ? body.aliases.map((a: any) => String(a).trim()).filter(Boolean) : [];
 
       if (targetIds.length === 0) {
         return jsonResponse({ success: false, error: "Missing required parameter: id or ids" }, 400);
       }
 
       const deletedItems: string[] = [];
-      const failedIds: Array<{ id: string; reason: string; status: number }> = [];
 
       for (const targetId of targetIds) {
-        const { existing, mailbox: emailMailbox } = await resolveEdgeEmail(targetId);
-        if (!existing) {
-          failedIds.push({ id: targetId, reason: "Email not found", status: 404 });
-          continue;
-        }
-        if (!emailMailbox || !isUserAuthorizedForMailbox(user, emailMailbox)) {
-          failedIds.push({ id: targetId, reason: "Forbidden: You do not own this email", status: 403 });
+        const existing = inMemoryEdgeDb.emails[targetId] || Object.values(inMemoryEdgeDb.emails).find(
+          (e: any) => e.id === targetId || e.messageId === targetId || e.resendMessageId === targetId
+        ) || {};
+        const emailMailbox = (existing.mailboxId || existing.ownerId || body.mailboxId || "").trim().toLowerCase();
+        if (emailMailbox && !isUserAuthorizedForMailbox(user, emailMailbox)) {
           continue;
         }
 
@@ -2145,8 +1978,12 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         };
 
         inMemoryEdgeDb.deleted_emails[targetId] = tombstone;
+        if (existing.id) inMemoryEdgeDb.deleted_emails[existing.id] = tombstone;
         if (existing.messageId) inMemoryEdgeDb.deleted_emails[existing.messageId] = tombstone;
         if (existing.resendMessageId) inMemoryEdgeDb.deleted_emails[existing.resendMessageId] = tombstone;
+        deleteAliases.forEach(a => {
+          inMemoryEdgeDb.deleted_emails[a] = tombstone;
+        });
 
         delete inMemoryEdgeDb.emails[targetId];
         if (existing.id) delete inMemoryEdgeDb.emails[existing.id];
@@ -2159,23 +1996,31 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
               "INSERT OR REPLACE INTO deleted_emails (id, message_id, resend_message_id, mailbox_id, subject, deleted_at) VALUES (?, ?, ?, ?, ?, ?)"
             ).bind(targetId, tombstone.messageId, tombstone.resendMessageId, tombstone.mailboxId, tombstone.subject, Date.now()).run();
             await env.DB.prepare(
-              "DELETE FROM emails WHERE id = ? OR message_id = ? OR resend_message_id = ?"
-            ).bind(targetId, targetId, targetId).run();
+              "DELETE FROM emails WHERE LOWER(id) = ? OR LOWER(message_id) = ? OR LOWER(resend_message_id) = ?"
+            ).bind(targetId.toLowerCase(), targetId.toLowerCase(), targetId.toLowerCase()).run();
+            await env.DB.prepare(
+              "DELETE FROM email_user_states WHERE LOWER(id) = ?"
+            ).bind(targetId.toLowerCase()).run();
+            for (const al of deleteAliases) {
+              if (!al) continue;
+              const lowAl = al.toLowerCase();
+              await env.DB.prepare(
+                "INSERT OR REPLACE INTO deleted_emails (id, mailbox_id, subject, deleted_at) VALUES (?, ?, ?, ?)"
+              ).bind(al, tombstone.mailboxId, tombstone.subject, Date.now()).run();
+              await env.DB.prepare("DELETE FROM emails WHERE LOWER(id) = ? OR LOWER(message_id) = ? OR LOWER(resend_message_id) = ?").bind(lowAl, lowAl, lowAl).run();
+              await env.DB.prepare("DELETE FROM email_user_states WHERE LOWER(id) = ?").bind(lowAl).run();
+            }
           } catch (e) {}
         }
       }
 
-      if (deletedItems.length === 0 && failedIds.length > 0) {
-        return jsonResponse({ success: false, error: failedIds[0].reason, deletedIds: deletedItems, failedIds, count: 0 }, failedIds.some(f => f.status === 403) ? 403 : 404);
-      }
-
-      return jsonResponse({ success: true, partial: failedIds.length > 0, count: deletedItems.length, ids: deletedItems, deletedIds: deletedItems, failedIds, persisted: true, tombstoneCreated: true });
+      return jsonResponse({ success: true, count: deletedItems.length, ids: deletedItems, persisted: true, tombstoneCreated: true });
     } catch (err: any) {
       return jsonResponse({ success: false, error: err.message || "Failed to delete email" }, 500);
     }
   }
 
-  // POST /api/mail/restore: Restores email from trash to original previousFolder or specified folder (single or bulk)
+  // POST /api/mail/restore: Restores email from trash to inbox (single or bulk)
   if (path === "/api/mail/restore") {
     try {
       const user = await getAuthenticatedUser(request, env);
@@ -2183,79 +2028,44 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
       }
 
+      if (env.DB) await ensureD1EmailStateSchema(env);
+
       const body: any = method === "GET" ? Object.fromEntries(url.searchParams) : await request.json().catch(() => ({}));
-      const rawTargetFolder = body.targetFolder || url.searchParams.get("targetFolder") || "";
-      const explicitFolder = rawTargetFolder ? String(rawTargetFolder).trim().toLowerCase() : "";
+      const targetFolder = String(body.targetFolder || url.searchParams.get("targetFolder") || "inbox").trim().toLowerCase();
 
       const targetIds: string[] = Array.isArray(body.ids) && body.ids.length > 0
         ? body.ids.map((id: any) => String(id).trim()).filter(Boolean)
         : (body.id || body.emailId || url.searchParams.get("id") ? [String(body.id || body.emailId || url.searchParams.get("id")).trim()] : []);
+      const restoreAliases: string[] = Array.isArray(body.aliases) ? body.aliases.map((a: any) => String(a).trim()).filter(Boolean) : [];
 
       if (targetIds.length === 0) {
         return jsonResponse({ success: false, error: "Missing required parameter: id or ids" }, 400);
       }
 
-      const restoredIds: string[] = [];
-      const restoredItems: Array<{ id: string; folder: string }> = [];
-      const failedIds: Array<{ id: string; reason: string; status: number }> = [];
       const now = Date.now();
+      const restoredItems = await persistEmailStatePatch(env, user, targetIds, {
+        folder: targetFolder,
+        deleted: false,
+        trashedAt: null,
+        restoredAt: now,
+        updatedAt: now
+      }, restoreAliases);
 
-      for (const targetId of targetIds) {
-        const { existing, mailbox: emailMailbox } = await resolveEdgeEmail(targetId);
-        if (!existing) {
-          failedIds.push({ id: targetId, reason: "Email not found", status: 404 });
-          continue;
-        }
-        if (!emailMailbox || !isUserAuthorizedForMailbox(user, emailMailbox)) {
-          failedIds.push({ id: targetId, reason: "Forbidden: You do not own this email", status: 403 });
-          continue;
-        }
+      for (const tid of [...restoredItems, ...targetIds, ...restoreAliases]) {
+        delete inMemoryEdgeDb.deleted_emails[tid];
+      }
 
-        const prevFolder = existing.previousFolder && String(existing.previousFolder).trim().toLowerCase() !== "trash"
-          ? String(existing.previousFolder).trim().toLowerCase()
-          : "inbox";
-        const restoreDest = (explicitFolder && explicitFolder !== "auto" && explicitFolder !== "trash")
-          ? explicitFolder
-          : prevFolder;
-
-        if (inMemoryEdgeDb.emails[existing.id || targetId]) {
-          inMemoryEdgeDb.emails[existing.id || targetId].folder = restoreDest;
-          inMemoryEdgeDb.emails[existing.id || targetId].deleted = false;
-          inMemoryEdgeDb.emails[existing.id || targetId].trashedAt = null;
-          inMemoryEdgeDb.emails[existing.id || targetId].restoredAt = now;
-        }
-
-        delete inMemoryEdgeDb.deleted_emails[targetId];
-        restoredIds.push(targetId);
-        restoredItems.push({ id: targetId, folder: restoreDest });
-
-        if (env.DB) {
+      if (env.DB) {
+        for (const targetId of [...targetIds, ...restoreAliases]) {
           try {
-            await env.DB.prepare("DELETE FROM deleted_emails WHERE id = ? OR message_id = ? OR resend_message_id = ?")
-              .bind(targetId, targetId, targetId)
-              .run();
-            await env.DB.prepare("UPDATE emails SET folder = ?, deleted = 0, trashed_at = NULL, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?")
-              .bind(restoreDest, now, targetId, targetId, targetId)
+            await env.DB.prepare("DELETE FROM deleted_emails WHERE LOWER(id) = ? OR LOWER(message_id) = ? OR LOWER(resend_message_id) = ?")
+              .bind(targetId.toLowerCase(), targetId.toLowerCase(), targetId.toLowerCase())
               .run();
           } catch (e) {}
         }
       }
 
-      if (restoredIds.length === 0 && failedIds.length > 0) {
-        return jsonResponse({ success: false, error: failedIds[0].reason, restoredIds, failedIds, count: 0 }, failedIds.some(f => f.status === 403) ? 403 : 404);
-      }
-
-      return jsonResponse({
-        success: true,
-        partial: failedIds.length > 0,
-        count: restoredIds.length,
-        ids: restoredIds,
-        restoredIds,
-        restoredItems,
-        failedIds,
-        folder: restoredItems[0]?.folder || "inbox",
-        persisted: true
-      });
+      return jsonResponse({ success: true, count: restoredItems.length, ids: restoredItems, folder: targetFolder, persisted: true });
     } catch (err: any) {
       return jsonResponse({ success: false, error: err.message || "Failed to restore email" }, 500);
     }
@@ -2277,35 +2087,48 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         return jsonResponse({ success: false, error: "Forbidden: You do not have permission to empty trash for this mailbox" }, 403);
       }
 
-      const deletedSet = new Set<string>();
+      const { statesById, deletedKeys } = await loadD1StateOverlay(env);
+      const deletedIds: string[] = [];
+
+      // Purge from in-memory + state overlay
       for (const [id, email] of Object.entries(inMemoryEdgeDb.emails)) {
-        const isTrash = email.folder === "trash" || email.deleted === true || email.deleted === 1 || Boolean(email.trashedAt);
-        if (isTrash) {
-          const mId = (email.mailboxId || "").toLowerCase().trim();
-          const oId = (email.ownerId || "").toLowerCase().trim();
-          if (mId === cleanMailboxId || oId === cleanMailboxId) {
-            deletedSet.add(id);
-            inMemoryEdgeDb.deleted_emails[id] = { id, deletedAt: Date.now(), subject: email.subject || "Empty Trash" };
-            delete inMemoryEdgeDb.emails[id];
-          }
+        if (!email) continue;
+        const mId = (email.mailboxId || "").toLowerCase().trim();
+        const oId = (email.ownerId || "").toLowerCase().trim();
+        if (mId !== cleanMailboxId && oId !== cleanMailboxId) continue;
+
+        const overlaid = applyStateOverlay(email, statesById);
+        const isTrash = overlaid.folder === "trash" || overlaid.deleted === true || Boolean(overlaid.trashedAt);
+        if (isTrash && !isTombstoned(overlaid, deletedKeys)) {
+          deletedIds.push(id);
+          inMemoryEdgeDb.deleted_emails[id] = { id, deletedAt: Date.now(), subject: email.subject || "Empty Trash" };
+          delete inMemoryEdgeDb.emails[id];
         }
       }
 
       if (env.DB) {
         try {
-          const rows = await env.DB.prepare("SELECT id FROM emails WHERE (LOWER(mailbox_id) = ? OR LOWER(owner_id) = ?) AND (folder = 'trash' OR deleted = 1 OR trashed_at IS NOT NULL)")
-            .bind(cleanMailboxId, cleanMailboxId)
-            .all();
-          if (rows && Array.isArray(rows.results)) {
-            rows.results.forEach((r: any) => { if (r.id) deletedSet.add(r.id); });
+          const d1Rows = await env.DB.prepare("SELECT * FROM emails WHERE LOWER(mailbox_id) = ? OR LOWER(owner_id) = ?")
+            .bind(cleanMailboxId, cleanMailboxId).all();
+          if (Array.isArray(d1Rows?.results)) {
+            for (const row of d1Rows.results) {
+              const overlaid = applyStateOverlay(formatD1EmailRow(row), statesById);
+              if (overlaid.folder === "trash" || overlaid.deleted === true || Boolean(overlaid.trashedAt)) {
+                if (!deletedIds.includes(row.id)) deletedIds.push(row.id);
+              }
+            }
           }
-          await env.DB.prepare("DELETE FROM emails WHERE (LOWER(mailbox_id) = ? OR LOWER(owner_id) = ?) AND (folder = 'trash' OR deleted = 1 OR trashed_at IS NOT NULL)")
-            .bind(cleanMailboxId, cleanMailboxId)
-            .run();
+
+          for (const did of deletedIds) {
+            await env.DB.prepare(
+              "INSERT OR REPLACE INTO deleted_emails (id, mailbox_id, subject, deleted_at) VALUES (?, ?, 'Empty Trash', ?)"
+            ).bind(did, cleanMailboxId, Date.now()).run();
+            await env.DB.prepare("DELETE FROM emails WHERE LOWER(id) = ?").bind(did.toLowerCase()).run();
+            await env.DB.prepare("DELETE FROM email_user_states WHERE LOWER(id) = ?").bind(did.toLowerCase()).run();
+          }
         } catch (e) {}
       }
 
-      const deletedIds = Array.from(deletedSet);
       return jsonResponse({ success: true, count: deletedIds.length, deletedIds });
     } catch (err: any) {
       return jsonResponse({ success: false, error: err.message || "Failed to empty trash" }, 500);
@@ -2320,31 +2143,47 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
       }
 
+      if (env.DB) await ensureD1EmailStateSchema(env);
+
       const body: any = await request.json().catch(() => ({}));
       const { deletedIds, updatesMap, addedItems } = body;
 
-      if (Array.isArray(deletedIds)) {
+      if (Array.isArray(deletedIds) && deletedIds.length > 0) {
         for (const id of deletedIds) {
-          const item = inMemoryEdgeDb.emails[id];
+          const cleanId = String(id).trim();
+          const item = inMemoryEdgeDb.emails[cleanId];
           if (item) {
             const mId = (item.mailboxId || item.ownerId || "").toLowerCase().trim();
-            if (isUserAuthorizedForMailbox(user, mId)) {
-              delete inMemoryEdgeDb.emails[id];
-              inMemoryEdgeDb.deleted_emails[id] = { id, deletedAt: Date.now() };
-            }
+            if (mId && !isUserAuthorizedForMailbox(user, mId)) continue;
+            delete inMemoryEdgeDb.emails[cleanId];
+          }
+          inMemoryEdgeDb.deleted_emails[cleanId] = { id: cleanId, deletedAt: Date.now() };
+          if (env.DB) {
+            try {
+              await env.DB.prepare("INSERT OR REPLACE INTO deleted_emails (id, deleted_at) VALUES (?, ?)").bind(cleanId, Date.now()).run();
+              await env.DB.prepare("DELETE FROM emails WHERE LOWER(id) = ?").bind(cleanId.toLowerCase()).run();
+              await env.DB.prepare("DELETE FROM email_user_states WHERE LOWER(id) = ?").bind(cleanId.toLowerCase()).run();
+            } catch (e) {}
           }
         }
       }
 
       if (updatesMap && typeof updatesMap === "object") {
         for (const [id, up] of Object.entries(updatesMap)) {
-          if (inMemoryEdgeDb.emails[id]) {
-            const item = inMemoryEdgeDb.emails[id];
-            const mId = (item.mailboxId || item.ownerId || "").toLowerCase().trim();
-            if (isUserAuthorizedForMailbox(user, mId)) {
-              Object.assign(item, up);
-            }
-          }
+          if (!up || typeof up !== "object") continue;
+          const upObj = up as any;
+          const patch: EmailStatePatch = {
+            ...(upObj.read !== undefined ? { read: Boolean(upObj.read) } : {}),
+            ...(upObj.starred !== undefined ? { starred: Boolean(upObj.starred) } : {}),
+            ...(upObj.flagged !== undefined ? { flagged: Boolean(upObj.flagged) } : {}),
+            ...(upObj.folder !== undefined ? { folder: String(upObj.folder).trim().toLowerCase() } : {}),
+            ...(upObj.deleted !== undefined ? { deleted: Boolean(upObj.deleted) } : {}),
+            ...(upObj.trashedAt !== undefined ? { trashedAt: upObj.trashedAt } : {}),
+            ...(upObj.restoredAt !== undefined ? { restoredAt: upObj.restoredAt } : {}),
+            ...(upObj.labels !== undefined ? { labels: upObj.labels } : {}),
+            updatedAt: Date.now()
+          };
+          await persistEmailStatePatch(env, user, [id], patch);
         }
       }
 
@@ -2352,8 +2191,9 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         for (const it of addedItems) {
           if (it && it.id) {
             const mId = (it.mailboxId || it.ownerId || "").toLowerCase().trim();
-            if (isUserAuthorizedForMailbox(user, mId)) {
+            if (!mId || isUserAuthorizedForMailbox(user, mId)) {
               inMemoryEdgeDb.emails[it.id] = it;
+              await upsertEmailRecordIntoD1(env, it);
             }
           }
         }
@@ -2387,7 +2227,7 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       }
 
       const isTrash = folderName === "trash";
-      let matched: any[] = [];
+      const allCombined: any[] = [];
 
       // Build all associated mailbox aliases for this user & request
       const targetMailboxes = new Set<string>();
@@ -2408,67 +2248,137 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       const mbList = Array.from(targetMailboxes);
       const placeholders = mbList.map(() => "?").join(", ");
 
-      // Automatic Resend API polling removed from folder reads to minimize Resend API usage.
-      // Inbound arrival uses webhook ingestion + manual recovery sync (/api/mail/sync-receiving).
-
-      // 1. Authoritative query from Cloudflare D1
-      if (env.DB) {
-        try {
-          let sql = "";
-          let params: any[] = [];
-          if (isTrash) {
-            sql = `SELECT * FROM emails WHERE (LOWER(mailbox_id) IN (${placeholders}) OR LOWER(owner_id) IN (${placeholders})) AND (deleted = 1 OR folder = 'trash' OR trashed_at IS NOT NULL) ORDER BY timestamp DESC LIMIT 250`;
-            params = [...mbList, ...mbList];
-          } else if (folderName === "starred") {
-            sql = `SELECT * FROM emails WHERE (LOWER(mailbox_id) IN (${placeholders}) OR LOWER(owner_id) IN (${placeholders})) AND (deleted IS NULL OR deleted = 0) AND starred = 1 ORDER BY timestamp DESC LIMIT 250`;
-            params = [...mbList, ...mbList];
-          } else if (folderName === "flagged") {
-            sql = `SELECT * FROM emails WHERE (LOWER(mailbox_id) IN (${placeholders}) OR LOWER(owner_id) IN (${placeholders})) AND (deleted IS NULL OR deleted = 0) AND flagged = 1 ORDER BY timestamp DESC LIMIT 250`;
-            params = [...mbList, ...mbList];
-          } else if (folderName === "all") {
-            sql = `SELECT * FROM emails WHERE (LOWER(mailbox_id) IN (${placeholders}) OR LOWER(owner_id) IN (${placeholders})) AND (deleted IS NULL OR deleted = 0) ORDER BY timestamp DESC LIMIT 250`;
-            params = [...mbList, ...mbList];
-          } else {
-            sql = `SELECT * FROM emails WHERE (LOWER(mailbox_id) IN (${placeholders}) OR LOWER(owner_id) IN (${placeholders})) AND (deleted IS NULL OR deleted = 0) AND LOWER(folder) = ? ORDER BY timestamp DESC LIMIT 250`;
-            params = [...mbList, ...mbList, folderName];
-          }
-
-          const dbResult = await env.DB.prepare(sql).bind(...params).all();
-          if (dbResult && Array.isArray(dbResult.results)) {
-            matched = dbResult.results.map((r: any) => formatD1EmailRow(r)).filter(Boolean);
-          }
-        } catch (dbErr: any) {
-          console.warn("[D1 FOLDER QUERY ERROR]", dbErr);
+      // Auto-sync from Resend Receiving API if viewing inbox and not synced in the last 60s (Non-blocking background execution)
+      if (folderName === "inbox" && (Date.now() - lastInboundSyncTimestamp > 60000)) {
+        lastInboundSyncTimestamp = Date.now();
+        const syncPromise = syncInboundReceivingEmails(env).catch(syncErr => {
+          console.warn("[BACKGROUND INBOUND SYNC WARN]", syncErr);
+        });
+        if (ctx && typeof ctx.waitUntil === "function") {
+          ctx.waitUntil(syncPromise);
         }
       }
 
-      // 2. Merge any in-memory emails matching criteria not yet present
-      const dbIds = new Set(matched.map(m => m.id));
-      const memEmails = Object.values(inMemoryEdgeDb.emails).filter((email: any) => {
-        if (!email || dbIds.has(email.id)) return false;
+      // Run D1 state overlay & mailbox query concurrently for lower latency
+      const overlayPromise = loadD1StateOverlay(env);
+      const dbQueryPromise = env.DB
+        ? env.DB.prepare(`SELECT * FROM emails WHERE (LOWER(mailbox_id) IN (${placeholders}) OR LOWER(owner_id) IN (${placeholders})) ORDER BY timestamp DESC LIMIT 500`)
+            .bind(...mbList, ...mbList)
+            .all()
+            .catch((dbErr: any) => {
+              console.warn("[D1 FOLDER QUERY ERROR]", dbErr);
+              return null;
+            })
+        : Promise.resolve(null);
+
+      const [{ statesById, deletedKeys }, dbResult] = await Promise.all([overlayPromise, dbQueryPromise]);
+
+      // 1. Authoritative rows from Cloudflare D1
+      if (dbResult && Array.isArray(dbResult.results)) {
+        for (const r of dbResult.results) {
+          const formatted = formatD1EmailRow(r);
+          if (formatted) {
+            allCombined.push(applyStateOverlay(formatted, statesById));
+          }
+        }
+      }
+
+      // 2. Merge in-memory / JSON-seeded emails with state overlay applied
+      for (const email of Object.values(inMemoryEdgeDb.emails)) {
+        if (!email) continue;
         const mbId = (email.mailboxId || "").toLowerCase().trim();
         const ownId = (email.ownerId || "").toLowerCase().trim();
+        if (!mbList.includes(mbId) && !mbList.includes(ownId)) continue;
+        allCombined.push(applyStateOverlay(email, statesById));
+      }
 
-        // Check against candidate mailboxes
-        if (!mbList.includes(mbId) && !mbList.includes(ownId)) {
-          return false;
+      // 3. Deduplicate by id (keeping entry with highest updatedAt) and exclude tombstones
+      const dedupeMap = new Map<string, any>();
+      for (const item of allCombined) {
+        if (!item || !item.id || isTombstoned(item, deletedKeys)) continue;
+        const key = String(item.id).trim().toLowerCase();
+        const existing = dedupeMap.get(key);
+        if (!existing || (item.updatedAt || 0) >= (existing.updatedAt || 0)) {
+          dedupeMap.set(key, item);
         }
+      }
 
-        if (isTrash) {
-          return email.folder === "trash" || email.deleted === true || email.deleted === 1 || Boolean(email.trashedAt);
-        }
-        if (email.folder === "trash" || email.deleted === true || email.deleted === 1 || email.trashedAt) {
-          return false;
-        }
-        if (folderName === "starred") return email.starred === true || email.starred === 1;
-        if (folderName === "flagged") return email.flagged === true || email.flagged === 1;
+      const dedupedList = Array.from(dedupeMap.values());
+      const inboxUnreadCount = dedupedList.filter((e: any) => {
+        const f = String(e.folder || "inbox").trim().toLowerCase();
+        const isTrashed = f === "trash" || e.deleted === true || Boolean(e.trashedAt);
+        return !isTrashed && f === "inbox" && !e.read;
+      }).length;
+
+      // 4. Filter by requested folder AFTER authoritative state overlay
+      const matched = dedupedList.filter((email: any) => {
+        const f = String(email.folder || "inbox").trim().toLowerCase();
+        const isTrashed = f === "trash" || email.deleted === true || Boolean(email.trashedAt);
+        if (isTrash) return isTrashed;
+        if (isTrashed) return false;
+        if (folderName === "starred") return email.starred === true;
+        if (folderName === "flagged") return email.flagged === true;
         if (folderName === "all") return true;
-        return (email.folder || "inbox").toLowerCase() === folderName;
+        return f === folderName;
       });
 
-      matched = [...matched, ...memEmails];
       matched.sort((a: any, b: any) => (b.timestamp || 0) - (a.timestamp || 0));
-      return jsonResponse({ success: true, folder: folderName, emails: matched, count: matched.length });
+
+      // 5. Server-side pagination (?limit=&offset=) + lightweight list projection (defer large bodies & attachments until opened)
+      const rawLimit = Number(url.searchParams.get("limit"));
+      const rawOffset = Number(url.searchParams.get("offset"));
+      const pageLimit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 200) : 20;
+      const pageOffset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
+      const total = matched.length;
+      const sliced = matched.slice(pageOffset, pageOffset + pageLimit);
+      const hasMore = pageOffset + sliced.length < total;
+
+      const listEmails = sliced.map((item: any) => {
+        const lightweightAtts = Array.isArray(item.attachments)
+          ? item.attachments.map((a: any) => ({
+              id: a?.id,
+              filename: a?.filename || a?.name || "attachment",
+              contentType: a?.contentType || "application/octet-stream",
+              size: a?.size || 0,
+              url: a?.url || a?.downloadUrl || undefined,
+              r2Key: a?.r2Key || undefined
+            }))
+          : [];
+        const rawBodyStr = typeof item.body === "string" ? item.body : "";
+        const rawHtmlStr = typeof item.html === "string" ? item.html : "";
+        const isHeavyBody = rawBodyStr.length > 24000 || rawHtmlStr.length > 24000;
+        const plainPreview = (item.snippet || item.text || rawBodyStr.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim()).slice(0, 260);
+
+        if (isHeavyBody) {
+          return {
+            ...item,
+            body: plainPreview,
+            html: undefined,
+            htmlBody: undefined,
+            textBody: plainPreview,
+            snippet: plainPreview,
+            bodyTruncated: true,
+            attachments: lightweightAtts
+          };
+        }
+        return {
+          ...item,
+          snippet: item.snippet || plainPreview,
+          attachments: lightweightAtts
+        };
+      });
+
+      return jsonResponse({
+        success: true,
+        folder: folderName,
+        emails: listEmails,
+        count: listEmails.length,
+        total,
+        limit: pageLimit,
+        offset: pageOffset,
+        hasMore,
+        inboxUnreadCount
+      });
     } catch (err: any) {
       return jsonResponse({ success: false, error: err.message }, 500);
     }
@@ -2482,6 +2392,7 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
     }
 
     const id = decodeURIComponent(path.replace("/api/mail/message/", "")).trim();
+    const { statesById, deletedKeys } = await loadD1StateOverlay(env);
     let email: any = null;
 
     if (env.DB) {
@@ -2490,18 +2401,22 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           .bind(id, id, id)
           .first();
         if (row) {
-          email = formatD1EmailRow(row);
+          email = applyStateOverlay(formatD1EmailRow(row), statesById);
         }
       } catch (e) {}
     }
 
     if (!email) {
-      email = inMemoryEdgeDb.emails[id];
-      if (!email) {
-        email = Object.values(inMemoryEdgeDb.emails).find((e: any) => e.id === id || e.messageId === id || e.resendMessageId === id);
+      const mem = inMemoryEdgeDb.emails[id] || Object.values(inMemoryEdgeDb.emails).find(
+        (e: any) => e.id === id || e.messageId === id || e.resendMessageId === id
+      );
+      if (mem) {
+        email = applyStateOverlay(mem, statesById);
       }
     }
-    if (!email) return jsonResponse({ success: false, error: "Email not found" }, 404);
+    if (!email || isTombstoned(email, deletedKeys)) {
+      return jsonResponse({ success: false, error: "Email not found" }, 404);
+    }
 
     const emailMailbox = (email.mailboxId || email.ownerId || "").trim().toLowerCase();
     if (!isUserAuthorizedForMailbox(user, emailMailbox)) {
@@ -2513,6 +2428,10 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
 
   // POST /api/mail/heal/:id
   if (path.startsWith("/api/mail/heal/")) {
+    const user = await getAuthenticatedUser(request, env);
+    if (!user) {
+      return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
+    }
     return jsonResponse({ success: true, healed: true });
   }
 
@@ -2631,27 +2550,17 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
             })).filter((a: any) => a.content || a.path)
           : undefined;
 
-        const plainTextFallback = (textContent || htmlContent.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()) || subject;
-        const replyToAddr = (body.replyTo || fromEmailClean).trim();
-        const resendHeaders: Record<string, string> = {
-          "Reply-To": replyToAddr,
-          "X-Entity-Ref-ID": `tg-${Date.now()}`
-        };
-        if (body.inReplyTo) resendHeaders["In-Reply-To"] = String(body.inReplyTo);
-        if (Array.isArray(body.references) && body.references.length > 0) {
-          resendHeaders["References"] = body.references.join(" ");
-        } else if (typeof body.references === "string" && body.references.trim()) {
-          resendHeaders["References"] = body.references.trim();
-        }
-
         const resendPayload: any = {
           from: fromAddress,
           to: toList.filter(r => !isDomainHosted(r)),
           subject,
-          html: htmlContent || `<div style="white-space:pre-wrap;">${plainTextFallback}</div>`,
-          text: plainTextFallback,
-          reply_to: replyToAddr,
-          headers: resendHeaders
+          html: htmlContent,
+          text: textContent,
+          reply_to: "tonygiststv@tonygistsmail.name.ng",
+          headers: {
+            "Reply-To": "tonygiststv@tonygistsmail.name.ng",
+            "X-Entity-Ref-ID": `tg-${Date.now()}`
+          }
         };
 
         const extCc = ccList.filter(r => !isDomainHosted(r));
@@ -2671,7 +2580,6 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           headers: {
             "Authorization": `Bearer ${apiKey}`,
             "Content-Type": "application/json",
-            "Idempotency-Key": `worker-${fromEmailClean}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
             "User-Agent": "tonygists-mail-cloudflare"
           },
           body: JSON.stringify(resendPayload)
@@ -2691,12 +2599,10 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       // 3. Save sent copy to sender's Sent folder ONLY (Strict isolation)
       const sentDocId = `sent-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
       const senderMailbox = fromEmailClean;
-      const effectiveReplyTo = (body.replyTo || fromEmailClean).trim();
       const sentEmail: any = {
         id: sentDocId,
         from: fromAddress,
         fromName: body.fromName || fromAddress.split("<")[0].trim(),
-        replyTo: effectiveReplyTo,
         to: toList.join(", "),
         ...(ccList.length > 0 ? { cc: ccList.join(", ") } : {}),
         ...(bccList.length > 0 ? { bcc: bccList.join(", ") } : {}),
@@ -2711,8 +2617,6 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         mailboxId: senderMailbox,
         resendMessageId: resendId,
         messageId: resendId,
-        inReplyTo: body.inReplyTo || undefined,
-        references: body.references || undefined,
         attachments: body.attachments || []
       };
 
@@ -2767,7 +2671,6 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           id: inboxDocId,
           from: fromAddress,
           fromName: body.fromName || fromAddress.split("<")[0].trim(),
-          replyTo: effectiveReplyTo,
           to: toList.join(", "),
           ...(ccList.length > 0 ? { cc: ccList.join(", ") } : {}),
           subject,
@@ -2781,8 +2684,6 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           mailboxId: recipient,
           resendMessageId: resendId,
           messageId: resendId,
-          inReplyTo: body.inReplyTo || undefined,
-          references: body.references || undefined,
           attachments: body.attachments || []
         };
         inMemoryEdgeDb.emails[inboxDocId] = inboxEmail;
@@ -2820,23 +2721,28 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   }
 
   // --------------------------------------------------------------------------
-  // 4b. Tonygists AI Endpoints (/api/gemini/* & /api/ai/*) via Cloudflare Workers AI
+  // 4b. Tonygists AI Endpoints (/api/gemini/*) — Zia Summary & Smart Reply Composer
   // --------------------------------------------------------------------------
 
-  // POST /api/gemini/zia-summary or /api/ai/summarize
-  if ((path === "/api/gemini/zia-summary" || path === "/api/ai/summarize") && method === "POST") {
+  // POST /api/gemini/zia-summary: Executive Summary generation via Gemini AI
+  if (path === "/api/gemini/zia-summary" && method === "POST") {
     try {
+      const user = await getAuthenticatedUser(request, env).catch(() => null);
+      if (!user) {
+        return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
+      }
       const body: any = await request.json().catch(() => ({}));
-      const emailBody = (body.emailBody || body.body || body.text || "").toString().trim();
+      const rawEmailBody = (body.emailBody || body.body || body.text || "").toString().trim();
       const subject = (body.subject || "(No Subject)").toString().trim();
       const sender = (body.sender || body.from || "Unknown").toString().trim();
 
-      if (!emailBody) {
-        return jsonResponse({ success: false, error: "Email body content is required for summary" }, 400);
+      if (!rawEmailBody) {
+        return jsonResponse({ error: "Email body content is required for summary" }, 400);
       }
 
-      const systemInstruction = "You are Tonygists AI, the executive AI assistant for Tonygists Mail. Provide an authoritative, structured, and action-oriented summary of the email with clear bullet points. Highlight the main objective, essential facts, action items, and deadlines.";
-      const userPrompt = `Summarize the following email details into 2-3 structured, executive bullet points. Focus on key information, deadlines, questions, or action items.\n\nSender: ${sender}\nSubject: ${subject}\nContent:\n"""\n${emailBody}\n"""`;
+      const emailBody = rawEmailBody.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 12000) || rawEmailBody.slice(0, 12000);
+      const systemInstruction = "You are Tonygists AI, the executive AI assistant for Tonygists Mail. Provide an authoritative, structured, and action-oriented summary of the email with clear sections: Main Objective, Key Information, and Action Items / Deadlines.";
+      const userPrompt = `Summarize the following email concisely with structured bullet points covering:\n- Main objective\n- Key facts and details\n- Action items, questions, or deadlines (if any)\n\nSender: ${sender}\nSubject: ${subject}\nContent:\n"""\n${emailBody}\n"""`;
 
       const summaryText = await callGeminiWorker(env, {
         userPrompt,
@@ -2847,29 +2753,35 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         success: true,
         summary: summaryText,
         subject,
-        provider: env.AI ? "cloudflare-workers-ai" : "ai-fallback",
         timestamp: Date.now()
       });
     } catch (err: any) {
-      const status = [400, 401, 402, 403, 404, 429, 502, 503].includes(Number(err?.status)) ? Number(err.status) : 500;
-      if (status >= 500) console.error("[TONYGISTS AI WORKER ERROR] zia-summary:", err);
-      return jsonResponse({ success: false, error: err.message || "Failed to generate email summary with Tonygists AI" }, status);
+      console.error("[GEMINI WORKER ERROR] zia-summary:", err);
+      const status = err.status === 429 ? 429 : (err.status === 503 ? 503 : 500);
+      return jsonResponse({ error: err.message || "Failed to generate email summary with Tonygists AI" }, status);
     }
   }
 
-  // POST /api/gemini/zia-compose, /api/ai/compose, /api/ai/draft
-  if ((path === "/api/gemini/zia-compose" || path === "/api/ai/compose" || path === "/api/ai/draft") && method === "POST") {
+  // POST /api/gemini/zia-compose: Smart Reply Composer via Gemini AI
+  if (path === "/api/gemini/zia-compose" && method === "POST") {
     try {
+      const user = await getAuthenticatedUser(request, env).catch(() => null);
+      if (!user) {
+        return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
+      }
       const body: any = await request.json().catch(() => ({}));
       const { action = "generate", text = "", prompt = "", tone = "professional", context = {}, emailBody = "" } = body;
 
       const systemInstruction = "You are Tonygists AI, the smart assistant for Tonygists Mail. You assist users in composing and polishing email responses with precision, clarity, and professionalism.";
       let userPrompt = "";
 
-      const originalContent = emailBody || context.body || text;
+      const originalContent = String(emailBody || context?.body || text || "").slice(0, 12000);
 
       if (action === "generate") {
-        userPrompt = `Generate a complete, professional email based on this user instruction: "${prompt}".\n`;
+        if (!prompt && !originalContent) {
+          return jsonResponse({ error: "A prompt or original email content is required to compose a draft." }, 400);
+        }
+        userPrompt = `Generate a complete, professional email based on this user instruction: "${prompt || "Draft a thoughtful, polite reply"}".\n`;
         if (context) {
           userPrompt += `Context:\n- From: ${context.from || "Sender"}\n- To: ${context.to || "Recipient"}\n- Subject: ${context.subject || "No Subject"}\n`;
         }
@@ -2878,15 +2790,19 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         }
         userPrompt += `Ensure the email has a clear Subject line (if not specified, generate a creative one), formal salutation, body paragraphs, and a closing signature. Return ONLY the Subject (prefixed with "Subject: ") and the Body separated by double newlines.`;
       } else if (action === "improve") {
+        if (!String(text).trim()) return jsonResponse({ error: "Draft text is required for improvement." }, 400);
         userPrompt = `Improve the grammar, flow, and overall writing quality of this draft email while preserving its exact intent:\n\n"""\n${text}\n"""\n\nReturn ONLY the improved email text.`;
       } else if (action === "shorten") {
+        if (!String(text).trim()) return jsonResponse({ error: "Draft text is required to shorten." }, 400);
         userPrompt = `Shorten this email draft, making it concise and direct, without losing the essential message and details:\n\n"""\n${text}\n"""\n\nReturn ONLY the shortened email text.`;
       } else if (action === "expand") {
+        if (!String(text).trim()) return jsonResponse({ error: "Draft text is required to expand." }, 400);
         userPrompt = `Expand this email draft, adding polite details, proper structure, and professional expressions while preserving the core points:\n\n"""\n${text}\n"""\n\nReturn ONLY the expanded email text.`;
       } else if (action === "changeTone") {
+        if (!String(text).trim()) return jsonResponse({ error: "Draft text is required to change tone." }, 400);
         userPrompt = `Rewrite this email draft to have a distinct ${tone || "professional"} tone:\n\n"""\n${text}\n"""\n\nReturn ONLY the rewritten email text.`;
       } else {
-        return jsonResponse({ success: false, error: "Invalid Tonygists AI action specified." }, 400);
+        return jsonResponse({ error: "Invalid Zia action specified." }, 400);
       }
 
       const generatedText = await callGeminiWorker(env, {
@@ -2897,27 +2813,30 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       return jsonResponse({
         success: true,
         text: generatedText,
-        action,
-        provider: env.AI ? "cloudflare-workers-ai" : "ai-fallback"
+        action
       });
     } catch (err: any) {
-      const status = [400, 401, 402, 403, 404, 429, 502, 503].includes(Number(err?.status)) ? Number(err.status) : 500;
-      if (status >= 500) console.error("[TONYGISTS AI WORKER ERROR] zia-compose:", err);
-      return jsonResponse({ success: false, error: err.message || "Failed to generate draft with Tonygists AI" }, status);
+      console.error("[GEMINI WORKER ERROR] zia-compose:", err);
+      const status = err.status === 429 ? 429 : (err.status === 503 ? 503 : 500);
+      return jsonResponse({ error: err.message || "Failed to generate draft with Tonygists AI" }, status);
     }
   }
 
-  // POST /api/gemini/ai-reply or /api/ai/reply
-  if ((path === "/api/gemini/ai-reply" || path === "/api/ai/reply") && method === "POST") {
+  // POST /api/gemini/ai-reply: Simulated contact auto-reply generator
+  if (path === "/api/gemini/ai-reply" && method === "POST") {
     try {
+      const user = await getAuthenticatedUser(request, env).catch(() => null);
+      if (!user) {
+        return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
+      }
       const body: any = await request.json().catch(() => ({}));
       const { sender, recipient, subject, body: emailContent } = body;
       if (!emailContent) {
-        return jsonResponse({ success: false, error: "Email body is required to draft a response" }, 400);
+        return jsonResponse({ error: "Email body is required to draft a response" }, 400);
       }
 
-      const systemInstruction = `You are replying as "${sender || "Client"}" to "${recipient || "User"}". Respond naturally, contextually, and professionally. Maintain consistency with the subject "${subject || "(No Subject)"}".`;
-      const userPrompt = `Write a realistic, standard-length reply email to the message below.\n\nOriginal Email Subject: ${subject}\nOriginal Email Content:\n"""\n${emailContent}\n"""\n\nReturn the reply body text. Start directly with the greeting.`;
+      const systemInstruction = `You are a simulated contact named "${sender || "Client"}". You are receiving an email from "${recipient || "Tony"}". Respond naturally, contextually, and creatively to their email. Maintain consistency with the subject "${subject || "(No Subject)"}".`;
+      const userPrompt = `Write a realistic, standard-length reply email to the message below. Since you are replying as "${sender}" to "${recipient}", make sure your tone is appropriate.\n\nOriginal Email Subject: ${subject}\nOriginal Email Content:\n"""\n${emailContent}\n"""\n\nReturn the reply body text. Start directly with the greeting.`;
 
       const replyText = await callGeminiWorker(env, {
         userPrompt,
@@ -2926,21 +2845,24 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
 
       return jsonResponse({
         success: true,
-        replyText: replyText || "Auto-response could not be created.",
-        provider: env.AI ? "cloudflare-workers-ai" : "ai-fallback"
+        replyText: replyText || "Auto-response could not be created."
       });
     } catch (err: any) {
-      const status = [400, 401, 402, 403, 404, 429, 502, 503].includes(Number(err?.status)) ? Number(err.status) : 500;
-      if (status >= 500) console.error("[TONYGISTS AI WORKER ERROR] ai-reply:", err);
-      return jsonResponse({ success: false, error: err.message || "Failed to generate auto-reply" }, status);
+      console.error("[GEMINI WORKER ERROR] ai-reply:", err);
+      const status = err.status === 429 ? 429 : (err.status === 503 ? 503 : 500);
+      return jsonResponse({ error: err.message || "Failed to generate auto-reply" }, status);
     }
   }
 
   // --------------------------------------------------------------------------
-  // 5. Local-DB RPC Endpoint (/api/local-db)
+  // 5. Local-DB RPC Endpoint (/api/local-db) — Authoritative D1 + Memory Sync
   // --------------------------------------------------------------------------
   if (path === "/api/local-db" && method === "POST") {
     try {
+      const user = await getAuthenticatedUser(request, env).catch(() => null);
+      if (!user) {
+        return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
+      }
       const body: any = await request.json();
       const { action, colName, id, data, options, constraints, operations } = body;
 
@@ -2949,7 +2871,72 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       }
       const table = inMemoryEdgeDb[colName];
 
+      const applyConstraints = (docs: any[]): any[] => {
+        let filtered = [...docs];
+        if (!Array.isArray(constraints)) return filtered;
+        for (const c of constraints) {
+          if (c.type === "where" && c.field) {
+            const { field, op, val } = c;
+            filtered = filtered.filter((doc: any) => {
+              if (!doc) return false;
+              const docVal = doc[field];
+              const normDocVal = typeof docVal === "string" ? docVal.toLowerCase().trim() : docVal;
+              const normVal = typeof val === "string" ? val.toLowerCase().trim() : val;
+              if (op === "==") return normDocVal === normVal;
+              if (op === "!=") return normDocVal !== normVal;
+              if (op === ">") return docVal > val;
+              if (op === "<") return docVal < val;
+              if (op === ">=") return docVal >= val;
+              if (op === "<=") return docVal <= val;
+              if (op === "array-contains") return Array.isArray(docVal) && docVal.includes(val);
+              if (op === "in" && Array.isArray(val)) {
+                const normArr = val.map((v: any) => typeof v === "string" ? v.toLowerCase().trim() : v);
+                return normArr.includes(normDocVal);
+              }
+              if (op === "array-contains-any") return Array.isArray(docVal) && Array.isArray(val) && val.some((v: any) => docVal.includes(v));
+              return true;
+            });
+          }
+        }
+        for (const c of constraints) {
+          if (c.type === "orderBy" && c.field) {
+            const { field, dir } = c;
+            filtered.sort((a: any, b: any) => {
+              const av = a[field] !== undefined ? a[field] : "";
+              const bv = b[field] !== undefined ? b[field] : "";
+              if (av < bv) return dir === "desc" ? 1 : -1;
+              if (av > bv) return dir === "desc" ? -1 : 1;
+              return 0;
+            });
+          }
+        }
+        for (const c of constraints) {
+          if (c.type === "limit" && typeof c.limitValue === "number") {
+            filtered = filtered.slice(0, c.limitValue);
+          }
+        }
+        return filtered;
+      };
+
       if (action === "getDoc") {
+        if (colName === "emails") {
+          const { statesById, deletedKeys } = await loadD1StateOverlay(env);
+          let item: any = null;
+          if (env.DB) {
+            try {
+              const row = await env.DB.prepare("SELECT * FROM emails WHERE id = ? LIMIT 1").bind(id).first();
+              if (row) item = applyStateOverlay(formatD1EmailRow(row), statesById);
+            } catch (e) {}
+          }
+          if (!item && table[id]) {
+            item = applyStateOverlay(table[id], statesById);
+          }
+          if (item && isTombstoned(item, deletedKeys)) item = null;
+          if (item && !isUserAuthorizedForMailbox(user, (item.mailboxId || item.ownerId || "").toLowerCase())) {
+            return jsonResponse({ error: "Forbidden" }, 403);
+          }
+          return jsonResponse({ exists: Boolean(item), data: item || null });
+        }
         if (env.DB) {
           try {
             const row = await env.DB.prepare(`SELECT * FROM ${colName} WHERE id = ? LIMIT 1`).bind(id).first();
@@ -2961,38 +2948,112 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       }
 
       if (action === "getDocs") {
+        if (colName === "emails") {
+          const { statesById, deletedKeys } = await loadD1StateOverlay(env);
+          const mergedMap = new Map<string, any>();
+
+          if (env.DB) {
+            try {
+              const rows = await env.DB.prepare("SELECT * FROM emails ORDER BY timestamp DESC LIMIT 500").all();
+              if (Array.isArray(rows?.results)) {
+                for (const r of rows.results) {
+                  const formatted = applyStateOverlay(formatD1EmailRow(r), statesById);
+                  if (formatted && formatted.id && !isTombstoned(formatted, deletedKeys)) {
+                    const mb = (formatted.mailboxId || formatted.ownerId || "").toLowerCase();
+                    if (!mb || isUserAuthorizedForMailbox(user, mb)) {
+                      mergedMap.set(String(formatted.id).toLowerCase(), formatted);
+                    }
+                  }
+                }
+              }
+            } catch (e) {}
+          }
+
+          for (const rec of Object.values(table)) {
+            if (!rec || !rec.id) continue;
+            const overlaid = applyStateOverlay(rec, statesById);
+            if (!isTombstoned(overlaid, deletedKeys)) {
+              const mb = (overlaid.mailboxId || overlaid.ownerId || "").toLowerCase();
+              if (mb && !isUserAuthorizedForMailbox(user, mb)) continue;
+              const key = String(overlaid.id).toLowerCase();
+              const existing = mergedMap.get(key);
+              if (!existing || (overlaid.updatedAt || 0) > (existing.updatedAt || 0)) {
+                mergedMap.set(key, overlaid);
+              }
+            }
+          }
+
+          return jsonResponse({ docs: applyConstraints(Array.from(mergedMap.values())) });
+        }
+
+        const merged = new Map<string, any>();
         if (env.DB) {
           try {
             const rows = await env.DB.prepare(`SELECT * FROM ${colName} LIMIT 500`).all();
-            if (rows.results && rows.results.length > 0) {
-              return jsonResponse({ docs: rows.results });
+            if (Array.isArray(rows?.results)) {
+              for (const r of rows.results) {
+                if (r && r.id) {
+                  merged.set(String(r.id), {
+                    ...r,
+                    ...(r.owner_id !== undefined && r.ownerId === undefined ? { ownerId: r.owner_id } : {}),
+                    ...(r.mailbox_id !== undefined && r.mailboxId === undefined ? { mailboxId: r.mailbox_id } : {}),
+                    ...(r.created_at !== undefined && r.createdAt === undefined ? { createdAt: r.created_at } : {})
+                  });
+                }
+              }
             }
           } catch (e) {}
         }
-        let items = Object.values(table);
-        if (Array.isArray(constraints)) {
-          for (const c of constraints) {
-            if (c.type === "where" && c.field && c.op === "==") {
-              items = items.filter((it: any) => it[c.field] === c.val);
-            }
+        for (const item of Object.values(table)) {
+          if (item && (item as any).id && !merged.has(String((item as any).id))) {
+            merged.set(String((item as any).id), item);
           }
         }
-        return jsonResponse({ docs: items });
+        return jsonResponse({ docs: applyConstraints(Array.from(merged.values())) });
       }
 
       if (action === "setDoc") {
-        table[id] = { ...data, id };
+        const nextDoc = { ...data, id };
+        table[id] = nextDoc;
+        if (colName === "emails") {
+          await upsertEmailRecordIntoD1(env, nextDoc);
+          await persistEmailStatePatch(env, user, [id], {
+            ...(data.read !== undefined ? { read: Boolean(data.read) } : {}),
+            ...(data.starred !== undefined ? { starred: Boolean(data.starred) } : {}),
+            ...(data.flagged !== undefined ? { flagged: Boolean(data.flagged) } : {}),
+            ...(data.folder !== undefined ? { folder: String(data.folder).toLowerCase() } : {}),
+            ...(data.deleted !== undefined ? { deleted: Boolean(data.deleted) } : {}),
+            ...(data.trashedAt !== undefined ? { trashedAt: data.trashedAt } : {}),
+            updatedAt: Date.now()
+          });
+        }
         return jsonResponse({ success: true, id });
       }
 
       if (action === "addDoc") {
         const newId = `doc-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
-        table[newId] = { ...data, id: newId };
+        const nextDoc = { ...data, id: newId };
+        table[newId] = nextDoc;
+        if (colName === "emails") {
+          await upsertEmailRecordIntoD1(env, nextDoc);
+        }
         return jsonResponse({ success: true, id: newId });
       }
 
       if (action === "updateDoc") {
-        if (table[id]) {
+        if (colName === "emails" && data) {
+          await persistEmailStatePatch(env, user, [id], {
+            ...(data.read !== undefined ? { read: Boolean(data.read) } : {}),
+            ...(data.starred !== undefined ? { starred: Boolean(data.starred) } : {}),
+            ...(data.flagged !== undefined ? { flagged: Boolean(data.flagged) } : {}),
+            ...(data.folder !== undefined ? { folder: String(data.folder).toLowerCase() } : {}),
+            ...(data.deleted !== undefined ? { deleted: Boolean(data.deleted) } : {}),
+            ...(data.trashedAt !== undefined ? { trashedAt: data.trashedAt } : {}),
+            ...(data.restoredAt !== undefined ? { restoredAt: data.restoredAt } : {}),
+            ...(data.labels !== undefined ? { labels: data.labels } : {}),
+            updatedAt: Date.now()
+          });
+        } else if (table[id]) {
           table[id] = { ...table[id], ...data };
         }
         return jsonResponse({ success: true });
@@ -3000,6 +3061,17 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
 
       if (action === "deleteDoc") {
         delete table[id];
+        if (colName === "emails") {
+          inMemoryEdgeDb.deleted_emails[id] = { id, deletedAt: Date.now() };
+          if (env.DB) {
+            try {
+              await ensureD1EmailStateSchema(env);
+              await env.DB.prepare("INSERT OR REPLACE INTO deleted_emails (id, deleted_at) VALUES (?, ?)").bind(id, Date.now()).run();
+              await env.DB.prepare("DELETE FROM emails WHERE LOWER(id) = ?").bind(String(id).toLowerCase()).run();
+              await env.DB.prepare("DELETE FROM email_user_states WHERE LOWER(id) = ?").bind(String(id).toLowerCase()).run();
+            } catch (e) {}
+          }
+        }
         return jsonResponse({ success: true });
       }
 
@@ -3008,9 +3080,39 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           for (const op of operations) {
             if (!inMemoryEdgeDb[op.colName]) inMemoryEdgeDb[op.colName] = {};
             const opTable = inMemoryEdgeDb[op.colName];
-            if (op.action === "setDoc") opTable[op.id] = { ...op.data, id: op.id };
-            else if (op.action === "updateDoc" && opTable[op.id]) opTable[op.id] = { ...opTable[op.id], ...op.data };
-            else if (op.action === "deleteDoc") delete opTable[op.id];
+            if (op.action === "setDoc") {
+              opTable[op.id] = { ...op.data, id: op.id };
+              if (op.colName === "emails") await upsertEmailRecordIntoD1(env, opTable[op.id]);
+            } else if (op.action === "updateDoc") {
+              if (op.colName === "emails" && op.data) {
+                await persistEmailStatePatch(env, user, [op.id], {
+                  ...(op.data.read !== undefined ? { read: Boolean(op.data.read) } : {}),
+                  ...(op.data.starred !== undefined ? { starred: Boolean(op.data.starred) } : {}),
+                  ...(op.data.flagged !== undefined ? { flagged: Boolean(op.data.flagged) } : {}),
+                  ...(op.data.folder !== undefined ? { folder: String(op.data.folder).toLowerCase() } : {}),
+                  ...(op.data.deleted !== undefined ? { deleted: Boolean(op.data.deleted) } : {}),
+                  ...(op.data.trashedAt !== undefined ? { trashedAt: op.data.trashedAt } : {}),
+                  ...(op.data.restoredAt !== undefined ? { restoredAt: op.data.restoredAt } : {}),
+                  ...(op.data.labels !== undefined ? { labels: op.data.labels } : {}),
+                  updatedAt: Date.now()
+                });
+              } else if (opTable[op.id]) {
+                opTable[op.id] = { ...opTable[op.id], ...op.data };
+              }
+            } else if (op.action === "deleteDoc") {
+              delete opTable[op.id];
+              if (op.colName === "emails") {
+                inMemoryEdgeDb.deleted_emails[op.id] = { id: op.id, deletedAt: Date.now() };
+                if (env.DB) {
+                  try {
+                    await ensureD1EmailStateSchema(env);
+                    await env.DB.prepare("INSERT OR REPLACE INTO deleted_emails (id, deleted_at) VALUES (?, ?)").bind(op.id, Date.now()).run();
+                    await env.DB.prepare("DELETE FROM emails WHERE LOWER(id) = ?").bind(String(op.id).toLowerCase()).run();
+                    await env.DB.prepare("DELETE FROM email_user_states WHERE LOWER(id) = ?").bind(String(op.id).toLowerCase()).run();
+                  } catch (e) {}
+                }
+              }
+            }
           }
         }
         return jsonResponse({ success: true });
@@ -3026,8 +3128,13 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   // 6. Admin and Custom Domains Endpoints
   // --------------------------------------------------------------------------
   if (path === "/api/admin/users" && method === "GET") {
+    const user = await getAuthenticatedUser(request, env);
+    if (!user) return jsonResponse({ success: false, error: "Unauthorized" }, 401);
+    const emailLower = (user.email || "").toLowerCase();
+    const isAdmin = user.role === "super_admin" || user.role === "admin" || emailLower === "tonygiststv@gmail.com" || emailLower === "tonygiststv@tonygistsmail.name.ng";
+    if (!isAdmin) return jsonResponse({ success: false, error: "Forbidden" }, 403);
     const list = Object.values(inMemoryEdgeDb.users).map(sanitizeUser);
-    return jsonResponse({ users: list, total: list.length });
+    return jsonResponse({ success: true, users: list, total: list.length });
   }
 
   if (path === "/api/custom-domains" && method === "GET") {
@@ -3068,6 +3175,10 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   }
 
   if (path === "/api/r2/download") {
+    const user = await getAuthenticatedUser(request, env);
+    if (!user) {
+      return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
+    }
     const key = url.searchParams.get("key") || url.searchParams.get("r2Key");
     if (!key) {
       return jsonResponse({ success: false, error: "Missing required parameter 'key'" }, 400);
@@ -3082,6 +3193,7 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         const headers = new Headers();
         object.writeHttpMetadata(headers);
         headers.set("etag", object.httpEtag);
+        headers.set("Cache-Control", "no-store, no-cache, must-revalidate, private");
         const filename = key.split("/").pop() || "download";
         headers.set("Content-Disposition", `inline; filename="${encodeURIComponent(filename)}"`);
         return new Response(object.body, { headers });
@@ -3131,32 +3243,18 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         });
       }
 
-      // Handle delivery status events (email.sent, email.delivered, email.bounced, email.failed, email.complained, email.delivery_delayed, email.opened, email.clicked)
+      // Handle delivery status events (email.sent, email.delivered, email.bounced, email.complained, email.delivery_delayed, email.opened, email.clicked)
       if (event?.type && typeof event.type === "string" && event.type.startsWith("email.")) {
-        const statusMap: Record<string, string> = {
-          "email.sent": "sent",
-          "email.delivered": "delivered",
-          "email.delivery_delayed": "delayed",
-          "email.bounced": "bounced",
-          "email.failed": "failed",
-          "email.complained": "complained",
-          "email.suppressed": "failed"
-        };
-        const eventType = statusMap[event.type] || event.type.replace("email.", "");
+        const eventType = event.type.replace("email.", "");
         const resendMsgId = event.data?.email_id || event.data?.id;
-        const failureReason =
-          event.data?.bounce?.message ||
-          event.data?.failed?.reason ||
-          event.data?.reason ||
-          event.data?.error ||
-          null;
+        const bounceReason = event.data?.bounce?.message || event.data?.reason || event.data?.error || null;
 
         if (env.DB && resendMsgId) {
           try {
-            if (failureReason) {
+            if (bounceReason) {
               await env.DB.prepare(
                 `UPDATE delivery_logs SET status = ?, last_event_time = ?, error_details = ? WHERE resend_message_id = ? OR message_id = ?`
-              ).bind(eventType, Date.now(), String(failureReason), resendMsgId, resendMsgId).run();
+              ).bind(eventType, Date.now(), String(bounceReason), resendMsgId, resendMsgId).run();
             } else {
               await env.DB.prepare(
                 `UPDATE delivery_logs SET status = ?, last_event_time = ? WHERE resend_message_id = ? OR message_id = ?`
@@ -3167,7 +3265,7 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           }
         }
 
-        return jsonResponse({ success: true, event: event.type, status: eventType, updated: true });
+        return jsonResponse({ success: true, event: event.type, updated: true });
       }
 
       return jsonResponse({ success: true, received: true });
@@ -3317,9 +3415,9 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           body: JSON.stringify({
             from: `Tonygists Admin <${fromEmail}>`,
             to: [toEmail],
-            reply_to: fromEmail,
+            reply_to: "tonygiststv@tonygistsmail.name.ng",
             headers: {
-              "Reply-To": fromEmail
+              "Reply-To": "tonygiststv@tonygistsmail.name.ng"
             },
             subject,
             html: `<div style="font-family:sans-serif;padding:20px;background:#f8fafc;border-radius:8px;">
@@ -3411,6 +3509,10 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   // --------------------------------------------------------------------------
   if (path === "/api/mail/sync-receiving" || path === "/api/inbound/sync" || path === "/api/resend/sync") {
     try {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) {
+        return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
+      }
       const syncResult = await syncInboundReceivingEmails(env);
       return jsonResponse({
         success: syncResult.success,

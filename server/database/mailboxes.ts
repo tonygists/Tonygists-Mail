@@ -74,12 +74,7 @@ export function saveMailbox(mailbox: any) {
       domain: mailbox.domain || (mailbox.id.includes("@") ? mailbox.id.split("@")[1] : "tonygistsmail.name.ng"),
       avatarColor: mailbox.avatarColor || "#007eff",
       createdAt: mailbox.createdAt || Date.now(),
-      ownerId: mailbox.ownerId || mailbox.id,
-      ...(mailbox.signature !== undefined ? { signature: mailbox.signature } : {}),
-      ...(mailbox.autoReply !== undefined ? { autoReply: mailbox.autoReply } : {}),
-      ...(mailbox.filters !== undefined ? { filters: mailbox.filters } : {}),
-      ...(mailbox.smtpSettings !== undefined ? { smtpSettings: mailbox.smtpSettings } : {}),
-      ...(mailbox.imapSettings !== undefined ? { imapSettings: mailbox.imapSettings } : {})
+      ownerId: mailbox.ownerId || mailbox.id
     }, { merge: true });
   } catch (syncErr) {
     console.warn("[MAILBOX SYNC] Error triggering localDbEngine mailbox set:", syncErr);

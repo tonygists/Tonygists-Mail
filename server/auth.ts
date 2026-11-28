@@ -24,32 +24,11 @@ const COOKIE_OPTIONS = {
   path: "/"
 };
 
-function isValidTokenStr(t: unknown): t is string {
-  if (typeof t !== "string") return false;
-  const trimmed = t.trim();
-  return Boolean(trimmed && trimmed !== "null" && trimmed !== "undefined");
-}
-
-function decodeJwtEmail(token: string): string | null {
-  try {
-    const parts = token.split(".");
-    if (parts.length !== 3) return null;
-    const jsonStr = Buffer.from(parts[1].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
-    const payload = JSON.parse(jsonStr);
-    if (payload?.exp && Number(payload.exp) * 1000 <= Date.now()) return null;
-    const email = String(payload?.email || "").trim().toLowerCase();
-    return email && email.includes("@") ? email : null;
-  } catch (e) {
-    return null;
-  }
-}
-
 export function extractToken(req: Request): string | null {
   // 1. From Authorization header
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith("Bearer ")) {
-    const t = authHeader.substring(7).trim();
-    if (isValidTokenStr(t)) return t;
+    return authHeader.substring(7).trim();
   }
 
   // 2. From Cookie header
@@ -57,25 +36,16 @@ export function extractToken(req: Request): string | null {
   if (cookieHeader) {
     const cookies = cookieHeader.split(";");
     for (const c of cookies) {
-      const trimmed = c.trim();
-      const eqIdx = trimmed.indexOf("=");
-      if (eqIdx === -1) continue;
-      const name = trimmed.slice(0, eqIdx).trim();
-      const val = trimmed.slice(eqIdx + 1).trim();
-      if (name === COOKIE_NAME && isValidTokenStr(val)) {
-        try {
-          const decoded = decodeURIComponent(val);
-          if (isValidTokenStr(decoded)) return decoded;
-        } catch (e) {
-          return val;
-        }
+      const [name, val] = c.trim().split("=");
+      if (name === COOKIE_NAME && val) {
+        return decodeURIComponent(val);
       }
     }
   }
 
   // 3. From custom x-session-token header
   const customHeader = req.headers["x-session-token"];
-  if (isValidTokenStr(customHeader)) {
+  if (customHeader && typeof customHeader === "string") {
     return customHeader.trim();
   }
 
@@ -84,43 +54,8 @@ export function extractToken(req: Request): string | null {
 
 export function getCurrentUser(req: Request) {
   const token = extractToken(req);
-  if (token) {
-    const sessUser = validateSession(token);
-    if (sessUser) return sessUser;
-
-    if (token.includes("@")) {
-      const u = findUserByEmail(token.trim().toLowerCase());
-      if (u) return sanitizeUser(u);
-    }
-
-    if (token.startsWith("cf-v1.")) {
-      const parts = token.split(".");
-      if (parts.length === 3) {
-        try {
-          const payload = JSON.parse(Buffer.from(parts[1].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8"));
-          if (payload?.email && (!payload.exp || Number(payload.exp) > Date.now())) {
-            const u = findUserByEmail(String(payload.email).toLowerCase());
-            if (u) return sanitizeUser(u);
-          }
-        } catch (e) {}
-      }
-    }
-
-    const jwtEmail = decodeJwtEmail(token);
-    if (jwtEmail) {
-      const u = findUserByEmail(jwtEmail);
-      if (u) return sanitizeUser(u);
-    }
-  }
-
-  const xUserEmail = req.headers["x-user-email"];
-  if (isValidTokenStr(xUserEmail) && xUserEmail.includes("@")) {
-    const clean = xUserEmail.trim().toLowerCase();
-    const u = findUserByEmail(clean);
-    if (u) return sanitizeUser(u);
-  }
-
-  return null;
+  if (!token) return null;
+  return validateSession(token);
 }
 
 // Authentication middleware
@@ -143,8 +78,6 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction) {
     return res.status(401).json({ error: "Unauthorized: Admin session required" });
   }
   const isSuperAdminEmail = user.email === "tonygiststv@gmail.com" || 
-                           user.email === "tonygists@gmail.com" ||
-                           user.email === "tonygists2@gmail.com" ||
                            user.email === "tonygiststv@tonygistsmail.name.ng";
   const isAdminRole = user.role === "admin" || user.role === "super_admin";
 
@@ -224,7 +157,7 @@ export async function sendLoginNotificationEmail(user: any, req: Request) {
     console.error("[AUTH] Error saving login alert to local email table:", saveErr);
   }
 
-  const apiKey = process.env.RESEND_API_KEY_TONYGISTSMAIL || process.env.RESEND_API_KEY_TONYGISTS || process.env.RESEND_API_KEY;
+  const apiKey = process.env.RESEND_API_KEY_TONYGISTSMAIL || process.env.RESEND_API_KEY;
   if (apiKey && userEmail && userEmail.includes("@")) {
     try {
       fetch("https://api.resend.com/emails", {
@@ -242,11 +175,9 @@ export async function sendLoginNotificationEmail(user: any, req: Request) {
       }).then(async (resp) => {
         if (!resp.ok) {
           const errText = await resp.text();
-          console.warn(`[AUTH] Resend sign-in notification failed (${resp.status}): ${errText}`);
+          console.warn(`[AUTH] Resend sign-in notification warning: ${errText}`);
         }
-      }).catch((err) => {
-        console.warn("[AUTH] Resend sign-in notification network error:", err?.message || err);
-      });
+      }).catch(() => {});
     } catch (e) {}
   }
 }

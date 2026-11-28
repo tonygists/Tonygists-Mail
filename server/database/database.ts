@@ -230,48 +230,6 @@ sqlite.exec(`
     key TEXT PRIMARY KEY,
     value TEXT
   );
-
-  CREATE TABLE IF NOT EXISTS delivery_logs (
-    id TEXT PRIMARY KEY,
-    message_id TEXT,
-    resend_message_id TEXT,
-    direction TEXT DEFAULT 'outbound',
-    provider TEXT,
-    sender TEXT,
-    recipient TEXT,
-    subject TEXT,
-    status TEXT DEFAULT 'queued',
-    submission_time INTEGER,
-    last_event_time INTEGER,
-    provider_response TEXT,
-    failure_reason TEXT,
-    error_code TEXT,
-    retry_count INTEGER DEFAULT 0,
-    next_retry_at INTEGER,
-    saved_to_inbox INTEGER DEFAULT 0,
-    r2_references TEXT,
-    payload_json TEXT,
-    updated_at INTEGER
-  );
-
-  CREATE INDEX IF NOT EXISTS idx_delivery_logs_resend ON delivery_logs(resend_message_id);
-  CREATE INDEX IF NOT EXISTS idx_delivery_logs_msg ON delivery_logs(message_id);
-  CREATE INDEX IF NOT EXISTS idx_delivery_logs_status ON delivery_logs(status);
-  CREATE INDEX IF NOT EXISTS idx_delivery_logs_time ON delivery_logs(submission_time DESC);
-
-  CREATE TABLE IF NOT EXISTS inbound_webhook_logs (
-    id TEXT PRIMARY KEY,
-    status TEXT,
-    sender TEXT,
-    recipient TEXT,
-    subject TEXT,
-    message_id TEXT,
-    resend_message_id TEXT,
-    error_message TEXT,
-    details TEXT,
-    timestamp INTEGER
-  );
-  CREATE INDEX IF NOT EXISTS idx_inbound_logs_time ON inbound_webhook_logs(timestamp DESC);
 `);
 
 // Safe column migrations for existing SQLite databases
@@ -280,19 +238,7 @@ const emailColumns = [
   "ALTER TABLE emails ADD COLUMN resend_message_id TEXT;",
   "ALTER TABLE emails ADD COLUMN deleted INTEGER DEFAULT 0;",
   "ALTER TABLE emails ADD COLUMN trashed_at INTEGER;",
-  "ALTER TABLE emails ADD COLUMN updated_at INTEGER;",
-  "ALTER TABLE emails ADD COLUMN status TEXT;",
-  "ALTER TABLE emails ADD COLUMN provider_response TEXT;",
-  "ALTER TABLE emails ADD COLUMN failure_reason TEXT;",
-  "ALTER TABLE emails ADD COLUMN in_reply_to TEXT;",
-  "ALTER TABLE emails ADD COLUMN references_header TEXT;",
-  "ALTER TABLE emails ADD COLUMN thread_id TEXT;",
-  "ALTER TABLE emails ADD COLUMN cc_addrs TEXT;",
-  "ALTER TABLE emails ADD COLUMN bcc_addrs TEXT;",
-  "ALTER TABLE emails ADD COLUMN reply_to TEXT;",
-  "ALTER TABLE emails ADD COLUMN retry_count INTEGER DEFAULT 0;",
-  "ALTER TABLE emails ADD COLUMN sent_via TEXT;",
-  "ALTER TABLE emails ADD COLUMN previous_folder TEXT;"
+  "ALTER TABLE emails ADD COLUMN updated_at INTEGER;"
 ];
 for (const alter of emailColumns) {
   try {
@@ -317,7 +263,6 @@ for (const alter of userColumns) {
 try {
   sqlite.exec("CREATE INDEX IF NOT EXISTS idx_emails_msg_id ON emails(message_id);");
   sqlite.exec("CREATE INDEX IF NOT EXISTS idx_emails_resend_id ON emails(resend_message_id);");
-  sqlite.exec("CREATE INDEX IF NOT EXISTS idx_emails_thread_id ON emails(thread_id);");
 } catch (e) {
   // Safe ignore
 }

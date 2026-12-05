@@ -3011,7 +3011,9 @@
       "attachments": [],
       "messageId": "<010201a1d9bd19f7-a5a76fb9-8837-4f04-a96f-6456839f26ee-000000@eu-west-1.amazonses.com>",
       "resendMessageId": "51aad456-bb5c-4ace-b962-0f00183c4dd4",
-      "deleted": false
+      "deleted": false,
+      "isRead": false,
+      "updatedAt": 1796462161258
     },
     "inbound-tony@tonygists.name.ng-0d74e6a07df4361d9950dbb27094a0ee06a8ce20e6abc88419155c738b470238": {
       "id": "inbound-tony@tonygists.name.ng-0d74e6a07df4361d9950dbb27094a0ee06a8ce20e6abc88419155c738b470238",

@@ -1277,11 +1277,6 @@ export function isUserAuthorizedForMailbox(user: any, targetMailbox: string): bo
 
   if (cleanTarget === cleanUserEmail || cleanTarget === cleanMailboxId) return true;
 
-  // Match prefix across domains (e.g. tony@gmail.com matches tony@tonygistsmail.name.ng)
-  const targetPrefix = cleanTarget.split("@")[0];
-  const userPrefix = cleanUserEmail.split("@")[0];
-  if (targetPrefix && targetPrefix === userPrefix) return true;
-
   const mb = inMemoryEdgeDb.mailboxes[cleanTarget];
   if (mb) {
     const owner = (mb.ownerId || mb.owner_id || "").trim().toLowerCase();
@@ -2843,7 +2838,8 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         if (isTrash) {
           const mId = (email.mailboxId || "").toLowerCase().trim();
           const oId = (email.ownerId || "").toLowerCase().trim();
-          if (mId === cleanMailboxId || oId === cleanMailboxId) {
+          const isTarget = mId ? (mId === cleanMailboxId) : (oId === cleanMailboxId);
+          if (isTarget) {
             deletedSet.add(id);
             inMemoryEdgeDb.deleted_emails[id] = { id, deletedAt: Date.now(), subject: email.subject || "Empty Trash" };
             delete inMemoryEdgeDb.emails[id];
@@ -2853,13 +2849,13 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
 
       if (env.DB) {
         try {
-          const rows = await env.DB.prepare("SELECT id FROM emails WHERE (LOWER(mailbox_id) = ? OR LOWER(owner_id) = ?) AND (folder = 'trash' OR deleted = 1 OR trashed_at IS NOT NULL)")
+          const rows = await env.DB.prepare("SELECT id FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (folder = 'trash' OR deleted = 1 OR trashed_at IS NOT NULL)")
             .bind(cleanMailboxId, cleanMailboxId)
             .all();
           if (rows && Array.isArray(rows.results)) {
             rows.results.forEach((r: any) => { if (r.id) deletedSet.add(r.id); });
           }
-          await env.DB.prepare("DELETE FROM emails WHERE (LOWER(mailbox_id) = ? OR LOWER(owner_id) = ?) AND (folder = 'trash' OR deleted = 1 OR trashed_at IS NOT NULL)")
+          await env.DB.prepare("DELETE FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (folder = 'trash' OR deleted = 1 OR trashed_at IS NOT NULL)")
             .bind(cleanMailboxId, cleanMailboxId)
             .run();
         } catch (e) {}
@@ -2952,28 +2948,7 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       const isTrash = folderName === "trash";
       let matched: any[] = [];
 
-      // Build all associated mailbox aliases for this user & request
-      const targetMailboxes = new Set<string>();
-      targetMailboxes.add(requestedMailbox);
-      if (user.email) targetMailboxes.add(user.email.toLowerCase().trim());
-      if (user.mailbox_id) targetMailboxes.add(user.mailbox_id.toLowerCase().trim());
-      if (user.mailboxId) targetMailboxes.add(user.mailboxId.toLowerCase().trim());
-      if (requestedMailbox.includes("@")) {
-        const pref = requestedMailbox.split("@")[0].toLowerCase().trim();
-        targetMailboxes.add(`${pref}@tonygistsmail.name.ng`);
-        targetMailboxes.add(`${pref}@tonygists.name.ng`);
-      }
-      if (user.email && user.email.includes("@")) {
-        const pref = user.email.split("@")[0].toLowerCase().trim();
-        targetMailboxes.add(`${pref}@tonygistsmail.name.ng`);
-        targetMailboxes.add(`${pref}@tonygists.name.ng`);
-      }
-      const mbList = Array.from(targetMailboxes);
-      const placeholders = mbList.map(() => "?").join(", ");
-
-      // Automatic Resend API polling removed from folder reads to minimize Resend API usage.
-      // Inbound arrival uses webhook ingestion + manual recovery sync (/api/mail/sync-receiving).
-
+      // Strict mailbox account isolation: display only emails belonging to the requestedMailbox
       const statesMap = await loadD1EmailUserStatesMap(env);
 
       // 1. Authoritative query from Cloudflare D1
@@ -2982,20 +2957,20 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           let sql = "";
           let params: any[] = [];
           if (isTrash) {
-            sql = `SELECT * FROM emails WHERE (LOWER(mailbox_id) IN (${placeholders}) OR LOWER(owner_id) IN (${placeholders})) AND (deleted = 1 OR folder = 'trash' OR trashed_at IS NOT NULL) ORDER BY timestamp DESC LIMIT 250`;
-            params = [...mbList, ...mbList];
+            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted = 1 OR folder = 'trash' OR trashed_at IS NOT NULL) ORDER BY timestamp DESC LIMIT 250`;
+            params = [requestedMailbox, requestedMailbox];
           } else if (folderName === "starred") {
-            sql = `SELECT * FROM emails WHERE (LOWER(mailbox_id) IN (${placeholders}) OR LOWER(owner_id) IN (${placeholders})) AND (deleted IS NULL OR deleted = 0) AND starred = 1 ORDER BY timestamp DESC LIMIT 250`;
-            params = [...mbList, ...mbList];
+            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND starred = 1 ORDER BY timestamp DESC LIMIT 250`;
+            params = [requestedMailbox, requestedMailbox];
           } else if (folderName === "flagged") {
-            sql = `SELECT * FROM emails WHERE (LOWER(mailbox_id) IN (${placeholders}) OR LOWER(owner_id) IN (${placeholders})) AND (deleted IS NULL OR deleted = 0) AND flagged = 1 ORDER BY timestamp DESC LIMIT 250`;
-            params = [...mbList, ...mbList];
+            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND flagged = 1 ORDER BY timestamp DESC LIMIT 250`;
+            params = [requestedMailbox, requestedMailbox];
           } else if (folderName === "all") {
-            sql = `SELECT * FROM emails WHERE (LOWER(mailbox_id) IN (${placeholders}) OR LOWER(owner_id) IN (${placeholders})) AND (deleted IS NULL OR deleted = 0) ORDER BY timestamp DESC LIMIT 250`;
-            params = [...mbList, ...mbList];
+            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) ORDER BY timestamp DESC LIMIT 250`;
+            params = [requestedMailbox, requestedMailbox];
           } else {
-            sql = `SELECT * FROM emails WHERE (LOWER(mailbox_id) IN (${placeholders}) OR LOWER(owner_id) IN (${placeholders})) AND (deleted IS NULL OR deleted = 0) AND LOWER(folder) = ? ORDER BY timestamp DESC LIMIT 250`;
-            params = [...mbList, ...mbList, folderName];
+            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND LOWER(folder) = ? ORDER BY timestamp DESC LIMIT 250`;
+            params = [requestedMailbox, requestedMailbox, folderName];
           }
 
           const dbResult = await env.DB.prepare(sql).bind(...params).all();
@@ -3019,7 +2994,8 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         if (!email) return false;
         const mbId = (email.mailboxId || "").toLowerCase().trim();
         const ownId = (email.ownerId || "").toLowerCase().trim();
-        if (!mbList.includes(mbId) && !mbList.includes(ownId)) return false;
+        const effectiveMb = mbId || ownId;
+        if (effectiveMb !== requestedMailbox) return false;
 
         const eid = String(email.id || "").trim().toLowerCase();
         if (inMemoryEdgeDb.deleted_emails?.[eid]) return false;

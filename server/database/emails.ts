@@ -236,7 +236,7 @@ export function getEmailsByFolder(folder: string, mailboxId?: string, limit: num
   const cleanMb = mailboxId.trim().toLowerCase();
   const isTrash = cleanFolder === "trash";
 
-  let query = "SELECT * FROM emails WHERE (LOWER(mailbox_id) = ? OR LOWER(owner_id) = ?)";
+  let query = "SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?))";
   const params: any[] = [cleanMb, cleanMb];
 
   if (isTrash) {
@@ -633,7 +633,7 @@ export function unmarkEmailDeletedSqlite(idOrMsgId: string, mailboxId?: string):
 export function countEmails(folder?: string, mailboxId?: string): number {
   if (!mailboxId || !mailboxId.trim()) return 0;
   const cleanMb = mailboxId.trim().toLowerCase();
-  let query = "SELECT COUNT(*) as count FROM emails WHERE (LOWER(owner_id) = ? OR LOWER(mailbox_id) = ?)";
+  let query = "SELECT COUNT(*) as count FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?))";
   const params: any[] = [cleanMb, cleanMb];
   if (folder) {
     if (folder.trim().toLowerCase() === "trash") {
@@ -652,7 +652,7 @@ export function countEmails(folder?: string, mailboxId?: string): number {
 export function getTrashEmails(mailboxId?: string): DbEmail[] {
   if (!mailboxId || !mailboxId.trim()) return [];
   const cleanMb = mailboxId.trim().toLowerCase();
-  const query = "SELECT * FROM emails WHERE (LOWER(owner_id) = ? OR LOWER(mailbox_id) = ?) AND (folder = 'trash' OR deleted = 1 OR trashed_at IS NOT NULL) ORDER BY timestamp DESC";
+  const query = "SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (folder = 'trash' OR deleted = 1 OR trashed_at IS NOT NULL) ORDER BY timestamp DESC";
   return sqlite.prepare(query).all(cleanMb, cleanMb) as unknown as DbEmail[];
 }
 

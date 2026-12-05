@@ -239,7 +239,8 @@ export default function Sidebar({
           <div className="bg-gray-50 p-2.5 rounded-md border border-gray-200 space-y-1.5">
             <label className="block text-[9px] uppercase font-bold text-gray-400 tracking-wider">Active Mailbox</label>
             {["tonygiststv@gmail.com", "tonygists@gmail.com", "tonygists2@gmail.com", "tonygiststv@tonygistsmail.name.ng"].includes(currentUserEmail.trim().toLowerCase()) || 
-            ["tonygiststv@tonygistsmail.name.ng", "tony@tonygists.name.ng", "tonygists@tonygists.name.ng", "tonygists@tonygistsmail.name.ng", "tony@tonygistsmail.name.ng"].includes(activeMailbox?.id?.toLowerCase()) ? (
+            ["tonygiststv@tonygistsmail.name.ng", "tony@tonygists.name.ng", "tonygists@tonygists.name.ng", "tonygists@tonygistsmail.name.ng", "tony@tonygistsmail.name.ng"].includes(activeMailbox?.id?.toLowerCase()) ||
+            mailboxes.length > 1 ? (
               <select
                 value={activeMailbox?.id || ""}
                 onChange={(e) => {

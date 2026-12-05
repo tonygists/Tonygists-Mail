@@ -3336,7 +3336,13 @@ async function verifySuperAdminAuthorization(req: express.Request): Promise<bool
 async function verifyActiveMailboxExists(email: string): Promise<boolean> {
   const cleanEmail = email.trim().toLowerCase();
   
-  // 1. If it is a Gmail address, verify user document is active and associated mailbox is active
+  // 1. Direct mailbox lookup in SQLite or localDb first
+  try {
+    const localMb = getMailboxById(cleanEmail) || executeGetDoc("mailboxes", cleanEmail)?.data();
+    if (localMb) return true;
+  } catch (e) {}
+
+  // 2. If it is a Gmail address, verify user document is active and associated mailbox is active
   if (cleanEmail.endsWith("@gmail.com")) {
     const uSnap = await getDoc(doc(db, "users", cleanEmail));
     if (!uSnap.exists()) return false;
@@ -3349,7 +3355,7 @@ async function verifyActiveMailboxExists(email: string): Promise<boolean> {
     return true;
   }
 
-  // 2. Otherwise, check directly in mailboxes collection
+  // 3. Otherwise, check directly in mailboxes collection
   const mbSnap = await getDoc(doc(db, "mailboxes", cleanEmail));
   return mbSnap.exists();
 }
@@ -6147,7 +6153,7 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
       
       const mbId = toSafeString(data.mailboxId);
       const ownerId = toSafeString(data.ownerId);
-      const isOwner = mbId === cleanUserEmail || ownerId === cleanUserEmail;
+      const isOwner = mbId ? (mbId === cleanUserEmail) : (ownerId === cleanUserEmail);
                           
       if (isOwner) {
         emails.push({
@@ -6207,7 +6213,8 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
       ) {
         const mbId = toSafeString(inMem.mailboxId);
         const ownerId = toSafeString(inMem.ownerId);
-        if (mbId === cleanUserEmail || ownerId === cleanUserEmail) {
+        const isMemOwner = mbId ? (mbId === cleanUserEmail) : (ownerId === cleanUserEmail);
+        if (isMemOwner) {
           emails.push({
             email: {
               id: inMem.id || inMem.messageId || `inbound-${cleanUserEmail}-${emails.length}`,
@@ -6292,7 +6299,7 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
       
       const mbId = toSafeString(data.mailboxId);
       const ownerId = toSafeString(data.ownerId);
-      const isSender = mbId === cleanUserEmail || ownerId === cleanUserEmail;
+      const isSender = mbId ? (mbId === cleanUserEmail) : (ownerId === cleanUserEmail);
                         
       if (isSender) {
         emails.push({
@@ -6341,7 +6348,8 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
       ) {
         const mbId = toSafeString(inMem.mailboxId);
         const ownerId = toSafeString(inMem.ownerId);
-        if (mbId === cleanUserEmail || ownerId === cleanUserEmail) {
+        const isMemSender = mbId ? (mbId === cleanUserEmail) : (ownerId === cleanUserEmail);
+        if (isMemSender) {
           emails.push({
             id: inMem.id || inMem.messageId || `sent-${cleanUserEmail}-${emails.length}`,
             ...inMem,
@@ -6442,7 +6450,7 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
 
       const mbId = toSafeString(data.mailboxId);
       const ownerId = toSafeString(data.ownerId);
-      const isMatch = mbId === cleanUserEmail || ownerId === cleanUserEmail;
+      const isMatch = mbId ? (mbId === cleanUserEmail) : (ownerId === cleanUserEmail);
 
       if (isMatch) {
         emails.push({
@@ -6514,8 +6522,9 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
       if (folderMatches) {
         const mbId = toSafeString(inMem.mailboxId);
         const ownerId = toSafeString(inMem.ownerId);
+        const isMemMatch = mbId ? (mbId === cleanUserEmail) : (ownerId === cleanUserEmail);
         
-        if (mbId === cleanUserEmail || ownerId === cleanUserEmail) {
+        if (isMemMatch) {
           emails.push({
             email: {
               id: inMem.id || inMem.messageId || `mem-${cleanUserEmail}-${emails.length}`,
@@ -7318,7 +7327,8 @@ app.post(["/api/mail/empty-trash", "/api/mail/empty-trash/"], async (req, res) =
       if (!data) continue;
       const mb = String(data.mailboxId || "").trim().toLowerCase();
       const own = String(data.ownerId || "").trim().toLowerCase();
-      if (mb !== cleanMailboxId && own !== cleanMailboxId) continue;
+      const isTarget = mb ? (mb === cleanMailboxId) : (own === cleanMailboxId);
+      if (!isTarget) continue;
 
       const isTrashed = String(data.folder || "").trim().toLowerCase() === "trash" || data.deleted === true || data.deleted === 1 || Boolean(data.trashedAt);
       if (isTrashed) {

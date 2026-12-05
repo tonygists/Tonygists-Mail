@@ -686,6 +686,7 @@ export function safeSubscribe<T>(
   fallbackQuery?: any,
   realtime: boolean = false
 ) {
+  let isUnsubscribed = false;
   const subId = `${context}_${cacheKey}_${Math.random().toString(36).substr(2, 9)}`;
   const sub: RegisteredSubscription = {
     id: subId,
@@ -702,6 +703,7 @@ export function safeSubscribe<T>(
   activeSubscriptions.push(sub);
 
   const emitUpdate = (items: T[]) => {
+    if (isUnsubscribed) return;
     sub.currentData = items;
     onUpdate(items);
   };
@@ -820,6 +822,7 @@ export function safeSubscribe<T>(
   runQuery();
 
   return () => {
+    isUnsubscribed = true;
     if (sub.unsubSnapshot) sub.unsubSnapshot();
     activeSubscriptions = activeSubscriptions.filter(s => s.id !== subId);
   };
@@ -1420,20 +1423,38 @@ export const dbService = {
   },
 
   // --- Mailboxes Service ---
-  subscribeMailboxes(onUpdate: (mailboxes: Mailbox[]) => void, mailboxId?: string, isSuperAdmin?: boolean) {
-    let q;
-    if (!isSuperAdmin && mailboxId) {
-      q = query(collection(db, MAILBOXES_COL), where("id", "==", mailboxId), limit(1));
-    } else {
-      q = query(collection(db, MAILBOXES_COL), orderBy("createdAt", "desc"), limit(100));
-    }
+  subscribeMailboxes(onUpdate: (mailboxes: Mailbox[]) => void, userEmailOrMailboxId?: string, isSuperAdmin?: boolean) {
+    const cleanId = (userEmailOrMailboxId || "").trim().toLowerCase();
+    const isSuper = Boolean(isSuperAdmin || 
+      cleanId === "tonygiststv@gmail.com" || 
+      cleanId === "tonygists@gmail.com" || 
+      cleanId === "tonygists2@gmail.com" || 
+      cleanId === "tonygiststv@tonygistsmail.name.ng");
+
+    const q = query(collection(db, MAILBOXES_COL), orderBy("createdAt", "desc"), limit(100));
+    const fallbackQ = query(collection(db, MAILBOXES_COL), limit(100));
+
     return safeSubscribe(
       q,
-      "tg_mail_mailboxes",
+      isSuper ? "tg_mail_mailboxes" : `tg_mail_mailboxes_${cleanId}`,
       (doc) => doc.data() as Mailbox,
-      onUpdate,
+      (allMbs) => {
+        if (isSuper) {
+          onUpdate(allMbs);
+        } else {
+          const userMbs = allMbs.filter(m => {
+            if (!m) return false;
+            const mId = (m.id || "").trim().toLowerCase();
+            const oId = (m.ownerId || "").trim().toLowerCase();
+            return mId === cleanId || oId === cleanId;
+          });
+          onUpdate(userMbs);
+        }
+      },
       "subscribeMailboxes",
-      (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+      (a, b) => (b.createdAt || 0) - (a.createdAt || 0),
+      undefined,
+      fallbackQ
     );
   },
 
@@ -2291,6 +2312,7 @@ export const dbService = {
 
   // --- Emails Service ---
   subscribeEmails(mailboxId: string, onUpdate: (emails: Email[]) => void, folderName: string = "inbox", limitCount: number = 20, realtime: boolean = false) {
+    let isUnsubscribed = false;
     const cleanMailboxId = mailboxId.trim().toLowerCase();
     const cleanFolder = folderName.trim().toLowerCase();
 
@@ -2360,6 +2382,11 @@ export const dbService = {
             const trashedIds = getClientTrashedIds();
             initialCachedEmails = parsed.filter((item: any) => {
               if (!item) return false;
+              const mbId = String(item.mailboxId || "").trim().toLowerCase();
+              const ownerId = String(item.ownerId || "").trim().toLowerCase();
+              const effectiveMb = mbId || ownerId;
+              if (effectiveMb !== cleanMailboxId) return false;
+
               const eid = String(item.id || "").trim().toLowerCase();
               const mid = String(item.messageId || "").trim().toLowerCase();
               const rid = String(item.resendMessageId || "").trim().toLowerCase();
@@ -2469,6 +2496,13 @@ export const dbService = {
 
       const filtered = combined.filter(e => {
         if (!e) return false;
+        const mbId = String(e.mailboxId || "").trim().toLowerCase();
+        const ownerId = String(e.ownerId || "").trim().toLowerCase();
+        const effectiveMb = mbId || ownerId;
+        if (effectiveMb !== cleanMailboxId) {
+          return false;
+        }
+
         const eid = String(e.id || "").trim().toLowerCase();
         const mid = String(e.messageId || "").trim().toLowerCase();
         const rid = String(e.resendMessageId || "").trim().toLowerCase();
@@ -2509,20 +2543,25 @@ export const dbService = {
         } catch (e) {}
       }
 
-      onUpdate(filtered);
+      if (!isUnsubscribed) {
+        onUpdate(filtered);
+      }
     };
 
     if (initialCachedEmails.length > 0) {
       notifyMerged();
+    } else {
+      onUpdate([]);
     }
 
     const handleFirestoreUpdate = (firestoreItems: Email[]) => {
+      if (isUnsubscribed) return;
       latestFirestoreEmails = firestoreItems || [];
       notifyMerged();
     };
 
     const fetchFolderFromApi = async () => {
-      if (typeof window === "undefined") return;
+      if (typeof window === "undefined" || isUnsubscribed) return;
       apiFetchStartedAt = Date.now();
       try {
         const res = await fetch(`/api/mail/folder/${encodeURIComponent(cleanFolder)}?userEmail=${encodeURIComponent(cleanMailboxId)}`, {
@@ -2530,6 +2569,7 @@ export const dbService = {
           cache: "no-store"
         });
         const data = await safeParseJson(res);
+        if (isUnsubscribed) return;
         if (data && data.success && Array.isArray(data.emails)) {
           latestApiEmails = data.emails;
           hasFetchedApi = true;
@@ -2540,6 +2580,7 @@ export const dbService = {
             cache: "no-store"
           });
           const fbData = await safeParseJson(fbRes);
+          if (isUnsubscribed) return;
           if (fbData && fbData.success && Array.isArray(fbData.emails)) {
             latestApiEmails = fbData.emails;
             hasFetchedApi = true;
@@ -2605,7 +2646,10 @@ export const dbService = {
       };
     }
 
-    return unsub;
+    return () => {
+      isUnsubscribed = true;
+      unsub();
+    };
   },
 
   async getInboxUnreadCount(mailboxId: string): Promise<number> {
@@ -2622,6 +2666,10 @@ export const dbService = {
         const trashedIds = getClientTrashedIds();
         return data.emails.filter((e: any) => {
           if (!e) return false;
+          const mbId = String(e.mailboxId || "").trim().toLowerCase();
+          const ownerId = String(e.ownerId || "").trim().toLowerCase();
+          const effectiveMb = mbId || ownerId;
+          if (effectiveMb !== cleanMailboxId) return false;
           const eid = String(e.id || "").trim().toLowerCase();
           if (tombstones.has(eid) || trashedIds.has(eid)) return false;
           const f = String(e.folder || "inbox").trim().toLowerCase();

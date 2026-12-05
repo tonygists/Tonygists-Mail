@@ -53,15 +53,15 @@ export default function Composer({
   onMailSent
 }: ComposerProps) {
   const [fromMailbox, setFromMailbox] = useState<string>(() => {
-    if (draftData?.from && (draftData.from.endsWith("@tonygistsmail.name.ng") || draftData.from.endsWith("@tonygists.name.ng"))) {
+    if (draftData?.from) {
       return draftData.from;
     }
-    if (activeMailbox?.id && (activeMailbox.id.endsWith("@tonygistsmail.name.ng") || activeMailbox.id.endsWith("@tonygists.name.ng"))) {
+    if (activeMailbox?.id) {
       return activeMailbox.id;
     }
     const hostedMb = mailboxes.find(m => m.id.endsWith("@tonygistsmail.name.ng") || m.id.endsWith("@tonygists.name.ng"));
     if (hostedMb) return hostedMb.id;
-    return "tonygiststv@tonygistsmail.name.ng";
+    return mailboxes[0]?.id || "tonygiststv@tonygistsmail.name.ng";
   });
   const [recipients, setRecipients] = useState<string[]>(() => {
     if (draftData?.to) {
@@ -683,8 +683,11 @@ export default function Composer({
                 className="flex-1 bg-transparent text-xs text-gray-800 font-semibold outline-none cursor-pointer"
               >
                 {(() => {
-                  const hosted = mailboxes.filter(m => m.id.endsWith("@tonygistsmail.name.ng") || m.id.endsWith("@tonygists.name.ng"));
-                  if (hosted.length === 0) {
+                  const availableMailboxes = mailboxes.length > 0
+                    ? mailboxes
+                    : (activeMailbox ? [activeMailbox] : []);
+
+                  if (availableMailboxes.length === 0) {
                     return (
                       <>
                         <option value="tonygiststv@tonygistsmail.name.ng">
@@ -696,7 +699,7 @@ export default function Composer({
                       </>
                     );
                   }
-                  return hosted.map((mb) => (
+                  return availableMailboxes.map((mb) => (
                     <option key={mb.id} value={mb.id}>
                       {mb.name} &lt;{mb.id}&gt;
                     </option>

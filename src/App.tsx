@@ -158,6 +158,7 @@ export default function App() {
     }
     localStorage.removeItem("tg_session_token");
     localStorage.removeItem("tg_mail_user");
+    localStorage.removeItem("tg_active_mailbox");
     setRawCurrentUser(null);
     setActiveMailbox(null);
     setShowProfileMenu(false);
@@ -290,7 +291,7 @@ export default function App() {
       (data) => {
         setMailboxes(data);
       },
-      currentUser.mailboxId,
+      currentUser.email,
       isSuperAdmin
     );
 
@@ -303,33 +304,44 @@ export default function App() {
   // --- Active Mailbox selection relative to current logged in user ---
   useEffect(() => {
     if (currentUser) {
-      const isSuperAdmin = currentUser.email.trim().toLowerCase() === "tonygiststv@gmail.com" || (currentUser.mailboxId && currentUser.mailboxId.trim().toLowerCase() === "tonygiststv@tonygistsmail.name.ng");
+      const superAdminEmails = [
+        "tonygiststv@gmail.com",
+        "tonygists@gmail.com",
+        "tonygists2@gmail.com",
+        "tonygiststv@tonygistsmail.name.ng"
+      ];
+      const isSuperAdmin = superAdminEmails.includes(currentUser.email.trim().toLowerCase()) || 
+        (currentUser.mailboxId && superAdminEmails.includes(currentUser.mailboxId.trim().toLowerCase()));
+
       if (!isSuperAdmin) {
-        // Enforce signed users strictly access their own mailbox only
+        // Enforce signed users strictly access their own registered mailboxes only
         const targetMbId = currentUser.mailboxId || currentUser.email;
-        const userMb = mailboxes.find(m => m.id.toLowerCase() === targetMbId.toLowerCase());
-        if (userMb) {
-          if (!activeMailbox || activeMailbox.id !== userMb.id) {
+        const isCurrentAuthorized = activeMailbox && (
+          activeMailbox.id.toLowerCase() === targetMbId.toLowerCase() ||
+          (activeMailbox.ownerId && activeMailbox.ownerId.toLowerCase() === currentUser.email.toLowerCase()) ||
+          mailboxes.some(m => m.id.toLowerCase() === activeMailbox.id.toLowerCase())
+        );
+
+        if (!isCurrentAuthorized) {
+          const userMb = mailboxes.find(m => m.id.toLowerCase() === targetMbId.toLowerCase()) || mailboxes[0];
+          if (userMb) {
             setActiveMailbox(userMb);
-          }
-        } else {
-          // Set static mailbox representation for signed user's own email so they NEVER switch to someone else's email
-          const ownMb: Mailbox = {
-            id: targetMbId,
-            name: currentUser.name || targetMbId.split("@")[0],
-            domain: targetMbId.split("@")[1] || "tonygistsmail.name.ng",
-            ownerId: currentUser.email,
-            avatarColor: "#007eff",
-            createdAt: Date.now()
-          };
-          if (!activeMailbox || activeMailbox.id !== ownMb.id) {
+          } else {
+            const ownMb: Mailbox = {
+              id: targetMbId,
+              name: currentUser.name || targetMbId.split("@")[0],
+              domain: targetMbId.split("@")[1] || "tonygistsmail.name.ng",
+              ownerId: currentUser.email,
+              avatarColor: "#007eff",
+              createdAt: Date.now()
+            };
             setActiveMailbox(ownMb);
           }
         }
       } else {
-        // Super admin (tonygiststv@tonygistsmail.name.ng) can select any mailbox
-        if (!activeMailbox || activeMailbox.id.toLowerCase().endsWith("@gmail.com")) {
-          const defaultMb = mailboxes.find(m => m.id === "tonygiststv@tonygistsmail.name.ng") || mailboxes.find(m => !m.id.toLowerCase().endsWith("@gmail.com")) || mailboxes[0];
+        // Super admin can freely select ANY registered mailbox without bouncing back
+        if (!activeMailbox || (mailboxes.length > 0 && !mailboxes.some(m => m.id.toLowerCase() === activeMailbox.id.toLowerCase()))) {
+          const defaultMb = mailboxes.find(m => m.id === "tonygiststv@tonygistsmail.name.ng") || mailboxes[0];
           if (defaultMb) {
             setActiveMailbox(defaultMb);
           }
@@ -365,6 +377,7 @@ export default function App() {
   useEffect(() => {
     if (!activeMailbox) return;
 
+    setEmails([]);
     setCurrentFolder("inbox");
     setEmailLimit(20);
     setActiveLabels([]);

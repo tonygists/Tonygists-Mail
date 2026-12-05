@@ -332,6 +332,164 @@ export function purgeLocalCachesForEmails(ids: string[], targetFolder?: string) 
   } catch (e) {}
 }
 
+interface UserEmailMutationRecord {
+  patch: Record<string, any>;
+  updatedAt: number;
+  inFlight: boolean;
+  completedAt: number | null;
+}
+
+const recentUserEmailMutations = new Map<string, UserEmailMutationRecord>();
+
+function collectEmailAliasIds(ids: string[]): string[] {
+  const result = new Set<string>();
+  const addId = (val: any) => {
+    const clean = String(val || "").trim();
+    if (clean) result.add(clean);
+  };
+  ids.forEach(addId);
+  const seedLower = new Set(ids.map(id => String(id || "").trim().toLowerCase()).filter(Boolean));
+  activeSubscriptions.forEach(sub => {
+    if (!sub.context.startsWith("subscribeEmails") || !Array.isArray(sub.currentData)) return;
+    sub.currentData.forEach((e: any) => {
+      if (!e) return;
+      const eid = String(e.id || "").trim().toLowerCase();
+      const mid = String(e.messageId || "").trim().toLowerCase();
+      const rid = String(e.resendMessageId || "").trim().toLowerCase();
+      if (seedLower.has(eid) || (mid && seedLower.has(mid)) || (rid && seedLower.has(rid))) {
+        addId(e.id);
+        addId(e.messageId);
+        addId(e.resendMessageId);
+      }
+    });
+  });
+  return Array.from(result);
+}
+
+function getCurrentEmailSnapshot(id: string): any | null {
+  const needle = String(id || "").trim().toLowerCase();
+  if (!needle) return null;
+  for (const sub of activeSubscriptions) {
+    if (!sub.context.startsWith("subscribeEmails") || !Array.isArray(sub.currentData)) continue;
+    const found = sub.currentData.find((e: any) =>
+      e && (
+        String(e.id || "").trim().toLowerCase() === needle ||
+        String(e.messageId || "").trim().toLowerCase() === needle ||
+        String(e.resendMessageId || "").trim().toLowerCase() === needle
+      )
+    );
+    if (found) return found;
+  }
+  return null;
+}
+
+function recordUserEmailMutation(ids: string[], patch: Record<string, any>, inFlight: boolean) {
+  const now = Date.now();
+  const aliasIds = collectEmailAliasIds(ids);
+  for (const rawId of aliasIds) {
+    const key = rawId.trim().toLowerCase();
+    if (!key) continue;
+    const prev = recentUserEmailMutations.get(key);
+    recentUserEmailMutations.set(key, {
+      patch: { ...(prev?.patch || {}), ...patch },
+      updatedAt: now,
+      inFlight,
+      completedAt: inFlight ? null : now
+    });
+  }
+}
+
+function completeUserEmailMutation(ids: string[], completedAt: number = Date.now()) {
+  const aliasIds = collectEmailAliasIds(ids);
+  for (const rawId of aliasIds) {
+    const key = rawId.trim().toLowerCase();
+    const rec = recentUserEmailMutations.get(key);
+    if (rec) {
+      rec.inFlight = false;
+      rec.completedAt = completedAt;
+    }
+  }
+}
+
+function clearUserEmailMutation(ids: string[]) {
+  const aliasIds = collectEmailAliasIds(ids);
+  for (const rawId of aliasIds) {
+    const key = rawId.trim().toLowerCase();
+    recentUserEmailMutations.delete(key);
+  }
+}
+
+function findProtectedUserMutation(item: any): UserEmailMutationRecord | null {
+  if (!item) return null;
+  const candidates = [item.id, item.messageId, item.resendMessageId];
+  let latest: UserEmailMutationRecord | null = null;
+  for (const c of candidates) {
+    const k = String(c || "").trim().toLowerCase();
+    if (!k) continue;
+    const rec = recentUserEmailMutations.get(k);
+    if (rec && (!latest || rec.updatedAt >= latest.updatedAt)) {
+      latest = rec;
+    }
+  }
+  return latest;
+}
+
+function applyProtectedUserMutation(item: any, fetchStartedAt: number): any {
+  const rec = findProtectedUserMutation(item);
+  if (!rec) return item;
+  const now = Date.now();
+  const shouldProtect =
+    rec.inFlight ||
+    (rec.completedAt !== null && fetchStartedAt <= rec.completedAt + 2000) ||
+    fetchStartedAt <= rec.updatedAt + 2000 ||
+    (now - rec.updatedAt < 5000);
+  if (!shouldProtect) return item;
+  return {
+    ...item,
+    ...rec.patch,
+    _userStatusTimestamp: rec.updatedAt
+  };
+}
+
+function findUpdateMatch(updatesMap: Record<string, any> | undefined, e: any): any {
+  if (!updatesMap || !e) return undefined;
+  if (updatesMap[e.id]) return updatesMap[e.id];
+  if (e.messageId && updatesMap[e.messageId]) return updatesMap[e.messageId];
+  if (e.resendMessageId && updatesMap[e.resendMessageId]) return updatesMap[e.resendMessageId];
+  const eid = String(e.id || "").trim().toLowerCase();
+  const mid = String(e.messageId || "").trim().toLowerCase();
+  const rid = String(e.resendMessageId || "").trim().toLowerCase();
+  for (const [k, v] of Object.entries(updatesMap)) {
+    const lk = k.trim().toLowerCase();
+    if (lk === eid || (mid && lk === mid) || (rid && lk === rid)) {
+      return v;
+    }
+  }
+  return undefined;
+}
+
+function syncUpdatesToClientEmailStore(updatesMap?: Record<string, any>) {
+  if (!updatesMap || typeof window === "undefined" || !window.localStorage) return;
+  try {
+    const raw = localStorage.getItem("tg_store_emails");
+    if (!raw) return;
+    const store = JSON.parse(raw);
+    if (!store || typeof store !== "object") return;
+    let changed = false;
+    Object.keys(store).forEach((k) => {
+      const item = store[k];
+      const match = findUpdateMatch(updatesMap, item || { id: k });
+      if (match) {
+        store[k] = { ...item, ...match };
+        changed = true;
+      }
+    });
+    if (changed) {
+      localStorage.setItem("tg_store_emails", JSON.stringify(store));
+    }
+  } catch (e) {}
+}
+
 export function mutateLocalEmails(
   deletedIds: string[] = [],
   updatesMap?: Record<string, any>,
@@ -344,6 +502,10 @@ export function mutateLocalEmails(
       headers: getAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ deletedIds, updatesMap, addedItems })
     }).catch(err => console.warn("Failed to sync local mutation with server:", err));
+  }
+
+  if (updatesMap) {
+    syncUpdatesToClientEmailStore(updatesMap);
   }
 
   const delSet = new Set(deletedIds.map(d => String(d).trim().toLowerCase()));
@@ -366,7 +528,7 @@ export function mutateLocalEmails(
         if (updatesMap) {
           newData = newData.map(e => {
             if (!e) return e;
-            const match = updatesMap[e.id] || (e.messageId && updatesMap[e.messageId]) || (e.resendMessageId && updatesMap[e.resendMessageId]);
+            const match = findUpdateMatch(updatesMap, e);
             return match ? { ...e, ...match } : e;
           });
         }
@@ -2184,6 +2346,8 @@ export const dbService = {
     let latestFirestoreEmails: Email[] = [];
     let initialCachedEmails: Email[] = [];
     let hasFetchedApi = false;
+    let apiFetchStartedAt = Date.now();
+    let firestoreFetchStartedAt = Date.now();
 
     const cacheKey = `tg_mail_emails_${cleanMailboxId}_${cleanFolder}_l${limitCount}`;
     if (typeof window !== "undefined" && window.localStorage) {
@@ -2208,11 +2372,27 @@ export const dbService = {
               } else {
                 return !isTrashed;
               }
-            });
+            }).map((item: any) => applyProtectedUserMutation(item, 0));
           }
         }
       } catch (e) {}
     }
+
+    const preserveRecentUserFields = (existing: any, merged: any, fetchStartedAt: number) => {
+      const ts = Number((existing as any)?._userStatusTimestamp || 0);
+      const isRecentUserAction = ts > 0 && (fetchStartedAt <= ts + 2000 || (Date.now() - ts < 15000));
+      if (isRecentUserAction) {
+        if ((existing as any).read !== undefined) {
+          merged.read = (existing as any).read;
+          (merged as any).isRead = (existing as any).isRead ?? (existing as any).read;
+        }
+        if ((existing as any).starred !== undefined) merged.starred = (existing as any).starred;
+        if ((existing as any).flagged !== undefined) merged.flagged = (existing as any).flagged;
+        if ((existing as any).labels !== undefined) merged.labels = (existing as any).labels;
+        (merged as any)._userStatusTimestamp = ts;
+      }
+      return merged;
+    };
 
     const notifyMerged = () => {
       const map = new Map<string, Email>();
@@ -2241,12 +2421,13 @@ export const dbService = {
             // Stale cache item deleted or moved on server - skip it!
             continue;
           }
-          map.set(key, item);
+          map.set(key, applyProtectedUserMutation(item, 0));
         }
       }
 
-      for (const item of latestFirestoreEmails) {
-        if (!item) continue;
+      for (const rawItem of latestFirestoreEmails) {
+        if (!rawItem) continue;
+        const item = applyProtectedUserMutation(rawItem, firestoreFetchStartedAt);
         const key = getDedupeKey(item);
         if (key) {
           if (hasFetchedApi && !apiKeys.has(key)) {
@@ -2254,7 +2435,8 @@ export const dbService = {
           }
           const existing = map.get(key);
           if (existing) {
-            map.set(key, { ...existing, ...item });
+            const merged = preserveRecentUserFields(existing, { ...existing, ...item }, firestoreFetchStartedAt);
+            map.set(key, merged);
           } else {
             map.set(key, item);
           }
@@ -2262,24 +2444,14 @@ export const dbService = {
       }
 
       // Authoritative server API emails always win over cached/Firestore copies
-      for (const item of latestApiEmails) {
-        if (!item) continue;
+      for (const rawItem of latestApiEmails) {
+        if (!rawItem) continue;
+        const item = applyProtectedUserMutation(rawItem, apiFetchStartedAt);
         const key = getDedupeKey(item);
         if (key) {
           const existing = map.get(key);
           if (existing) {
-            const isRecentUserAction = (existing as any)._userStatusTimestamp && (Date.now() - (existing as any)._userStatusTimestamp < 5000);
-            const merged = { ...existing, ...item };
-            if (isRecentUserAction) {
-              if ((existing as any).read !== undefined) {
-                merged.read = (existing as any).read;
-                (merged as any).isRead = (existing as any).isRead;
-              }
-              if ((existing as any).starred !== undefined) merged.starred = (existing as any).starred;
-              if ((existing as any).flagged !== undefined) merged.flagged = (existing as any).flagged;
-              if ((existing as any).labels !== undefined) merged.labels = (existing as any).labels;
-              (merged as any)._userStatusTimestamp = (existing as any)._userStatusTimestamp;
-            }
+            const merged = preserveRecentUserFields(existing, { ...existing, ...item }, apiFetchStartedAt);
             if (existing.id && !existing.id.startsWith("mem-") && item.id && item.id.startsWith("mem-")) {
               map.set(key, { ...merged, id: existing.id });
             } else {
@@ -2351,6 +2523,7 @@ export const dbService = {
 
     const fetchFolderFromApi = async () => {
       if (typeof window === "undefined") return;
+      apiFetchStartedAt = Date.now();
       try {
         const res = await fetch(`/api/mail/folder/${encodeURIComponent(cleanFolder)}?userEmail=${encodeURIComponent(cleanMailboxId)}`, {
           headers: getAuthHeaders(),
@@ -2380,6 +2553,7 @@ export const dbService = {
 
     fetchFolderFromApi();
 
+    firestoreFetchStartedAt = Date.now();
     const unsub = safeSubscribe(
       q,
       cacheKey,
@@ -2394,7 +2568,10 @@ export const dbService = {
 
     const registeredSub = activeSubscriptions.find(s => s.cacheKey === cacheKey && s.context === `subscribeEmails_${cleanFolder}`);
     if (registeredSub) {
-      registeredSub.refreshApiFn = fetchFolderFromApi;
+      registeredSub.refreshApiFn = async () => {
+        firestoreFetchStartedAt = Date.now();
+        await fetchFolderFromApi();
+      };
       registeredSub.mutateInnerCached = (deletedIds: string[], updatesMap?: Record<string, any>, addedItems?: any[]) => {
         const delSet = new Set(deletedIds.map(d => String(d).trim().toLowerCase()));
         const isTargetMatch = (e: any) => {
@@ -2413,7 +2590,7 @@ export const dbService = {
         if (updatesMap) {
           const applyUpdates = (e: any) => {
             if (!e) return e;
-            const match = updatesMap[e.id] || (e.messageId && updatesMap[e.messageId]) || (e.resendMessageId && updatesMap[e.resendMessageId]);
+            const match = findUpdateMatch(updatesMap, e);
             return match ? { ...e, ...match } : e;
           };
           initialCachedEmails = initialCachedEmails.map(applyUpdates);
@@ -2873,23 +3050,38 @@ export const dbService = {
   },
 
   async updateEmailReadStatus(emailId: string, read: boolean) {
+    const prevSnapshot = getCurrentEmailSnapshot(emailId);
+    const prevRead = prevSnapshot ? Boolean(prevSnapshot.read) : !read;
+    const optimisticNow = Date.now();
+    const optimisticUpdates: Record<string, any> = {
+      [emailId]: { read, isRead: read, _userStatusTimestamp: optimisticNow }
+    };
+    recordUserEmailMutation([emailId], { read, isRead: read }, true);
+    mutateLocalEmails([], optimisticUpdates);
+
     const res = await fetchWithAuthRetry("/api/mail/read", {
       method: "POST",
       body: JSON.stringify({ id: emailId, read, isRead: read })
     }, { "Content-Type": "application/json" });
     const data = await safeParseJson(res);
     if (!res.ok || data?.success === false) {
+      clearUserEmailMutation([emailId]);
+      mutateLocalEmails([], {
+        [emailId]: { read: prevRead, isRead: prevRead, _userStatusTimestamp: Date.now() }
+      });
       throw new Error(data?.message || data?.error || "Failed to update read status");
     }
 
     const updatedIds: string[] = Array.isArray(data?.updatedIds) && data.updatedIds.length > 0 ? data.updatedIds : [emailId];
     const now = Date.now();
+    recordUserEmailMutation(updatedIds, { read, isRead: read }, false);
+    completeUserEmailMutation(updatedIds, now);
     const updates: Record<string, any> = {};
     updatedIds.forEach(id => { updates[id] = { read, isRead: read, _userStatusTimestamp: now }; });
     mutateLocalEmails([], updates);
 
     try {
-      await updateDoc(doc(db, EMAILS_COL, emailId), { read, isRead: read });
+      await updateDoc(doc(db, EMAILS_COL, emailId), { read, isRead: read, updatedAt: now });
     } catch (dbErr: any) {
       console.warn("[QUOTA] Failed to update read status in Firestore:", dbErr);
     }
@@ -2903,18 +3095,43 @@ export const dbService = {
 
   async bulkUpdateEmailReadStatus(emailIds: string[], read: boolean) {
     if (emailIds.length === 0) return { updatedIds: [], failedIds: [], partial: false };
+    const optimisticNow = Date.now();
+    const prevReads = new Map<string, boolean>();
+    const optimisticUpdates: Record<string, any> = {};
+    emailIds.forEach((id) => {
+      const snap = getCurrentEmailSnapshot(id);
+      prevReads.set(id, snap ? Boolean(snap.read) : !read);
+      optimisticUpdates[id] = { read, isRead: read, _userStatusTimestamp: optimisticNow };
+    });
+    recordUserEmailMutation(emailIds, { read, isRead: read }, true);
+    mutateLocalEmails([], optimisticUpdates);
+
     const res = await fetchWithAuthRetry("/api/mail/read", {
       method: "POST",
       body: JSON.stringify({ ids: emailIds, read, isRead: read })
     }, { "Content-Type": "application/json" });
     const data = await safeParseJson(res);
     if (!res.ok || data?.success === false) {
+      clearUserEmailMutation(emailIds);
+      const rollbackUpdates: Record<string, any> = {};
+      emailIds.forEach((id) => {
+        const pr = prevReads.get(id) ?? !read;
+        rollbackUpdates[id] = { read: pr, isRead: pr, _userStatusTimestamp: Date.now() };
+      });
+      mutateLocalEmails([], rollbackUpdates);
       throw new Error(data?.message || data?.error || "Failed to update read status for selected emails");
     }
 
     const updatedIds: string[] = Array.isArray(data?.updatedIds) ? data.updatedIds : emailIds;
     const failedIds: Array<{ id: string; reason: string }> = Array.isArray(data?.failedIds) ? data.failedIds : [];
     const now = Date.now();
+    if (failedIds.length > 0) {
+      clearUserEmailMutation(failedIds.map(f => f.id));
+    }
+    if (updatedIds.length > 0) {
+      recordUserEmailMutation(updatedIds, { read, isRead: read }, false);
+      completeUserEmailMutation(updatedIds, now);
+    }
     const updates: Record<string, any> = {};
     updatedIds.forEach((id) => { updates[id] = { read, isRead: read, _userStatusTimestamp: now }; });
     if (updatedIds.length > 0) {
@@ -2922,7 +3139,7 @@ export const dbService = {
       try {
         const batch = writeBatch(db);
         updatedIds.forEach((id) => {
-          batch.update(doc(db, EMAILS_COL, id), { read, isRead: read });
+          batch.update(doc(db, EMAILS_COL, id), { read, isRead: read, updatedAt: now });
         });
         await batch.commit();
       } catch (dbErr: any) {

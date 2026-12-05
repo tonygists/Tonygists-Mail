@@ -186,8 +186,46 @@ export function saveEmail(email: any): any {
 }
 
 export function getEmailById(id: string) {
-  const row = sqlite.prepare("SELECT * FROM emails WHERE id = ? OR message_id = ? OR resend_message_id = ?").get(id, id, id) as unknown as DbEmail | undefined;
+  const cleanId = String(id || "").trim();
+  if (!cleanId) return null;
+  const row = sqlite.prepare("SELECT * FROM emails WHERE id = ? OR (message_id != '' AND message_id = ?) OR (resend_message_id != '' AND resend_message_id = ?) LIMIT 1").get(cleanId, cleanId, cleanId) as unknown as DbEmail | undefined;
   return formatEmail(row);
+}
+
+export function getSqliteEmailStatesMap(): Map<string, {
+  id: string;
+  read: boolean;
+  starred: boolean;
+  flagged: boolean;
+  folder: string;
+  previousFolder?: string;
+  labels: string[];
+  deleted: boolean;
+  trashedAt: number | null;
+  updatedAt: number | null;
+}> {
+  const map = new Map();
+  const rows = sqlite.prepare("SELECT id, read, starred, flagged, folder, previous_folder, labels, deleted, trashed_at, updated_at FROM emails").all() as any[];
+  for (const r of rows) {
+    if (!r || !r.id) continue;
+    let parsedLabels: string[] = [];
+    try {
+      if (r.labels) parsedLabels = JSON.parse(r.labels);
+    } catch (e) {}
+    map.set(String(r.id).trim().toLowerCase(), {
+      id: r.id,
+      read: r.read === 1,
+      starred: r.starred === 1,
+      flagged: r.flagged === 1,
+      folder: r.folder || "inbox",
+      previousFolder: r.previous_folder || undefined,
+      labels: Array.isArray(parsedLabels) ? parsedLabels : [],
+      deleted: r.deleted === 1,
+      trashedAt: r.trashed_at || null,
+      updatedAt: r.updated_at || null
+    });
+  }
+  return map;
 }
 
 export function getEmailsByFolder(folder: string, mailboxId?: string, limit: number = 50, offset: number = 0) {
@@ -294,11 +332,13 @@ export function updateEmail(id: string, updates: any) {
 
   if (fields.length === 0) return getEmailById(id);
 
-  fields.push("updated_at = ?");
-  values.push(Date.now());
+  if (!fields.some(f => f.startsWith("updated_at"))) {
+    fields.push("updated_at = ?");
+    values.push(Date.now());
+  }
 
   values.push(id, id, id);
-  sqlite.prepare(`UPDATE emails SET ${fields.join(", ")} WHERE id = ? OR message_id = ? OR resend_message_id = ?`).run(...values);
+  sqlite.prepare(`UPDATE emails SET ${fields.join(", ")} WHERE id = ? OR (message_id != '' AND message_id = ?) OR (resend_message_id != '' AND resend_message_id = ?)`).run(...values);
   return getEmailById(id);
 }
 

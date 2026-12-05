@@ -457,6 +457,10 @@ export default function App() {
 
   // --- Database Update Proxies for Mail list & detail operations ---
   const handleUpdateReadStatus = async (id: string, read: boolean, silent = false) => {
+    const prevSelectedRead = selectedEmail && selectedEmail.id === id ? Boolean(selectedEmail.read) : undefined;
+    if (selectedEmail && selectedEmail.id === id) {
+      setSelectedEmail(prev => (prev && prev.id === id ? { ...prev, read, isRead: read } as any : prev));
+    }
     try {
       await dbService.updateEmailReadStatus(id, read);
       if (selectedEmail && selectedEmail.id === id) {
@@ -468,6 +472,9 @@ export default function App() {
       }
     } catch (err: any) {
       console.error("Failed to update read status:", err);
+      if (prevSelectedRead !== undefined) {
+        setSelectedEmail(prev => (prev && prev.id === id ? { ...prev, read: prevSelectedRead, isRead: prevSelectedRead } as any : prev));
+      }
       addToast("error", err?.message || "Failed to update read status.");
     }
   };
@@ -711,10 +718,16 @@ export default function App() {
 
   const handleBulkUpdateReadStatus = async (ids: string[], read: boolean) => {
     if (ids.length === 0) return { succeededIds: [], failedIds: [] };
+    const prevSelectedRead = selectedEmail && ids.includes(selectedEmail.id) ? Boolean(selectedEmail.read) : undefined;
+    if (selectedEmail && ids.includes(selectedEmail.id)) {
+      setSelectedEmail(prev => (prev ? { ...prev, read, isRead: read } as any : prev));
+    }
     try {
       const res = await dbService.bulkUpdateEmailReadStatus(ids, read);
       if (selectedEmail && res.updatedIds.includes(selectedEmail.id)) {
         setSelectedEmail(prev => (prev ? { ...prev, read, isRead: read } as any : prev));
+      } else if (prevSelectedRead !== undefined && selectedEmail && !res.updatedIds.includes(selectedEmail.id)) {
+        setSelectedEmail(prev => (prev ? { ...prev, read: prevSelectedRead, isRead: prevSelectedRead } as any : prev));
       }
       await refreshInboxUnreadCount();
       if (res.failedIds.length > 0 && res.updatedIds.length > 0) {
@@ -727,6 +740,9 @@ export default function App() {
       return { succeededIds: res.updatedIds, failedIds: res.failedIds };
     } catch (err: any) {
       console.error("Failed to bulk update read status:", err);
+      if (prevSelectedRead !== undefined && selectedEmail) {
+        setSelectedEmail(prev => (prev ? { ...prev, read: prevSelectedRead, isRead: prevSelectedRead } as any : prev));
+      }
       addToast("error", err?.message || "Could not update read status for selected emails.");
       return { succeededIds: [], failedIds: ids.map(id => ({ id, reason: err?.message })) };
     }

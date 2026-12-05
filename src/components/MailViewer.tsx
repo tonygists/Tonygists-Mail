@@ -885,8 +885,16 @@ export default function MailViewer({
   const [activeEmail, setActiveEmail] = useState<Email>(email);
   const [previewAttachment, setPreviewAttachment] = useState<any | null>(null);
 
-  // Local storage cache lookup for instant reopening
+  // Local storage cache lookup for instant reopening (preserving live read/metadata props)
   useEffect(() => {
+    const liveMetadata = {
+      read: email.read,
+      isRead: (email as any).isRead ?? email.read,
+      starred: email.starred,
+      flagged: email.flagged,
+      folder: email.folder,
+      labels: email.labels,
+    };
     const targetId = email.id || email.messageId;
     if (targetId) {
       try {
@@ -894,14 +902,27 @@ export default function MailViewer({
         if (cachedStr) {
           const cachedObj = JSON.parse(cachedStr);
           if (cachedObj && (cachedObj.html || cachedObj.body || cachedObj.textBody || cachedObj.htmlBody)) {
-            setActiveEmail(prev => ({ ...prev, ...cachedObj }));
+            setActiveEmail({ ...email, ...cachedObj, ...liveMetadata });
             return;
           }
         }
       } catch (e) {}
     }
     setActiveEmail(email);
-  }, [email.id, email.messageId, email.body, (email as any).html, (email as any).htmlBody, (email as any).textBody]);
+  }, [
+    email.id,
+    email.messageId,
+    email.read,
+    (email as any).isRead,
+    email.starred,
+    email.flagged,
+    email.folder,
+    email.labels,
+    email.body,
+    (email as any).html,
+    (email as any).htmlBody,
+    (email as any).textBody,
+  ]);
 
   // Self-healing and database retrieval state
   const [healing, setHealing] = useState(false);
@@ -1008,7 +1029,17 @@ export default function MailViewer({
             const fetchedHtml = fetchedExtracted.html || data.email.html || data.email.htmlBody || data.email.body || "";
             const fetchedText = fetchedExtracted.text || data.email.text || data.email.textBody || "";
             if (fetchedHtml || fetchedText || data.email.body) {
-              setActiveEmail(prev => ({ ...prev, ...data.email, bodyTruncated: false }));
+              setActiveEmail(prev => ({
+                ...prev,
+                ...data.email,
+                read: prev.id === data.email.id ? prev.read : data.email.read,
+                isRead: prev.id === data.email.id ? ((prev as any).isRead ?? prev.read) : (data.email.isRead ?? data.email.read),
+                starred: prev.id === data.email.id ? prev.starred : data.email.starred,
+                flagged: prev.id === data.email.id ? prev.flagged : data.email.flagged,
+                folder: prev.id === data.email.id ? prev.folder : data.email.folder,
+                labels: prev.id === data.email.id ? prev.labels : data.email.labels,
+                bodyTruncated: false
+              }));
               setHealing(false);
               setLoadingStage("idle");
               setHealError(null);
@@ -1037,7 +1068,17 @@ export default function MailViewer({
                   .then(res => res.ok ? res.json() : null)
                   .then(finalDbData => {
                     if (finalDbData && finalDbData.success && finalDbData.email) {
-                      setActiveEmail(prev => ({ ...prev, ...finalDbData.email, bodyTruncated: false }));
+                      setActiveEmail(prev => ({
+                        ...prev,
+                        ...finalDbData.email,
+                        read: prev.id === finalDbData.email.id ? prev.read : finalDbData.email.read,
+                        isRead: prev.id === finalDbData.email.id ? ((prev as any).isRead ?? prev.read) : (finalDbData.email.isRead ?? finalDbData.email.read),
+                        starred: prev.id === finalDbData.email.id ? prev.starred : finalDbData.email.starred,
+                        flagged: prev.id === finalDbData.email.id ? prev.flagged : finalDbData.email.flagged,
+                        folder: prev.id === finalDbData.email.id ? prev.folder : finalDbData.email.folder,
+                        labels: prev.id === finalDbData.email.id ? prev.labels : finalDbData.email.labels,
+                        bodyTruncated: false
+                      }));
                       setHealError(null);
                       return;
                     }

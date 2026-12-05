@@ -414,6 +414,7 @@ function normalizeLocalDbRecord(colName: string, row: any) {
     };
   }
   if (colName === "emails") {
+    const readBool = row.read === 1 || row.read === true || row.read === "1" || row.read === "true";
     return {
       ...row,
       from: row.from_addr || row.from || "",
@@ -423,11 +424,14 @@ function normalizeLocalDbRecord(colName: string, row: any) {
       mailboxId: row.mailbox_id || row.mailboxId || "",
       messageId: row.message_id || row.messageId || "",
       resendMessageId: row.resend_message_id || row.resendMessageId || "",
-      read: row.read === 1 || row.read === true,
+      read: readBool,
+      isRead: readBool,
       starred: row.starred === 1 || row.starred === true,
       flagged: row.flagged === 1 || row.flagged === true,
       deleted: row.deleted === 1 || row.deleted === true,
       trashedAt: row.trashed_at ?? row.trashedAt ?? null,
+      restoredAt: row.restored_at ?? row.restoredAt ?? null,
+      updatedAt: row.updated_at ?? row.updatedAt ?? undefined,
       labels: typeof row.labels === "string" ? safeJsonParse(row.labels, []) : (row.labels || []),
       attachments: typeof row.attachments === "string" ? safeJsonParse(row.attachments, []) : (row.attachments || [])
     };
@@ -483,10 +487,312 @@ function applyLocalDbConstraints(items: any[], constraints: any[] = []): any[] {
   return result;
 }
 
+let d1EmailUserStatesReady = false;
+
+async function ensureD1EmailUserStatesTable(env: Env): Promise<void> {
+  if (!env.DB || d1EmailUserStatesReady) return;
+  try {
+    await env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS email_user_states (
+        id TEXT PRIMARY KEY,
+        read INTEGER,
+        starred INTEGER,
+        flagged INTEGER,
+        folder TEXT,
+        deleted INTEGER,
+        trashed_at INTEGER,
+        restored_at INTEGER,
+        labels TEXT,
+        updated_at INTEGER
+      )`
+    ).run();
+    d1EmailUserStatesReady = true;
+  } catch (e) {
+    console.warn("[D1 EMAIL_USER_STATES CREATE WARN]", e);
+  }
+}
+
+async function loadD1EmailUserStatesMap(env: Env): Promise<Map<string, any>> {
+  const map = new Map<string, any>();
+  if (!env.DB) return map;
+  try {
+    await ensureD1EmailUserStatesTable(env);
+    const res = await env.DB.prepare(`SELECT * FROM email_user_states`).all();
+    if (res && Array.isArray(res.results)) {
+      for (const row of res.results as any[]) {
+        if (!row || !row.id) continue;
+        map.set(String(row.id).trim().toLowerCase(), row);
+      }
+    }
+  } catch (e) {
+    console.warn("[D1 EMAIL_USER_STATES LOAD WARN]", e);
+  }
+  return map;
+}
+
+function applyUserStateOverlayToEmail(email: any, statesMap: Map<string, any>): any {
+  if (!email) return email;
+  const key = String(email.id || "").trim().toLowerCase();
+  const state = key ? statesMap.get(key) : null;
+  if (!state) return email;
+
+  const emailTs = Number(email.updatedAt ?? email.updated_at ?? 0);
+  const stateTs = Number(state.updated_at ?? 0);
+  if (stateTs < emailTs) return email;
+
+  const next = { ...email };
+  if (state.read !== null && state.read !== undefined) {
+    const rBool = state.read === 1 || state.read === true;
+    next.read = rBool;
+    next.isRead = rBool;
+  }
+  if (state.starred !== null && state.starred !== undefined) {
+    next.starred = state.starred === 1 || state.starred === true;
+  }
+  if (state.flagged !== null && state.flagged !== undefined) {
+    next.flagged = state.flagged === 1 || state.flagged === true;
+  }
+  if (state.folder !== null && state.folder !== undefined && String(state.folder).trim()) {
+    next.folder = String(state.folder).trim().toLowerCase();
+  }
+  if (state.deleted !== null && state.deleted !== undefined) {
+    next.deleted = state.deleted === 1 || state.deleted === true;
+  }
+  if (state.deleted === 0) {
+    next.trashedAt = null;
+  } else if (state.trashed_at !== null && state.trashed_at !== undefined) {
+    next.trashedAt = state.trashed_at;
+  }
+  if (state.restored_at !== null && state.restored_at !== undefined) {
+    next.restoredAt = state.restored_at;
+  }
+  if (state.labels !== null && state.labels !== undefined) {
+    const parsed = safeJsonParse(state.labels, undefined);
+    if (Array.isArray(parsed)) next.labels = parsed;
+  }
+  if (stateTs) next.updatedAt = stateTs;
+  return next;
+}
+
+function syncEdgeMemoryEmail(id: string, existing: any, patch: Record<string, any>) {
+  const canonicalId = String(existing?.id || id || "").trim();
+  if (canonicalId) {
+    inMemoryEdgeDb.emails[canonicalId] = {
+      ...(inMemoryEdgeDb.emails[canonicalId] || existing || { id: canonicalId }),
+      ...patch,
+      id: canonicalId
+    };
+  }
+  if (id && id !== canonicalId && inMemoryEdgeDb.emails[id]) {
+    Object.assign(inMemoryEdgeDb.emails[id], patch);
+  }
+}
+
+async function persistEmailStateToD1(
+  env: Env,
+  emailObj: any,
+  patch: {
+    read?: boolean;
+    starred?: boolean;
+    flagged?: boolean;
+    folder?: string;
+    deleted?: boolean;
+    trashedAt?: number | null;
+    restoredAt?: number | null;
+    labels?: string[];
+    updatedAt?: number;
+  }
+) {
+  if (!env.DB || !emailObj) return;
+  const canonicalId = String(emailObj.id || "").trim();
+  if (!canonicalId) return;
+  const now = Number(patch.updatedAt || Date.now());
+
+  // 1. Persist lightweight state in email_user_states (survives isolates even for dbJson-seeded emails)
+  try {
+    await ensureD1EmailUserStatesTable(env);
+    const readParam = patch.read !== undefined ? (patch.read ? 1 : 0) : null;
+    const starParam = patch.starred !== undefined ? (patch.starred ? 1 : 0) : null;
+    const flagParam = patch.flagged !== undefined ? (patch.flagged ? 1 : 0) : null;
+    const folderParam = patch.folder !== undefined ? String(patch.folder).trim().toLowerCase() : null;
+    const deletedParam = patch.deleted !== undefined ? (patch.deleted ? 1 : 0) : null;
+    const trashedParam = patch.trashedAt !== undefined ? patch.trashedAt : null;
+    const restoredParam = patch.restoredAt !== undefined ? patch.restoredAt : null;
+    const labelsParam = patch.labels !== undefined ? JSON.stringify(patch.labels) : null;
+
+    await env.DB.prepare(
+      `INSERT INTO email_user_states (id, read, starred, flagged, folder, deleted, trashed_at, restored_at, labels, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         read = COALESCE(excluded.read, email_user_states.read),
+         starred = COALESCE(excluded.starred, email_user_states.starred),
+         flagged = COALESCE(excluded.flagged, email_user_states.flagged),
+         folder = COALESCE(excluded.folder, email_user_states.folder),
+         deleted = COALESCE(excluded.deleted, email_user_states.deleted),
+         trashed_at = CASE
+           WHEN excluded.deleted = 0 THEN NULL
+           WHEN excluded.trashed_at IS NOT NULL THEN excluded.trashed_at
+           ELSE email_user_states.trashed_at
+         END,
+         restored_at = COALESCE(excluded.restored_at, email_user_states.restored_at),
+         labels = COALESCE(excluded.labels, email_user_states.labels),
+         updated_at = excluded.updated_at`
+    ).bind(
+      canonicalId,
+      readParam,
+      starParam,
+      flagParam,
+      folderParam,
+      deletedParam,
+      trashedParam,
+      restoredParam,
+      labelsParam,
+      now
+    ).run();
+  } catch (stateErr) {
+    console.warn("[D1 EMAIL_USER_STATES UPSERT WARN]", stateErr);
+  }
+
+  // 2. Update existing row in D1 emails table OR insert full row if email came only from dbJson
+  try {
+    const sets: string[] = [];
+    const vals: any[] = [];
+    if (patch.read !== undefined) {
+      sets.push("read = ?");
+      vals.push(patch.read ? 1 : 0);
+    }
+    if (patch.starred !== undefined) {
+      sets.push("starred = ?");
+      vals.push(patch.starred ? 1 : 0);
+    }
+    if (patch.flagged !== undefined) {
+      sets.push("flagged = ?");
+      vals.push(patch.flagged ? 1 : 0);
+    }
+    if (patch.folder !== undefined) {
+      sets.push("folder = ?");
+      vals.push(String(patch.folder).trim().toLowerCase());
+    }
+    if (patch.deleted !== undefined) {
+      sets.push("deleted = ?");
+      vals.push(patch.deleted ? 1 : 0);
+    }
+    if (patch.trashedAt !== undefined || patch.deleted === false) {
+      sets.push("trashed_at = ?");
+      vals.push(patch.deleted === false ? null : (patch.trashedAt ?? null));
+    }
+    if (patch.labels !== undefined) {
+      sets.push("labels = ?");
+      vals.push(JSON.stringify(patch.labels));
+    }
+
+    let updatedChanges = 0;
+    if (sets.length > 0) {
+      try {
+        const res = await env.DB.prepare(
+          `UPDATE emails SET ${[...sets, "updated_at = ?"].join(", ")} WHERE id = ?`
+        ).bind(...vals, now, canonicalId).run();
+        updatedChanges = Number(res?.meta?.changes || 0);
+      } catch (colErr) {
+        // Fallback if D1 emails table lacks updated_at or newer columns
+        const res = await env.DB.prepare(
+          `UPDATE emails SET ${sets.join(", ")} WHERE id = ?`
+        ).bind(...vals, canonicalId).run();
+        updatedChanges = Number(res?.meta?.changes || 0);
+      }
+    }
+
+    if (updatedChanges === 0) {
+      const merged = { ...emailObj, ...patch, id: canonicalId, updatedAt: now };
+      const bodyStr = String(merged.body || merged.html || merged.htmlBody || merged.text || "");
+      const labelsStr = JSON.stringify(Array.isArray(merged.labels) ? merged.labels : []);
+      const attsStr = JSON.stringify(Array.isArray(merged.attachments) ? merged.attachments : []);
+      const readInt = merged.read ? 1 : 0;
+      const starInt = merged.starred ? 1 : 0;
+      const flagInt = merged.flagged ? 1 : 0;
+      const delInt = merged.deleted ? 1 : 0;
+      const folderStr = String(merged.folder || "inbox").trim().toLowerCase();
+      const mbStr = String(merged.mailboxId || merged.ownerId || "").trim().toLowerCase();
+      const ownStr = String(merged.ownerId || merged.mailboxId || "").trim().toLowerCase();
+
+      try {
+        await env.DB.prepare(
+          `INSERT OR REPLACE INTO emails (
+            id, from_addr, from_name, to_addr, subject, body, timestamp,
+            read, starred, flagged, folder, labels, owner_id, mailbox_id,
+            attachments, message_id, resend_message_id, deleted, trashed_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          canonicalId,
+          String(merged.from || "unknown"),
+          String(merged.fromName || ""),
+          String(merged.to || ""),
+          String(merged.subject || "(No Subject)"),
+          bodyStr,
+          Number(merged.timestamp) || now,
+          readInt,
+          starInt,
+          flagInt,
+          folderStr,
+          labelsStr,
+          ownStr,
+          mbStr,
+          attsStr,
+          String(merged.messageId || ""),
+          String(merged.resendMessageId || ""),
+          delInt,
+          merged.trashedAt || null,
+          now
+        ).run();
+      } catch (insertErr) {
+        await env.DB.prepare(
+          `INSERT OR REPLACE INTO emails (
+            id, from_addr, from_name, to_addr, subject, body, timestamp,
+            read, starred, flagged, folder, labels, owner_id, mailbox_id,
+            attachments, message_id, resend_message_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          canonicalId,
+          String(merged.from || "unknown"),
+          String(merged.fromName || ""),
+          String(merged.to || ""),
+          String(merged.subject || "(No Subject)"),
+          bodyStr,
+          Number(merged.timestamp) || now,
+          readInt,
+          starInt,
+          flagInt,
+          folderStr,
+          labelsStr,
+          ownStr,
+          mbStr,
+          attsStr,
+          String(merged.messageId || ""),
+          String(merged.resendMessageId || "")
+        ).run();
+      }
+    }
+  } catch (e) {
+    console.warn(`[D1 EMAIL PERSIST WARN] Failed persisting email ${canonicalId}:`, e);
+  }
+}
+
 async function persistLocalDbRecordToD1(env: Env, colName: string, id: string, record: any) {
   if (!env.DB || !id || !record) return;
   try {
-    if (colName === "mailboxes") {
+    if (colName === "emails") {
+      await persistEmailStateToD1(env, { ...record, id }, {
+        ...(record.read !== undefined ? { read: Boolean(record.read) } : {}),
+        ...(record.starred !== undefined ? { starred: Boolean(record.starred) } : {}),
+        ...(record.flagged !== undefined ? { flagged: Boolean(record.flagged) } : {}),
+        ...(record.folder !== undefined ? { folder: String(record.folder) } : {}),
+        ...(record.deleted !== undefined ? { deleted: Boolean(record.deleted) } : {}),
+        ...(record.trashedAt !== undefined ? { trashedAt: record.trashedAt } : {}),
+        ...(record.restoredAt !== undefined ? { restoredAt: record.restoredAt } : {}),
+        ...(Array.isArray(record.labels) ? { labels: record.labels } : {}),
+        updatedAt: Number(record.updatedAt || Date.now())
+      });
+    } else if (colName === "mailboxes") {
       const mbId = id.trim().toLowerCase();
       await env.DB.prepare(
         `INSERT OR REPLACE INTO mailboxes (id, name, domain, avatar_color, created_at, owner_id, signature)
@@ -1024,6 +1330,10 @@ export function formatD1EmailRow(r: any): any {
     isRead: Boolean(r.read === 1 || r.read === true),
     starred: Boolean(r.starred === 1 || r.starred === true),
     flagged: Boolean(r.flagged === 1 || r.flagged === true),
+    deleted: Boolean(r.deleted === 1 || r.deleted === true),
+    trashedAt: r.trashed_at ?? r.trashedAt ?? null,
+    restoredAt: r.restored_at ?? r.restoredAt ?? null,
+    updatedAt: r.updated_at ?? r.updatedAt ?? undefined,
     folder: (r.folder || "inbox").toLowerCase(),
     previousFolder: r.previous_folder || r.previousFolder || undefined,
     ownerId: r.owner_id || r.mailbox_id || "",
@@ -2083,17 +2393,8 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           failedIds.push({ id, reason: "Forbidden: You do not own this email", status: 403 });
           continue;
         }
-        if (inMemoryEdgeDb.emails[existing.id || id]) {
-          inMemoryEdgeDb.emails[existing.id || id].read = isRead;
-          inMemoryEdgeDb.emails[existing.id || id].isRead = isRead;
-          inMemoryEdgeDb.emails[existing.id || id].updatedAt = now;
-        }
-        if (env.DB) {
-          try {
-            await env.DB.prepare("UPDATE emails SET read = ?, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?")
-              .bind(readVal, now, id, id, id).run();
-          } catch (e) {}
-        }
+        syncEdgeMemoryEmail(id, existing, { read: isRead, isRead, updatedAt: now });
+        await persistEmailStateToD1(env, existing, { read: isRead, updatedAt: now });
         updatedIds.push(id);
       }
 
@@ -2117,7 +2418,6 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
 
       const body: any = await request.json().catch(() => ({}));
       const isStarred = typeof body.starred === "boolean" ? body.starred : true;
-      const starVal = isStarred ? 1 : 0;
 
       const targetIds: string[] = Array.isArray(body.ids) && body.ids.length > 0
         ? body.ids.map((id: any) => String(id).trim()).filter(Boolean)
@@ -2141,16 +2441,8 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           failedIds.push({ id, reason: "Forbidden: You do not own this email", status: 403 });
           continue;
         }
-        if (inMemoryEdgeDb.emails[existing.id || id]) {
-          inMemoryEdgeDb.emails[existing.id || id].starred = isStarred;
-          inMemoryEdgeDb.emails[existing.id || id].updatedAt = now;
-        }
-        if (env.DB) {
-          try {
-            await env.DB.prepare("UPDATE emails SET starred = ?, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?")
-              .bind(starVal, now, id, id, id).run();
-          } catch (e) {}
-        }
+        syncEdgeMemoryEmail(id, existing, { starred: isStarred, updatedAt: now });
+        await persistEmailStateToD1(env, existing, { starred: isStarred, updatedAt: now });
         updatedIds.push(id);
       }
 
@@ -2174,7 +2466,6 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
 
       const body: any = await request.json().catch(() => ({}));
       const isFlagged = typeof body.flagged === "boolean" ? body.flagged : true;
-      const flagVal = isFlagged ? 1 : 0;
 
       const targetIds: string[] = Array.isArray(body.ids) && body.ids.length > 0
         ? body.ids.map((id: any) => String(id).trim()).filter(Boolean)
@@ -2198,16 +2489,8 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           failedIds.push({ id, reason: "Forbidden: You do not own this email", status: 403 });
           continue;
         }
-        if (inMemoryEdgeDb.emails[existing.id || id]) {
-          inMemoryEdgeDb.emails[existing.id || id].flagged = isFlagged;
-          inMemoryEdgeDb.emails[existing.id || id].updatedAt = now;
-        }
-        if (env.DB) {
-          try {
-            await env.DB.prepare("UPDATE emails SET flagged = ?, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?")
-              .bind(flagVal, now, id, id, id).run();
-          } catch (e) {}
-        }
+        syncEdgeMemoryEmail(id, existing, { flagged: isFlagged, updatedAt: now });
+        await persistEmailStateToD1(env, existing, { flagged: isFlagged, updatedAt: now });
         updatedIds.push(id);
       }
 
@@ -2273,16 +2556,8 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           nextLabels = Array.from(nextSet);
         }
 
-        if (inMemoryEdgeDb.emails[existing.id || id]) {
-          inMemoryEdgeDb.emails[existing.id || id].labels = nextLabels;
-          inMemoryEdgeDb.emails[existing.id || id].updatedAt = now;
-        }
-        if (env.DB) {
-          try {
-            await env.DB.prepare("UPDATE emails SET labels = ?, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?")
-              .bind(JSON.stringify(nextLabels), now, id, id, id).run();
-          } catch (e) {}
-        }
+        syncEdgeMemoryEmail(id, existing, { labels: nextLabels, updatedAt: now });
+        await persistEmailStateToD1(env, existing, { labels: nextLabels, updatedAt: now });
         updatedIds.push(id);
         updatedItems.push({ id, labels: nextLabels });
       }
@@ -2350,28 +2625,25 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
             : { deleted: false, trashedAt: null, ...(cleanFolder === "inbox" ? { restoredAt: now } : {}) })
         };
 
-        if (inMemoryEdgeDb.emails[existing.id || targetId]) {
-          Object.assign(inMemoryEdgeDb.emails[existing.id || targetId], updateData);
-        }
+        syncEdgeMemoryEmail(targetId, existing, updateData);
         if (!isTrash) {
           delete inMemoryEdgeDb.deleted_emails[targetId];
         }
 
-        if (env.DB) {
-          try {
-            const delVal = isTrash ? 1 : 0;
-            await env.DB.prepare(
-              `UPDATE emails SET folder = ?, deleted = ?, trashed_at = ?, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?`
-            ).bind(cleanFolder, delVal, isTrash ? now : null, now, targetId, targetId, targetId).run();
+        await persistEmailStateToD1(env, existing, {
+          folder: cleanFolder,
+          deleted: isTrash,
+          trashedAt: isTrash ? now : null,
+          ...(cleanFolder === "inbox" && !isTrash ? { restoredAt: now } : {}),
+          updatedAt: now
+        });
 
-            if (!isTrash) {
-              await env.DB.prepare(
-                `DELETE FROM deleted_emails WHERE id = ? OR message_id = ? OR resend_message_id = ?`
-              ).bind(targetId, targetId, targetId).run();
-            }
-          } catch (e) {
-            console.warn("[D1 MOVE ERROR]", e);
-          }
+        if (env.DB && !isTrash) {
+          try {
+            await env.DB.prepare(
+              `DELETE FROM deleted_emails WHERE id = ? OR message_id = ? OR resend_message_id = ?`
+            ).bind(targetId, targetId, targetId).run();
+          } catch (e) {}
         }
         updatedIds.push(targetId);
       }
@@ -2500,24 +2772,30 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           ? explicitFolder
           : prevFolder;
 
-        if (inMemoryEdgeDb.emails[existing.id || targetId]) {
-          inMemoryEdgeDb.emails[existing.id || targetId].folder = restoreDest;
-          inMemoryEdgeDb.emails[existing.id || targetId].deleted = false;
-          inMemoryEdgeDb.emails[existing.id || targetId].trashedAt = null;
-          inMemoryEdgeDb.emails[existing.id || targetId].restoredAt = now;
-        }
+        syncEdgeMemoryEmail(targetId, existing, {
+          folder: restoreDest,
+          deleted: false,
+          trashedAt: null,
+          restoredAt: now,
+          updatedAt: now
+        });
 
         delete inMemoryEdgeDb.deleted_emails[targetId];
         restoredIds.push(targetId);
         restoredItems.push({ id: targetId, folder: restoreDest });
 
+        await persistEmailStateToD1(env, existing, {
+          folder: restoreDest,
+          deleted: false,
+          trashedAt: null,
+          restoredAt: now,
+          updatedAt: now
+        });
+
         if (env.DB) {
           try {
             await env.DB.prepare("DELETE FROM deleted_emails WHERE id = ? OR message_id = ? OR resend_message_id = ?")
               .bind(targetId, targetId, targetId)
-              .run();
-            await env.DB.prepare("UPDATE emails SET folder = ?, deleted = 0, trashed_at = NULL, updated_at = ? WHERE id = ? OR message_id = ? OR resend_message_id = ?")
-              .bind(restoreDest, now, targetId, targetId, targetId)
               .run();
           } catch (e) {}
         }
@@ -2619,12 +2897,15 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       }
 
       if (updatesMap && typeof updatesMap === "object") {
+        const mutNow = Date.now();
         for (const [id, up] of Object.entries(updatesMap)) {
-          if (inMemoryEdgeDb.emails[id]) {
-            const item = inMemoryEdgeDb.emails[id];
+          const item = inMemoryEdgeDb.emails[id] || (await resolveEdgeEmail(id)).existing;
+          if (item) {
             const mId = (item.mailboxId || item.ownerId || "").toLowerCase().trim();
             if (isUserAuthorizedForMailbox(user, mId)) {
-              Object.assign(item, up);
+              const patch = { ...(up as any), updatedAt: (up as any)?.updatedAt || mutNow };
+              syncEdgeMemoryEmail(id, item, patch);
+              await persistEmailStateToD1(env, item, patch);
             }
           }
         }
@@ -2693,6 +2974,8 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       // Automatic Resend API polling removed from folder reads to minimize Resend API usage.
       // Inbound arrival uses webhook ingestion + manual recovery sync (/api/mail/sync-receiving).
 
+      const statesMap = await loadD1EmailUserStatesMap(env);
+
       // 1. Authoritative query from Cloudflare D1
       if (env.DB) {
         try {
@@ -2717,24 +3000,29 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
 
           const dbResult = await env.DB.prepare(sql).bind(...params).all();
           if (dbResult && Array.isArray(dbResult.results)) {
-            matched = dbResult.results.map((r: any) => formatD1EmailRow(r)).filter(Boolean);
+            matched = dbResult.results
+              .map((r: any) => applyUserStateOverlayToEmail(formatD1EmailRow(r), statesMap))
+              .filter(Boolean);
           }
         } catch (dbErr: any) {
           console.warn("[D1 FOLDER QUERY ERROR]", dbErr);
         }
       }
 
-      // 2. Merge any in-memory emails matching criteria not yet present
-      const dbIds = new Set(matched.map(m => m.id));
-      const memEmails = Object.values(inMemoryEdgeDb.emails).filter((email: any) => {
-        if (!email || dbIds.has(email.id)) return false;
+      // 2. Merge any in-memory emails matching criteria not yet present (overlaying D1 email_user_states first)
+      const dbIds = new Set(matched.map(m => String(m.id || "").trim().toLowerCase()));
+      const memEmails = Object.values(inMemoryEdgeDb.emails)
+        .filter((email: any) => email && !dbIds.has(String(email.id || "").trim().toLowerCase()))
+        .map((email: any) => applyUserStateOverlayToEmail(email, statesMap));
+
+      const matchesFolderFilter = (email: any) => {
+        if (!email) return false;
         const mbId = (email.mailboxId || "").toLowerCase().trim();
         const ownId = (email.ownerId || "").toLowerCase().trim();
+        if (!mbList.includes(mbId) && !mbList.includes(ownId)) return false;
 
-        // Check against candidate mailboxes
-        if (!mbList.includes(mbId) && !mbList.includes(ownId)) {
-          return false;
-        }
+        const eid = String(email.id || "").trim().toLowerCase();
+        if (inMemoryEdgeDb.deleted_emails?.[eid]) return false;
 
         if (isTrash) {
           return email.folder === "trash" || email.deleted === true || email.deleted === 1 || Boolean(email.trashedAt);
@@ -2746,9 +3034,15 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         if (folderName === "flagged") return email.flagged === true || email.flagged === 1;
         if (folderName === "all") return true;
         return (email.folder || "inbox").toLowerCase() === folderName;
-      });
+      };
 
-      matched = [...matched, ...memEmails];
+      matched = [...matched, ...memEmails]
+        .filter(matchesFolderFilter)
+        .map((email: any) => {
+          const readBool = Boolean(email.read === true || email.read === 1 || email.read === "1" || email.read === "true");
+          return { ...email, read: readBool, isRead: readBool };
+        });
+
       matched.sort((a: any, b: any) => (b.timestamp || 0) - (a.timestamp || 0));
       return jsonResponse({ success: true, folder: folderName, emails: matched, count: matched.length });
     } catch (err: any) {
@@ -2768,7 +3062,7 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
 
     if (env.DB) {
       try {
-        const row = await env.DB.prepare("SELECT * FROM emails WHERE id = ? OR message_id = ? OR resend_message_id = ? LIMIT 1")
+        const row = await env.DB.prepare("SELECT * FROM emails WHERE id = ? OR (message_id != '' AND message_id = ?) OR (resend_message_id != '' AND resend_message_id = ?) LIMIT 1")
           .bind(id, id, id)
           .first();
         if (row) {
@@ -2784,6 +3078,9 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       }
     }
     if (!email) return jsonResponse({ success: false, error: "Email not found" }, 404);
+
+    const statesMap = await loadD1EmailUserStatesMap(env);
+    email = applyUserStateOverlayToEmail(email, statesMap);
 
     const emailMailbox = (email.mailboxId || email.ownerId || "").trim().toLowerCase();
     if (!isUserAuthorizedForMailbox(user, emailMailbox)) {
@@ -3233,14 +3530,21 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       const table = inMemoryEdgeDb[colName];
 
       if (action === "getDoc") {
+        let found: any = table[id] ? normalizeLocalDbRecord(colName, table[id]) : null;
         if (env.DB && d1Table) {
           try {
             const row = await env.DB.prepare(`SELECT * FROM ${d1Table} WHERE id = ? LIMIT 1`).bind(id).first();
-            if (row) return jsonResponse({ exists: true, data: normalizeLocalDbRecord(colName, row) });
+            if (row) {
+              const norm = normalizeLocalDbRecord(colName, row);
+              found = found ? { ...found, ...norm } : norm;
+            }
           } catch (e) {}
         }
-        const item = table[id];
-        return jsonResponse({ exists: Boolean(item), data: item ? normalizeLocalDbRecord(colName, item) : null });
+        if (found && colName === "emails") {
+          const statesMap = await loadD1EmailUserStatesMap(env);
+          found = applyUserStateOverlayToEmail(found, statesMap);
+        }
+        return jsonResponse({ exists: Boolean(found), data: found });
       }
 
       if (action === "getDocs") {
@@ -3254,7 +3558,10 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
 
         if (env.DB && d1Table) {
           try {
-            const rows = await env.DB.prepare(`SELECT * FROM ${d1Table} LIMIT 1000`).all();
+            const sql = colName === "emails"
+              ? `SELECT * FROM ${d1Table} ORDER BY timestamp DESC LIMIT 1000`
+              : `SELECT * FROM ${d1Table} LIMIT 1000`;
+            const rows = await env.DB.prepare(sql).all();
             if (rows.results && rows.results.length > 0) {
               for (const row of rows.results) {
                 const norm = normalizeLocalDbRecord(colName, row);
@@ -3270,10 +3577,13 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
 
         let items = Array.from(mergedMap.values());
         if (colName === "emails") {
-          items = items.filter((it: any) => {
-            const eid = String(it?.id || "").trim().toLowerCase();
-            return !inMemoryEdgeDb.deleted_emails?.[eid];
-          });
+          const statesMap = await loadD1EmailUserStatesMap(env);
+          items = items
+            .map((it: any) => applyUserStateOverlayToEmail(it, statesMap))
+            .filter((it: any) => {
+              const eid = String(it?.id || "").trim().toLowerCase();
+              return !inMemoryEdgeDb.deleted_emails?.[eid];
+            });
         }
         items = applyLocalDbConstraints(items, Array.isArray(constraints) ? constraints : []);
         return jsonResponse({ docs: items });

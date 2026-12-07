@@ -35,7 +35,7 @@ async function main() {
 
   const apiToken = (process.env.CLOUDFLARE_API_TOKEN || process.env.CF_API_TOKEN || "").trim();
   let accountId = (process.env.CLOUDFLARE_ACCOUNT_ID || process.env.R2_ACCOUNT_ID || "").trim();
-  const bucketName = (process.env.R2_BUCKET_NAME || process.env.CLOUDFLARE_R2_BUCKET_NAME || "tonygists-mail-attachments").trim();
+  const bucketName = (process.env.R2_BUCKET_NAME || process.env.CLOUDFLARE_R2_BUCKET_NAME || "tonygists-mail").trim();
   const customDomain = (process.env.CUSTOM_DOMAIN || "tonygistsmail.name.ng").trim();
   const resendApiKey = (process.env.RESEND_API_KEY_TONYGISTSMAIL || process.env.RESEND_API_KEY_TONYGISTS || process.env.RESEND_API_KEY || "").trim();
 
@@ -112,23 +112,23 @@ async function main() {
   }
 
   // STEP 5: Provision Cloudflare D1 Database
-  console.log("\nSTEP 4: Checking / Provisioning Cloudflare D1 Database ('tonygists-mail-db')...");
+  console.log("\nSTEP 4: Checking / Provisioning Cloudflare D1 Database ('tonygists-mail')...");
   let d1DatabaseId = "";
   try {
     const listD1 = await cfApi(`/accounts/${accountId}/d1/database`, apiToken);
     if (listD1.success && Array.isArray(listD1.result)) {
-      const existingDb = listD1.result.find(d => d.name === "tonygists-mail-db");
+      const existingDb = listD1.result.find(d => d.name === "tonygists-mail" || d.name === "tonygists-mail-db");
       if (existingDb) {
         d1DatabaseId = existingDb.uuid;
-        console.log(`✓ Found existing D1 Database: ${d1DatabaseId}`);
+        console.log(`✓ Found existing D1 Database: ${d1DatabaseId} (${existingDb.name})`);
       }
     }
 
     if (!d1DatabaseId) {
-      console.log("Creating new D1 database 'tonygists-mail-db'...");
+      console.log("Creating new D1 database 'tonygists-mail'...");
       const createDb = await cfApi(`/accounts/${accountId}/d1/database`, apiToken, {
         method: "POST",
-        body: JSON.stringify({ name: "tonygists-mail-db" })
+        body: JSON.stringify({ name: "tonygists-mail" })
       });
       if (createDb.success) {
         d1DatabaseId = createDb.result.uuid;

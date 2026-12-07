@@ -11,8 +11,14 @@ import dbJson from "../tonygists_db.json" assert { type: "json" };
 export interface Env {
   ASSETS?: { fetch: (request: Request) => Promise<Response> };
   DB?: any; // D1Database
+  Tonygistsmail?: any; // D1 database custom binding from Cloudflare Pages dashboard
+  tonygistsmail?: any;
   ATTACHMENTS_BUCKET?: any; // R2Bucket
+  Tonygistsmailr2?: any; // R2 bucket custom binding from Cloudflare Pages dashboard
+  tonygistsmailr2?: any;
   MAIL_KV?: any; // KVNamespace
+  Tonygistsmailkv?: any;
+  tonygistsmailkv?: any;
   APP_URL?: string;
   CUSTOM_DOMAIN?: string;
   RESEND_API_KEY?: string;
@@ -45,6 +51,112 @@ function cleanWorkerSecret(val?: string): string {
     return "";
   }
   return trimmed;
+}
+
+export function resolveD1Binding(rawEnv: any): any {
+  if (!rawEnv || typeof rawEnv !== "object") return null;
+  const direct =
+    rawEnv.DB ||
+    rawEnv.Tonygistsmail ||
+    rawEnv.tonygistsmail ||
+    rawEnv.TONYGISTSMAIL ||
+    rawEnv.TonygistsMail ||
+    rawEnv.tonygists_mail ||
+    rawEnv.tonygists_mail_db ||
+    rawEnv.tonygistsmail_db ||
+    rawEnv.d1 ||
+    rawEnv.D1 ||
+    rawEnv.DATABASE ||
+    rawEnv.database;
+  if (direct && typeof direct.prepare === "function") return direct;
+
+  for (const [, val] of Object.entries(rawEnv)) {
+    if (val && typeof val === "object" && typeof (val as any).prepare === "function") {
+      return val;
+    }
+  }
+  return direct || null;
+}
+
+export function resolveR2Binding(rawEnv: any): any {
+  if (!rawEnv || typeof rawEnv !== "object") return null;
+  const direct =
+    rawEnv.ATTACHMENTS_BUCKET ||
+    rawEnv.Tonygistsmailr2 ||
+    rawEnv.tonygistsmailr2 ||
+    rawEnv.TONYGISTSMAILR2 ||
+    rawEnv.TonygistsMailR2 ||
+    rawEnv.tonygists_mail_r2 ||
+    rawEnv.tonygists_mail ||
+    rawEnv.tonygistsmail ||
+    rawEnv.r2 ||
+    rawEnv.R2 ||
+    rawEnv.BUCKET ||
+    rawEnv.bucket;
+  if (direct && typeof direct.put === "function") return direct;
+
+  for (const [, val] of Object.entries(rawEnv)) {
+    if (
+      val &&
+      typeof val === "object" &&
+      typeof (val as any).put === "function" &&
+      typeof (val as any).get === "function"
+    ) {
+      return val;
+    }
+  }
+  return direct || null;
+}
+
+export function resolveKVBinding(rawEnv: any): any {
+  if (!rawEnv || typeof rawEnv !== "object") return null;
+  const direct =
+    rawEnv.MAIL_KV ||
+    rawEnv.Tonygistsmailkv ||
+    rawEnv.tonygistsmailkv ||
+    rawEnv.TONYGISTSMAILKV ||
+    rawEnv.TonygistsMailKV ||
+    rawEnv.tonygists_mail_kv ||
+    rawEnv.kv ||
+    rawEnv.KV;
+  if (direct && (typeof direct.getWithMetadata === "function" || typeof direct.put === "function")) return direct;
+
+  for (const [, val] of Object.entries(rawEnv)) {
+    if (val && typeof val === "object" && typeof (val as any).getWithMetadata === "function") {
+      return val;
+    }
+  }
+  return direct || null;
+}
+
+export function normalizeWorkerEnv(rawEnv: any): Env {
+  if (!rawEnv || typeof rawEnv !== "object") return (rawEnv || {}) as Env;
+  const env: any = { ...rawEnv };
+  const d1 = resolveD1Binding(rawEnv);
+  const r2 = resolveR2Binding(rawEnv);
+  const kv = resolveKVBinding(rawEnv);
+
+  if (d1) {
+    env.DB = d1;
+    env.Tonygistsmail = d1;
+    env.tonygistsmail = d1;
+  }
+  if (r2) {
+    env.ATTACHMENTS_BUCKET = r2;
+    env.Tonygistsmailr2 = r2;
+    env.tonygistsmailr2 = r2;
+  }
+  if (kv) {
+    env.MAIL_KV = kv;
+    env.Tonygistsmailkv = kv;
+    env.tonygistsmailkv = kv;
+  }
+
+  if (!env.R2_BUCKET_NAME || env.R2_BUCKET_NAME === "tonygists-mail-attachments") {
+    env.R2_BUCKET_NAME = "tonygists-mail";
+  }
+
+  return env;
 }
 
 export async function callGeminiWorker(
@@ -483,30 +595,187 @@ function applyLocalDbConstraints(items: any[], constraints: any[] = []): any[] {
   return result;
 }
 
+let d1TablesReady = false;
 let d1EmailUserStatesReady = false;
 let d1SeedSyncCompleted = false;
 
-async function ensureD1EmailUserStatesTable(env: Env): Promise<void> {
-  if (!env.DB || d1EmailUserStatesReady) return;
+const D1_CORE_TABLES_SQL: string[] = [
+  `CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    email TEXT UNIQUE NOT NULL,
+    password_hash TEXT,
+    full_name TEXT,
+    name TEXT,
+    phone TEXT,
+    mailbox_id TEXT,
+    plan TEXT DEFAULT 'free',
+    storage_limit INTEGER DEFAULT 4294967296,
+    storage_used INTEGER DEFAULT 0,
+    role TEXT DEFAULT 'user',
+    status TEXT DEFAULT 'active',
+    disabled INTEGER DEFAULT 0,
+    email_verified INTEGER DEFAULT 1,
+    last_login INTEGER,
+    created_at INTEGER,
+    updated_at INTEGER,
+    profile_data TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS mailboxes (
+    id TEXT PRIMARY KEY,
+    name TEXT,
+    domain TEXT,
+    avatar_color TEXT,
+    created_at INTEGER,
+    owner_id TEXT,
+    signature TEXT,
+    auto_reply TEXT,
+    filters TEXT,
+    smtp_settings TEXT,
+    imap_settings TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS emails (
+    id TEXT PRIMARY KEY,
+    from_addr TEXT,
+    from_name TEXT,
+    to_addr TEXT,
+    subject TEXT,
+    body TEXT,
+    timestamp INTEGER,
+    read INTEGER DEFAULT 0,
+    starred INTEGER DEFAULT 0,
+    flagged INTEGER DEFAULT 0,
+    folder TEXT DEFAULT 'inbox',
+    labels TEXT,
+    owner_id TEXT,
+    mailbox_id TEXT,
+    attachments TEXT,
+    raw_headers TEXT,
+    message_id TEXT,
+    resend_message_id TEXT,
+    deleted INTEGER DEFAULT 0,
+    trashed_at INTEGER,
+    updated_at INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_emails_owner ON emails(owner_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_emails_mailbox ON emails(mailbox_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_emails_folder ON emails(folder)`,
+  `CREATE INDEX IF NOT EXISTS idx_emails_timestamp ON emails(timestamp DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_emails_msg_id ON emails(message_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_emails_resend_id ON emails(resend_message_id)`,
+  `CREATE TABLE IF NOT EXISTS deleted_emails (
+    id TEXT PRIMARY KEY,
+    message_id TEXT,
+    resend_message_id TEXT,
+    resend_email_id TEXT,
+    mailbox_id TEXT,
+    owner_id TEXT,
+    subject TEXT,
+    deleted_at INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_deleted_emails_msg ON deleted_emails(message_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_deleted_emails_resend ON deleted_emails(resend_message_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_deleted_emails_mb ON deleted_emails(mailbox_id)`,
+  `CREATE TABLE IF NOT EXISTS email_user_states (
+    id TEXT PRIMARY KEY,
+    read INTEGER,
+    starred INTEGER,
+    flagged INTEGER,
+    folder TEXT,
+    deleted INTEGER,
+    trashed_at INTEGER,
+    restored_at INTEGER,
+    labels TEXT,
+    updated_at INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_email_user_states_folder ON email_user_states(folder)`,
+  `CREATE INDEX IF NOT EXISTS idx_email_user_states_updated ON email_user_states(updated_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS domains (
+    id TEXT PRIMARY KEY,
+    verified INTEGER DEFAULT 1,
+    mx_configured INTEGER DEFAULT 1,
+    spf_configured INTEGER DEFAULT 1,
+    dkim_configured INTEGER DEFAULT 1,
+    dmarc_configured INTEGER DEFAULT 1,
+    created_at INTEGER,
+    provider TEXT,
+    dkim_selector TEXT,
+    dkim_private_key TEXT,
+    dkim_public_key TEXT,
+    dkim_status TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS folders (
+    id TEXT PRIMARY KEY,
+    name TEXT,
+    mailbox_id TEXT,
+    owner_id TEXT,
+    color TEXT,
+    created_at INTEGER
+  )`,
+  `CREATE TABLE IF NOT EXISTS labels (
+    id TEXT PRIMARY KEY,
+    name TEXT,
+    color TEXT,
+    owner_id TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS aliases (
+    id TEXT PRIMARY KEY,
+    target_mailbox_id TEXT,
+    domain TEXT,
+    created_at INTEGER
+  )`,
+  `CREATE TABLE IF NOT EXISTS mailing_lists (
+    id TEXT PRIMARY KEY,
+    name TEXT,
+    domain TEXT,
+    members TEXT,
+    created_at INTEGER
+  )`,
+  `CREATE TABLE IF NOT EXISTS delivery_logs (
+    id TEXT PRIMARY KEY,
+    message_id TEXT,
+    resend_message_id TEXT,
+    sender TEXT,
+    recipient TEXT,
+    subject TEXT,
+    status TEXT,
+    submission_time INTEGER,
+    last_event_time INTEGER,
+    error_details TEXT,
+    saved_to_inbox INTEGER DEFAULT 1,
+    r2_references TEXT,
+    r2_storage_status TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_delivery_logs_msg ON delivery_logs(message_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_delivery_logs_recipient ON delivery_logs(recipient)`,
+  `CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT,
+    user_email TEXT,
+    created_at INTEGER,
+    expires_at INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_sessions_user_email ON sessions(user_email)`
+];
+
+export async function ensureD1TablesReady(env: Env): Promise<void> {
+  if (!env.DB || d1TablesReady) return;
   try {
-    await env.DB.prepare(
-      `CREATE TABLE IF NOT EXISTS email_user_states (
-        id TEXT PRIMARY KEY,
-        read INTEGER,
-        starred INTEGER,
-        flagged INTEGER,
-        folder TEXT,
-        deleted INTEGER,
-        trashed_at INTEGER,
-        restored_at INTEGER,
-        labels TEXT,
-        updated_at INTEGER
-      )`
-    ).run();
+    for (const sql of D1_CORE_TABLES_SQL) {
+      await env.DB.prepare(sql).run().catch((err: any) => {
+        console.warn("[D1 TABLE INIT NOTE]:", err?.message || err);
+      });
+    }
+    d1TablesReady = true;
     d1EmailUserStatesReady = true;
   } catch (e) {
-    console.warn("[D1 EMAIL_USER_STATES CREATE WARN]", e);
+    console.warn("[D1 TABLES READY WARN]", e);
   }
+}
+
+async function ensureD1EmailUserStatesTable(env: Env): Promise<void> {
+  if (!env.DB || d1EmailUserStatesReady) return;
+  await ensureD1TablesReady(env);
+  d1EmailUserStatesReady = true;
 }
 
 async function ensureD1SeededFromDbJson(env: Env): Promise<void> {
@@ -2473,7 +2742,8 @@ export async function syncInboundReceivingEmails(env: Env, maxPages = 5): Promis
   };
 }
 
-export async function handleRequest(request: Request, env: Env, ctx?: any): Promise<Response> {
+export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): Promise<Response> {
+  const env = normalizeWorkerEnv(rawEnv);
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, "") || "/";
   const method = request.method.toUpperCase();
@@ -2486,6 +2756,10 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   // 1. Health Check
   // --------------------------------------------------------------------------
   if (path === "/api/health" || path === "/api/healthcheck") {
+    if (env.DB) {
+      await ensureD1TablesReady(env);
+      await ensureD1SeededFromDbJson(env);
+    }
     return jsonResponse({
       status: "ok",
       platform: "Cloudflare Edge",
@@ -2497,6 +2771,13 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       r2Configured: Boolean(env.ATTACHMENTS_BUCKET || (env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY)),
       kvConfigured: Boolean(env.MAIL_KV),
       resendConfigured: Boolean(env.RESEND_API_KEY || env.RESEND_API_KEY_TONYGISTSMAIL || env.RESEND_API_KEY_TONYGISTS),
+      bindings: {
+        d1: Boolean(env.DB),
+        r2: Boolean(env.ATTACHMENTS_BUCKET),
+        kv: Boolean(env.MAIL_KV),
+        d1Binding: env.Tonygistsmail ? "Tonygistsmail" : (env.DB ? "DB" : null),
+        r2Binding: env.Tonygistsmailr2 ? "Tonygistsmailr2" : (env.ATTACHMENTS_BUCKET ? "ATTACHMENTS_BUCKET" : null)
+      },
       appUrl: env.APP_URL || `https://${url.host}`,
       customDomain: env.CUSTOM_DOMAIN || "tonygistsmail.name.ng"
     });
@@ -5064,10 +5345,12 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
 }
 
 export default {
-  fetch(request: Request, env: Env, ctx: any): Promise<Response> {
+  fetch(request: Request, rawEnv: Env, ctx: any): Promise<Response> {
+    const env = normalizeWorkerEnv(rawEnv);
     return handleRequest(request, env, ctx);
   },
-  scheduled(_event: any, env: Env, ctx: any): void {
+  scheduled(_event: any, rawEnv: Env, ctx: any): void {
+    const env = normalizeWorkerEnv(rawEnv);
     const syncJob = syncInboundReceivingEmails(env, 2).catch(err => {
       console.error("[WORKER CRON SYNC ERROR]:", err);
     });

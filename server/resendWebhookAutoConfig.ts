@@ -63,7 +63,23 @@ export async function autoRegisterResendWebhook(customAppUrl?: string): Promise<
     };
   }
 
+  const isEphemeralPreviewUrl =
+    !customAppUrl &&
+    !process.env.CUSTOM_DOMAIN &&
+    process.env.ALLOW_EPHEMERAL_WEBHOOK_URL !== "true" &&
+    (appUrl.includes(".run.app") || appUrl.includes("localhost") || appUrl.includes("127.0.0.1"));
+
+  if (isEphemeralPreviewUrl) {
+    return {
+      success: true,
+      endpoint: `${appUrl}/api/resend/webhook`,
+      events: REQUIRED_RESEND_WEBHOOK_EVENTS,
+      message: `Skipped Resend webhook registration for ephemeral preview URL (${appUrl}); using automatic Resend receiving sync & production domain webhook.`
+    };
+  }
+
   const targetEndpoint = `${appUrl}/api/resend/webhook`;
+  const webhookPathRegex = /\/api\/(resend\/webhook|webhooks\/resend|mail\/webhook)\/?$/i;
   const details: NonNullable<WebhookRegistrationResult["details"]> = [];
   let anySuccess = false;
   let primaryWebhookId: string | undefined;
@@ -85,7 +101,11 @@ export async function autoRegisterResendWebhook(customAppUrl?: string): Promise<
         const listData = await listRes.json();
         const existingWebhooks = listData.data || listData || [];
         const match = Array.isArray(existingWebhooks)
-          ? existingWebhooks.find((wh: any) => wh.endpoint === targetEndpoint || wh.url === targetEndpoint)
+          ? existingWebhooks.find((wh: any) => {
+              const ep = String(wh.endpoint || wh.url || "").trim().replace(/\/+$/, "");
+              if (!ep) return false;
+              return ep === targetEndpoint || (ep.startsWith(appUrl) && webhookPathRegex.test(ep));
+            })
           : null;
 
         if (match) {

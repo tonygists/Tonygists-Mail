@@ -19,6 +19,8 @@ export interface Env {
   RESEND_API_KEY_TONYGISTSMAIL?: string;
   RESEND_API_KEY_TONYGISTS?: string;
   RESEND_WEBHOOK_SECRET?: string;
+  RESEND_WEBHOOK_SECRET_TONYGISTSMAIL?: string;
+  RESEND_WEBHOOK_SECRET_TONYGISTS?: string;
   INBOUND_WEBHOOK_SECRET?: string;
   R2_ACCOUNT_ID?: string;
   R2_ACCESS_KEY_ID?: string;
@@ -222,38 +224,29 @@ export function corsPreflightResponse(): Response {
 }
 
 // In-memory edge database populated directly from tonygists_db.json (all users, mailboxes, emails)
+const rawDbMailboxes = ((dbJson as any).mailboxes || {}) as Record<string, any>;
 const inMemoryEdgeDb: Record<string, Record<string, any>> = {
   domains: (dbJson as any).domains || {
     "tonygistsmail.name.ng": { id: "tonygistsmail.name.ng", name: "tonygistsmail.name.ng", verified: true, mxConfigured: true, spfConfigured: true, dkimConfigured: true },
     "tonygists.name.ng": { id: "tonygists.name.ng", name: "tonygists.name.ng", verified: true, mxConfigured: true, spfConfigured: true, dkimConfigured: true }
   },
   mailboxes: {
-    "tonygiststv@tonygistsmail.name.ng": {
-      id: "tonygiststv@tonygistsmail.name.ng",
-      name: "Tony Gists Super Admin",
-      domain: "tonygistsmail.name.ng",
-      avatarColor: "#007eff",
-      createdAt: 1700000000000,
-      ownerId: "tonygiststv@gmail.com"
-    },
-    "support@tonygistsmail.name.ng": {
-      id: "support@tonygistsmail.name.ng",
-      name: "Customer Support",
-      domain: "tonygistsmail.name.ng",
-      avatarColor: "#10b981",
-      createdAt: 1700000000000,
-      ownerId: "tonygiststv@gmail.com"
-    },
-    "info@tonygists.name.ng": {
-      id: "info@tonygists.name.ng",
-      name: "General Inquiries",
-      domain: "tonygists.name.ng",
-      avatarColor: "#6366f1",
-      createdAt: 1700000000000,
-      ownerId: "tonygiststv@gmail.com"
-    },
-    ...((dbJson as any).mailboxes || {})
+    ...(rawDbMailboxes["tonygiststv@tonygistsmail.name.ng"] ? {} : {
+      "tonygiststv@tonygistsmail.name.ng": {
+        id: "tonygiststv@tonygistsmail.name.ng",
+        name: "Tony Gists Super Admin",
+        domain: "tonygistsmail.name.ng",
+        avatarColor: "#007eff",
+        createdAt: 1700000000000,
+        ownerId: "tonygiststv@gmail.com"
+      }
+    }),
+    ...rawDbMailboxes
   },
+  aliases: (dbJson as any).aliases || {},
+  mailing_lists: (dbJson as any).mailing_lists || {},
+  delivery_logs: (dbJson as any).delivery_logs || {},
+  inbound_webhook_logs: (dbJson as any).inbound_webhook_logs || {},
   folders: (dbJson as any).folders || {
     inbox: { id: "inbox", name: "Inbox", color: "#3b82f6" },
     sent: { id: "sent", name: "Sent", color: "#10b981" },
@@ -1304,23 +1297,34 @@ export function formatD1EmailRow(r: any): any {
   } catch (e) {
     labels = [];
   }
+  let extraHeaders: Record<string, any> = {};
+  try {
+    if (r.raw_headers) {
+      const parsed = typeof r.raw_headers === "string" ? JSON.parse(r.raw_headers) : r.raw_headers;
+      if (parsed && typeof parsed === "object") extraHeaders = parsed;
+    }
+  } catch (e) {}
 
   const rawFrom = r.from_addr || r.from || "";
   const rawFromName = r.from_name || (rawFrom.includes("<") ? rawFrom.split("<")[0].trim() : "");
   const rawTo = r.to_addr || r.to || "";
   const rawBody = r.body || "";
+  const tsNum = Number(r.timestamp) || Date.now();
 
   return {
     id: r.id,
     from: rawFrom,
     fromName: rawFromName,
     to: rawTo,
+    ...(extraHeaders.cc ? { cc: extraHeaders.cc } : {}),
+    ...(extraHeaders.bcc ? { bcc: extraHeaders.bcc } : {}),
     subject: r.subject || "(No Subject)",
     body: rawBody,
-    html: rawBody,
-    text: rawBody.replace(/<[^>]*>/g, ""),
-    timestamp: Number(r.timestamp) || Date.now(),
-    date: r.timestamp ? new Date(Number(r.timestamp)).toISOString() : new Date().toISOString(),
+    html: extraHeaders.html || rawBody,
+    text: extraHeaders.text || rawBody.replace(/<[^>]*>/g, ""),
+    textBody: extraHeaders.text || rawBody.replace(/<[^>]*>/g, ""),
+    timestamp: tsNum,
+    date: new Date(tsNum).toISOString(),
     read: Boolean(r.read === 1 || r.read === true),
     isRead: Boolean(r.read === 1 || r.read === true),
     starred: Boolean(r.starred === 1 || r.starred === true),
@@ -1337,7 +1341,12 @@ export function formatD1EmailRow(r: any): any {
     labels: Array.isArray(labels) ? labels : [],
     messageId: r.message_id || r.id,
     resendMessageId: r.resend_message_id || "",
-    replyTo: r.reply_to || r.replyTo || undefined
+    replyTo: r.reply_to || r.replyTo || extraHeaders.replyTo || undefined,
+    inReplyTo: r.in_reply_to || extraHeaders.inReplyTo || undefined,
+    references: extraHeaders.references || undefined,
+    threadId: r.thread_id || extraHeaders.threadId || undefined,
+    status: r.status || extraHeaders.status || undefined,
+    sentVia: r.sent_via || extraHeaders.sentVia || undefined
   };
 }
 
@@ -1383,8 +1392,50 @@ export function selectResendApiKey(arg1: any, arg2: any): { apiKey: string | nul
   return { apiKey: null, keySource: "NONE" };
 }
 
-export async function verifySvixSignature(rawBody: string, headers: Headers, secret?: string): Promise<boolean> {
-  if (!secret) return true;
+export function getWorkerWebhookSecrets(env: Env): string[] {
+  return [
+    env.RESEND_WEBHOOK_SECRET,
+    env.RESEND_WEBHOOK_SECRET_TONYGISTSMAIL,
+    env.RESEND_WEBHOOK_SECRET_TONYGISTS
+  ]
+    .filter(Boolean)
+    .flatMap(s => cleanWorkerSecret(String(s)).split(","))
+    .map(s => s.trim())
+    .filter(Boolean);
+}
+
+function decodeBase64Bytes(b64: string): Uint8Array {
+  const normalized = b64.replace(/-/g, "+").replace(/_/g, "/").replace(/\s+/g, "");
+  const padded = normalized.padEnd(normalized.length + ((4 - (normalized.length % 4)) % 4), "=");
+  const bin = atob(padded);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function sha256HexWorker(input: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(buf))
+    .map(b => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+export async function verifySvixSignature(
+  rawBody: string,
+  headers: Headers,
+  secretOrEnv?: string | string[] | Env
+): Promise<boolean> {
+  const secretsList: string[] = Array.isArray(secretOrEnv)
+    ? secretOrEnv.flatMap(s => cleanWorkerSecret(s).split(",")).map(s => s.trim()).filter(Boolean)
+    : typeof secretOrEnv === "string"
+      ? cleanWorkerSecret(secretOrEnv).split(",").map(s => s.trim()).filter(Boolean)
+      : secretOrEnv && typeof secretOrEnv === "object"
+        ? getWorkerWebhookSecrets(secretOrEnv as Env)
+        : [];
+
+  if (secretsList.length === 0) return true;
 
   const svixId = headers.get("svix-id");
   const svixTimestamp = headers.get("svix-timestamp");
@@ -1394,40 +1445,83 @@ export async function verifySvixSignature(rawBody: string, headers: Headers, sec
     return false;
   }
 
-  try {
-    const cleanSecret = secret.startsWith("whsec_") ? secret.slice(6) : secret;
-    const keyBytes = Buffer.from(cleanSecret, "base64");
+  // Enforce 5-minute replay tolerance per Svix specification
+  const tsNum = Number(svixTimestamp);
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!Number.isFinite(tsNum) || Math.abs(nowSec - tsNum) > 300) {
+    return false;
+  }
 
-    const cryptoKey = await crypto.subtle.importKey(
-      "raw",
-      keyBytes,
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign", "verify"]
-    );
+  const signedPayload = `${svixId}.${svixTimestamp}.${rawBody}`;
+  const payloadBytes = new TextEncoder().encode(signedPayload);
+  const signatures = svixSignature.split(" ").map(s => s.trim()).filter(Boolean);
 
-    const signedPayload = `${svixId}.${svixTimestamp}.${rawBody}`;
-    const encoder = new TextEncoder();
-    const payloadBytes = encoder.encode(signedPayload);
+  for (const sec of secretsList) {
+    try {
+      const cleanSecret = sec.startsWith("whsec_") ? sec.slice(6) : sec;
+      const keyBytes = decodeBase64Bytes(cleanSecret);
 
-    const signatures = svixSignature.split(" ");
-    for (const sigPart of signatures) {
-      const [version, sigBase64] = sigPart.split(",");
-      if (version === "v1" && sigBase64) {
-        const expectedSigBytes = Buffer.from(sigBase64, "base64");
-        const isValid = await crypto.subtle.verify(
-          "HMAC",
-          cryptoKey,
-          expectedSigBytes,
-          payloadBytes
-        );
-        if (isValid) return true;
+      const cryptoKey = await crypto.subtle.importKey(
+        "raw",
+        keyBytes,
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["verify"]
+      );
+
+      for (const sigPart of signatures) {
+        const commaIdx = sigPart.indexOf(",");
+        if (commaIdx === -1) continue;
+        const version = sigPart.slice(0, commaIdx);
+        const sigBase64 = sigPart.slice(commaIdx + 1);
+        if (version === "v1" && sigBase64) {
+          const expectedSigBytes = decodeBase64Bytes(sigBase64);
+          const isValid = await crypto.subtle.verify(
+            "HMAC",
+            cryptoKey,
+            expectedSigBytes,
+            payloadBytes
+          );
+          if (isValid) return true;
+        }
       }
+    } catch (err) {
+      console.error("[SVIX VERIFY ERROR]", err);
     }
-    return false;
-  } catch (err) {
-    console.error("[SVIX VERIFY ERROR]", err);
-    return false;
+  }
+  return false;
+}
+
+const completedWorkerSvixIds = new Set<string>();
+function rememberWorkerSvixId(svixId?: string | null) {
+  const clean = String(svixId || "").trim();
+  if (!clean) return;
+  completedWorkerSvixIds.add(clean);
+  if (completedWorkerSvixIds.size > 500) {
+    const oldest = completedWorkerSvixIds.values().next().value;
+    if (oldest) completedWorkerSvixIds.delete(oldest);
+  }
+}
+
+function recordWorkerWebhookLog(entry: {
+  status: string;
+  sender?: string;
+  recipient?: string;
+  subject?: string;
+  messageId?: string;
+  resendMessageId?: string;
+  errorMessage?: string;
+  details?: string;
+}) {
+  const id = `wlog-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  inMemoryEdgeDb.inbound_webhook_logs[id] = {
+    id,
+    timestamp: Date.now(),
+    ...entry
+  };
+  const keys = Object.keys(inMemoryEdgeDb.inbound_webhook_logs);
+  if (keys.length > 250) {
+    delete inMemoryEdgeDb.inbound_webhook_logs[keys[0]];
   }
 }
 
@@ -1496,10 +1590,11 @@ export async function analyzeDomainDns(domain: string) {
   // MX Analysis
   let mxStatus = "missing";
   let mxIssue = "";
-  const hasInboundSes = mxRecords.some(m => 
-    m.includes("receive.forge.rmta.net") || 
-    m.includes("receive-euw1.forge.rmta.net") || 
-    m.includes("inbound-smtp.eu-west-1.amazonaws.com")
+  const hasInboundSes = mxRecords.some(m =>
+    m.includes("receive.forge.rmta.net") ||
+    m.includes("receive-euw1.forge.rmta.net") ||
+    m.includes("forge.rmta.net") ||
+    m.includes("inbound-smtp.")
   );
   const hasInvalidMx = mxRecords.some(m => m.includes("mx.tonygistsmail.name.ng") || m.includes("feedback.resend.dev"));
   if (hasInboundSes && !hasInvalidMx) {
@@ -1528,10 +1623,177 @@ export async function analyzeDomainDns(domain: string) {
     records: {
       spf: { status: spfStatus, current: spfStrings.join(" | ") || "None", issue: spfIssue, recommended: spfRecommended },
       dkim: { status: dkimStatus, current: dkimJoined ? "Configured" : "Missing", record: `resend._domainkey.${domain} TXT` },
-      mx: { status: mxStatus, current: mxRecords.join(", ") || "None", issue: mxIssue, recommended: "inbound-smtp.eu-west-1.amazonaws.com (priority 10)" },
+      mx: { status: mxStatus, current: mxRecords.join(", ") || "None", issue: mxIssue, recommended: "receive.forge.rmta.net (priority 10)" },
       dmarc: { status: dmarcStatus, current: dmarcJoined || "None", issue: dmarcIssue, recommended: "v=DMARC1; p=none;" }
     }
   };
+}
+
+function isWorkerHostedDomain(domain: string, env: Env): boolean {
+  const clean = (domain || "").trim().toLowerCase();
+  if (!clean) return false;
+  const allowedList = (env.ALLOWED_MAIL_DOMAINS || "tonygistsmail.name.ng,tonygists.name.ng")
+    .split(",")
+    .map(d => d.trim().toLowerCase())
+    .filter(Boolean);
+  if (allowedList.some(d => clean === d || clean.endsWith("." + d))) return true;
+  return Boolean(inMemoryEdgeDb.domains?.[clean]);
+}
+
+function parseWorkerRecipientList(field: any): string[] {
+  if (!field) return [];
+  const list = Array.isArray(field) ? field : [field];
+  const results: string[] = [];
+  for (const item of list) {
+    if (!item) continue;
+    const str = typeof item === "object" ? String(item.email || item.address || "") : String(item);
+    const matches = str.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g);
+    if (matches && matches.length > 0) {
+      for (const m of matches) results.push(m.trim().toLowerCase());
+    } else if (str.includes("@")) {
+      results.push(str.replace(/.*<([^>]+)>.*/, "$1").trim().toLowerCase());
+    }
+  }
+  return results;
+}
+
+export async function resolveWorkerMailboxTargets(
+  recipient: string,
+  env: Env
+): Promise<Array<{ mailboxId: string; ownerId: string }>> {
+  const rawLower = (recipient || "").trim().toLowerCase();
+  if (!rawLower || !rawLower.includes("@")) return [];
+
+  const atIdx = rawLower.indexOf("@");
+  const localPart = rawLower.slice(0, atIdx);
+  const domainPart = rawLower.slice(atIdx + 1);
+  const baseLocalPart = localPart.includes("+") ? localPart.split("+")[0] : localPart;
+  const canonicalRecipient = `${baseLocalPart}@${domainPart}`;
+  const candidates = Array.from(new Set([rawLower, canonicalRecipient]));
+
+  if (!isWorkerHostedDomain(domainPart, env)) {
+    const exactMem = inMemoryEdgeDb.mailboxes?.[rawLower] || inMemoryEdgeDb.mailboxes?.[canonicalRecipient];
+    if (exactMem) {
+      const mId = String(exactMem.id || rawLower).toLowerCase();
+      return [{ mailboxId: mId, ownerId: String(exactMem.ownerId || exactMem.owner_id || mId) }];
+    }
+    return [];
+  }
+
+  const results = new Map<string, { mailboxId: string; ownerId: string }>();
+  const lookupOwner = (mbId: string, fallback = ""): string => {
+    const cleanMb = mbId.toLowerCase().trim();
+    const memMb = inMemoryEdgeDb.mailboxes?.[cleanMb];
+    return String(memMb?.ownerId || memMb?.owner_id || fallback || cleanMb);
+  };
+
+  // 1. Exact / +tag canonical mailbox match (memory + D1)
+  for (const c of candidates) {
+    const mb = inMemoryEdgeDb.mailboxes?.[c];
+    if (mb) {
+      const mId = String(mb.id || c).toLowerCase();
+      results.set(mId, { mailboxId: mId, ownerId: String(mb.ownerId || mb.owner_id || mId) });
+    }
+  }
+  if (results.size === 0 && env.DB) {
+    try {
+      for (const c of candidates) {
+        const row: any = await env.DB.prepare("SELECT id, owner_id FROM mailboxes WHERE LOWER(TRIM(id)) = ? LIMIT 1").bind(c).first();
+        if (row?.id) {
+          const mId = String(row.id).toLowerCase().trim();
+          results.set(mId, { mailboxId: mId, ownerId: String(row.owner_id || lookupOwner(mId, mId)) });
+        }
+      }
+    } catch (e) {}
+  }
+
+  // 2. Aliases (exact & *@domain catch-all)
+  if (results.size === 0) {
+    for (const c of [...candidates, `*@${domainPart}`]) {
+      const memAlias = inMemoryEdgeDb.aliases?.[c];
+      if (memAlias?.targetMailboxId) {
+        const targetMb = String(memAlias.targetMailboxId).toLowerCase().trim();
+        results.set(targetMb, { mailboxId: targetMb, ownerId: lookupOwner(targetMb) });
+        break;
+      }
+    }
+    if (results.size === 0 && env.DB) {
+      try {
+        for (const c of [...candidates, `*@${domainPart}`]) {
+          const aRow: any = await env.DB.prepare("SELECT target_mailbox_id FROM aliases WHERE LOWER(TRIM(id)) = ? LIMIT 1").bind(c).first();
+          if (aRow?.target_mailbox_id) {
+            const targetMb = String(aRow.target_mailbox_id).toLowerCase().trim();
+            results.set(targetMb, { mailboxId: targetMb, ownerId: lookupOwner(targetMb) });
+            break;
+          }
+        }
+      } catch (e) {}
+    }
+  }
+
+  // 3. Mailing lists
+  if (results.size === 0) {
+    for (const c of candidates) {
+      const memList = inMemoryEdgeDb.mailing_lists?.[c];
+      if (Array.isArray(memList?.members)) {
+        for (const member of memList.members) {
+          const mId = String(member).toLowerCase().trim();
+          if (mId.includes("@")) results.set(mId, { mailboxId: mId, ownerId: lookupOwner(mId) });
+        }
+      }
+    }
+    if (results.size === 0 && env.DB) {
+      try {
+        for (const c of candidates) {
+          const lRow: any = await env.DB.prepare("SELECT members FROM mailing_lists WHERE LOWER(TRIM(id)) = ? LIMIT 1").bind(c).first();
+          if (lRow?.members) {
+            const members = typeof lRow.members === "string" ? JSON.parse(lRow.members) : lRow.members;
+            if (Array.isArray(members)) {
+              for (const member of members) {
+                const mId = String(member).toLowerCase().trim();
+                if (mId.includes("@")) results.set(mId, { mailboxId: mId, ownerId: lookupOwner(mId) });
+              }
+            }
+          }
+        }
+      } catch (e) {}
+    }
+  }
+
+  // 4. Same-domain registered user mailbox match
+  if (results.size === 0) {
+    for (const u of Object.values(inMemoryEdgeDb.users || {})) {
+      const uEmail = String(u?.email || u?.id || "").toLowerCase().trim();
+      const uMb = String(u?.mailboxId || u?.mailbox_id || "").toLowerCase().trim();
+      if (uMb && uMb.endsWith(`@${domainPart}`) && (candidates.includes(uEmail) || candidates.includes(uMb))) {
+        results.set(uMb, { mailboxId: uMb, ownerId: uEmail || uMb });
+      }
+    }
+    if (results.size === 0 && env.DB) {
+      try {
+        for (const c of candidates) {
+          const uRow: any = await env.DB.prepare("SELECT email, mailbox_id FROM users WHERE LOWER(TRIM(email)) = ? OR LOWER(TRIM(mailbox_id)) = ? LIMIT 1").bind(c, c).first();
+          const uMb = String(uRow?.mailbox_id || "").toLowerCase().trim();
+          if (uMb && uMb.endsWith(`@${domainPart}`)) {
+            results.set(uMb, { mailboxId: uMb, ownerId: String(uRow.email || uMb).toLowerCase().trim() });
+          }
+        }
+      } catch (e) {}
+    }
+  }
+
+  // 5. Hosted-domain unmatched role fallback (@tonygists.name.ng -> tony@, @tonygistsmail.name.ng -> tonygiststv@)
+  if (results.size === 0) {
+    if (domainPart === "tonygists.name.ng") {
+      const defaultMb = "tony@tonygists.name.ng";
+      results.set(defaultMb, { mailboxId: defaultMb, ownerId: lookupOwner(defaultMb, "tonygiststv@gmail.com") });
+    } else if (domainPart === "tonygistsmail.name.ng") {
+      const defaultMb = "tonygiststv@tonygistsmail.name.ng";
+      results.set(defaultMb, { mailboxId: defaultMb, ownerId: lookupOwner(defaultMb, "tonygiststv@gmail.com") });
+    }
+  }
+
+  return Array.from(results.values());
 }
 
 export async function processInboundEmail(
@@ -1539,28 +1801,43 @@ export async function processInboundEmail(
   headers: Record<string, string>,
   env: Env,
   isManualTest = false
-): Promise<{ success: boolean; savedId?: string; isDuplicate?: boolean; error?: string }> {
+): Promise<{ success: boolean; savedId?: string; savedIds?: string[]; mailboxesMatched?: string[]; isDuplicate?: boolean; error?: string }> {
   try {
     const rawData = eventData?.data || eventData || {};
-    const inboundResendEmailId = rawData.email_id || rawData.id || eventData?.email_id || eventData?.id || "";
+    const inboundResendEmailId = String(
+      rawData.email_id || rawData.id || eventData?.email_id || eventData?.id || ""
+    ).trim();
 
     console.log(`[INBOUND] Processing inbound email, Resend ID: "${inboundResendEmailId}"`);
 
-    // 1. Fetch full email from Resend if inboundResendEmailId is provided
+    const initialRecipients = Array.from(new Set([
+      ...parseWorkerRecipientList(rawData.to),
+      ...parseWorkerRecipientList(rawData.cc),
+      ...parseWorkerRecipientList(rawData.bcc),
+      ...parseWorkerRecipientList(rawData.received_for)
+    ]));
+    const hostedRecipientForDomain = initialRecipients.find(r => {
+      const d = r.split("@")[1] || "";
+      return d === "tonygistsmail.name.ng" || d === "tonygists.name.ng" || isWorkerHostedDomain(d, env);
+    }) || initialRecipients[0] || "";
+
+    const primaryPick = selectResendApiKey(env, hostedRecipientForDomain);
+    const candidateKeys = Array.from(new Set([
+      primaryPick.apiKey,
+      env.RESEND_API_KEY,
+      env.RESEND_API_KEY_TONYGISTSMAIL,
+      env.RESEND_API_KEY_TONYGISTS
+    ].filter(Boolean))) as string[];
+
     let fetchedEmail: any = null;
     let fetchedAttachments: any[] = [];
+    let matchedApiKey = "";
+    let lastFetchError = "";
 
-    const candidateKeys = [
-      env.RESEND_API_KEY_TONYGISTSMAIL,
-      env.RESEND_API_KEY_TONYGISTS,
-      env.RESEND_API_KEY
-    ].filter(Boolean) as string[];
-
-    if (inboundResendEmailId && candidateKeys.length > 0) {
-      for (const apiKey of candidateKeys) {
-        if (fetchedEmail) break;
+    const fetchWithRetry = async (targetUrl: string, apiKey: string): Promise<Response | null> => {
+      for (let attempt = 1; attempt <= 2; attempt++) {
         try {
-          const res = await fetch(`https://api.resend.com/emails/receiving/${inboundResendEmailId}`, {
+          const resp = await fetch(targetUrl, {
             method: "GET",
             headers: {
               "Authorization": `Bearer ${apiKey}`,
@@ -1568,96 +1845,100 @@ export async function processInboundEmail(
               "Accept": "application/json"
             }
           });
-          if (res.ok) {
-            fetchedEmail = await res.json();
-            console.log(`[INBOUND] Fetched full email via Resend receiving API: subject="${fetchedEmail.subject}"`);
-
-            // Fetch attachments
-            try {
-              const attRes = await fetch(`https://api.resend.com/emails/receiving/${inboundResendEmailId}/attachments`, {
-                headers: {
-                  "Authorization": `Bearer ${apiKey}`,
-                  "User-Agent": "tonygists-mail-cloudflare",
-                  "Accept": "application/json"
-                }
-              });
-              if (attRes.ok) {
-                const attData: any = await attRes.json();
-                if (attData && Array.isArray(attData.data)) {
-                  fetchedAttachments = attData.data;
-                }
-              }
-            } catch (attErr) {
-              console.warn("[INBOUND] Attachment fetch warning:", attErr);
-            }
-            break;
+          if (resp.ok || (resp.status !== 429 && resp.status < 500)) {
+            return resp;
           }
-        } catch (e) {
-          console.warn("[INBOUND] Resend receiving fetch attempt failed:", e);
+          lastFetchError = `HTTP ${resp.status} from ${targetUrl}`;
+        } catch (err: any) {
+          lastFetchError = err?.message || String(err);
+        }
+        if (attempt < 2) {
+          await new Promise(r => setTimeout(r, 350));
+        }
+      }
+      return null;
+    };
+
+    if (inboundResendEmailId && !isManualTest && candidateKeys.length > 0) {
+      for (const apiKey of candidateKeys) {
+        if (fetchedEmail) break;
+        const res = await fetchWithRetry(`https://api.resend.com/emails/receiving/${inboundResendEmailId}`, apiKey);
+        if (res && res.ok) {
+          fetchedEmail = await res.json();
+          matchedApiKey = apiKey;
+          const attRes = await fetchWithRetry(`https://api.resend.com/emails/receiving/${inboundResendEmailId}/attachments`, apiKey);
+          if (attRes && attRes.ok) {
+            const attData: any = await attRes.json().catch(() => null);
+            if (attData && Array.isArray(attData.data)) {
+              fetchedAttachments = attData.data;
+            }
+          }
+          break;
+        } else if (res && !res.ok) {
+          lastFetchError = `Resend receiving/${inboundResendEmailId} HTTP ${res.status}`;
         }
 
-        // Fallback: standard emails endpoint
-        if (!fetchedEmail) {
-          try {
-            const stdRes = await fetch(`https://api.resend.com/emails/${inboundResendEmailId}`, {
-              headers: {
-                "Authorization": `Bearer ${apiKey}`,
-                "User-Agent": "tonygists-mail-cloudflare",
-                "Accept": "application/json"
-              }
-            });
-            if (stdRes.ok) {
-              fetchedEmail = await stdRes.json();
-              break;
-            }
-          } catch (e) {}
+        const stdRes = await fetchWithRetry(`https://api.resend.com/emails/${inboundResendEmailId}`, apiKey);
+        if (stdRes && stdRes.ok) {
+          fetchedEmail = await stdRes.json();
+          matchedApiKey = apiKey;
+          break;
         }
+      }
+
+      const hasInlineBody = Boolean(
+        rawData.html || rawData.text || rawData.raw || rawData.raw_email ||
+        eventData?.html || eventData?.text || eventData?.raw
+      );
+      if (!fetchedEmail && lastFetchError && !hasInlineBody) {
+        recordWorkerWebhookLog({
+          status: "error",
+          sender: String(rawData.from || ""),
+          recipient: initialRecipients.join(", "),
+          subject: String(rawData.subject || ""),
+          resendMessageId: inboundResendEmailId,
+          errorMessage: lastFetchError
+        });
+        return { success: false, error: `Failed to fetch full email from Resend: ${lastFetchError}` };
       }
     }
 
-    // Merge fetched data
     const from = (fetchedEmail?.from || rawData.from || "unknown@external.com").toString().trim();
     const subject = (fetchedEmail?.subject || rawData.subject || "(No Subject)").toString().trim();
     const htmlBody = fetchedEmail?.html || rawData.html || "";
     const textBody = fetchedEmail?.text || rawData.text || "";
-    const bodyContent = htmlBody || textBody || "<div>(No message content)</div>";
-    const originalMessageId = fetchedEmail?.message_id || rawData.message_id || inboundResendEmailId || `inbound-${Date.now()}`;
-
-    // Extract recipients robustly handling names, angle brackets, and multiple formats
-    const parseRecipientsList = (field: any): string[] => {
-      if (!field) return [];
-      const list = Array.isArray(field) ? field : [field];
-      const results: string[] = [];
-      for (const item of list) {
-        if (!item) continue;
-        const str = String(item).trim();
-        const matches = str.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g);
-        if (matches && matches.length > 0) {
-          for (const m of matches) {
-            results.push(m.trim().toLowerCase());
-          }
-        } else if (str.includes("@")) {
-          results.push(str.replace(/.*<([^>]+)>.*/, "$1").trim().toLowerCase());
-        }
-      }
-      return results;
-    };
+    const bodyContent = htmlBody || (textBody ? `<div style="white-space: pre-wrap; font-family: sans-serif;">${textBody.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</div>` : "<div>(No message content)</div>");
+    const originalMessageId = String(
+      fetchedEmail?.message_id || fetchedEmail?.headers?.["message-id"] || rawData.message_id || inboundResendEmailId || `inbound-${Date.now()}`
+    ).trim();
 
     const rawTo = fetchedEmail?.to || rawData.to || [];
     const rawCc = fetchedEmail?.cc || rawData.cc || [];
     const rawBcc = fetchedEmail?.bcc || rawData.bcc || [];
     const rawReceivedFor = fetchedEmail?.received_for || rawData.received_for || [];
     const allRecipients = Array.from(new Set([
-      ...parseRecipientsList(rawTo),
-      ...parseRecipientsList(rawCc),
-      ...parseRecipientsList(rawBcc),
-      ...parseRecipientsList(rawReceivedFor)
+      ...parseWorkerRecipientList(rawTo),
+      ...parseWorkerRecipientList(rawCc),
+      ...parseWorkerRecipientList(rawBcc),
+      ...parseWorkerRecipientList(rawReceivedFor)
     ]));
 
     if (allRecipients.length === 0) {
-      console.warn("[INBOUND] No recipient found in payload");
       return { success: false, error: "No recipient found in payload" };
     }
+
+    const ccList = parseWorkerRecipientList(rawCc);
+    const bccList = parseWorkerRecipientList(rawBcc);
+    const inboundHeaders = fetchedEmail?.headers || rawData.headers || {};
+    const replyTo = String(inboundHeaders["reply-to"] || inboundHeaders["Reply-To"] || fetchedEmail?.reply_to || rawData.reply_to || "").trim();
+    const inReplyTo = String(inboundHeaders["in-reply-to"] || inboundHeaders["In-Reply-To"] || rawData.inReplyTo || "").trim();
+    const rawRefs = inboundHeaders["references"] || inboundHeaders["References"] || rawData.references || "";
+    const referencesList = Array.isArray(rawRefs)
+      ? rawRefs.map(String).filter(Boolean)
+      : (typeof rawRefs === "string" && rawRefs.trim() ? rawRefs.trim().split(/\s+/).filter(Boolean) : undefined);
+    const rawCreatedAt = fetchedEmail?.created_at || rawData.created_at;
+    const parsedTs = rawCreatedAt ? new Date(rawCreatedAt).getTime() : Date.now();
+    const emailTimestamp = Number.isFinite(parsedTs) && parsedTs > 0 ? parsedTs : Date.now();
 
     // Download attachments to Cloudflare R2
     const storedAttachments: any[] = [];
@@ -1670,16 +1951,19 @@ export async function processInboundEmail(
       const attId = att.id || `att-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
 
       let r2Key = "";
-      if (env.ATTACHMENTS_BUCKET && downloadUrl) {
+      if (env.ATTACHMENTS_BUCKET && downloadUrl && (downloadUrl.startsWith("http://") || downloadUrl.startsWith("https://"))) {
         try {
-          const fileRes = await fetch(downloadUrl);
+          const attHeaders: Record<string, string> = {};
+          if (downloadUrl.startsWith("https://api.resend.com/") && matchedApiKey) {
+            attHeaders["Authorization"] = `Bearer ${matchedApiKey}`;
+          }
+          const fileRes = await fetch(downloadUrl, { headers: attHeaders });
           if (fileRes.ok) {
             const fileBuf = await fileRes.arrayBuffer();
             r2Key = `attachments/${inboundResendEmailId || Date.now()}/${encodeURIComponent(filename)}`;
             await env.ATTACHMENTS_BUCKET.put(r2Key, fileBuf, {
               httpMetadata: { contentType }
             });
-            console.log(`[INBOUND R2] Stored attachment ${filename} in R2 at ${r2Key}`);
           }
         } catch (r2Err) {
           console.warn("[INBOUND R2] Failed to save attachment to R2:", r2Err);
@@ -1696,47 +1980,62 @@ export async function processInboundEmail(
       });
     }
 
+    // Resolve all recipients strictly through hosted-domain / mailbox isolation rules
+    const targetsByMailbox = new Map<string, { mailboxId: string; ownerId: string }>();
+    for (const r of allRecipients) {
+      const resolved = await resolveWorkerMailboxTargets(r, env);
+      for (const t of resolved) {
+        if (!targetsByMailbox.has(t.mailboxId)) {
+          targetsByMailbox.set(t.mailboxId, t);
+        }
+      }
+    }
+
+    if (targetsByMailbox.size === 0) {
+      const reason = `No hosted mailbox matched recipients: ${allRecipients.join(", ")}`;
+      recordWorkerWebhookLog({
+        status: "ignored",
+        sender: from,
+        recipient: allRecipients.join(", "),
+        subject,
+        messageId: originalMessageId,
+        resendMessageId: inboundResendEmailId,
+        details: reason
+      });
+      return { success: true, mailboxesMatched: [], savedIds: [], isDuplicate: false };
+    }
+
     let lastSavedId = "";
+    const savedIds: string[] = [];
+    const mailboxesMatched: string[] = [];
     let isDuplicate = false;
 
-    // Save isolated message for each target recipient mailbox
-    for (const recipient of allRecipients) {
-      const cleanRecipient = (recipient.includes("<") ? recipient.match(/<([^>]+)>/)?.[1] || recipient : recipient).trim().toLowerCase();
-      const recDomain = cleanRecipient.split("@")[1];
-      const isHosted = recDomain === "tonygistsmail.name.ng" || 
-                       recDomain === "tonygists.name.ng" || 
-                       recDomain?.endsWith(".tonygistsmail.name.ng") || 
-                       recDomain?.endsWith(".tonygists.name.ng") ||
-                       Boolean(inMemoryEdgeDb.mailboxes[cleanRecipient]);
-      if (!isHosted && allRecipients.length > 1) {
-        // Skip external CC/BCC addresses (e.g. gmail.com) so we don't create false local mailboxes
-        continue;
-      }
+    for (const target of targetsByMailbox.values()) {
+      const targetMailbox = target.mailboxId;
+      const resolvedOwnerId = target.ownerId;
+      const hashHex = await sha256HexWorker(originalMessageId.trim());
+      const deterministicDocId = `inbound-${targetMailbox}-${hashHex}`;
 
-      // Ensure mailbox isolation: recipient mailbox is strictly both owner and mailbox target
-      const targetMailbox = cleanRecipient;
-      const resolvedOwnerId = cleanRecipient;
-
-      // Deduplication check
+      // Deduplication check in D1
       if (env.DB) {
         try {
           const existing = await env.DB.prepare(
-            `SELECT id FROM emails WHERE (resend_message_id = ? OR message_id = ?) AND LOWER(mailbox_id) = ? LIMIT 1`
-          ).bind(inboundResendEmailId, originalMessageId, targetMailbox).first();
+            `SELECT id FROM emails WHERE (id = ? OR (resend_message_id != '' AND resend_message_id = ?) OR (message_id != '' AND message_id = ?)) AND (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) LIMIT 1`
+          ).bind(deterministicDocId, inboundResendEmailId, originalMessageId, targetMailbox, targetMailbox).first();
 
           if (existing) {
-            console.log(`[INBOUND DEDUPLICATION] Email already exists in D1 for mailbox ${targetMailbox}: ${existing.id}`);
             isDuplicate = true;
             lastSavedId = existing.id;
+            savedIds.push(existing.id);
+            mailboxesMatched.push(targetMailbox);
             continue;
           }
 
           const tombstone = await env.DB.prepare(
-            `SELECT id FROM deleted_emails WHERE (resend_message_id = ? OR message_id = ?) AND LOWER(mailbox_id) = ? LIMIT 1`
-          ).bind(inboundResendEmailId, originalMessageId, targetMailbox).first();
+            `SELECT id FROM deleted_emails WHERE (id = ? OR (resend_message_id != '' AND resend_message_id = ?) OR (message_id != '' AND message_id = ?)) AND (LOWER(TRIM(mailbox_id)) = ? OR mailbox_id IS NULL OR TRIM(mailbox_id) = '') LIMIT 1`
+          ).bind(deterministicDocId, inboundResendEmailId, originalMessageId, targetMailbox).first();
 
           if (tombstone) {
-            console.log(`[INBOUND DEDUPLICATION] Email was permanently deleted for mailbox ${targetMailbox}`);
             isDuplicate = true;
             continue;
           }
@@ -1745,49 +2044,80 @@ export async function processInboundEmail(
         }
       }
 
-      // Memory deduplication check
-      const memDup = Object.values(inMemoryEdgeDb.emails).find(
-        (e: any) => (e.resendMessageId === inboundResendEmailId || e.messageId === originalMessageId) && (e.mailboxId || "").toLowerCase() === targetMailbox
-      );
-      if (memDup) {
-        console.log(`[INBOUND DEDUPLICATION] Email exists in memory for mailbox ${targetMailbox}`);
+      // Memory deduplication & tombstone check
+      if (
+        inMemoryEdgeDb.deleted_emails[deterministicDocId] ||
+        (inboundResendEmailId && inMemoryEdgeDb.deleted_emails[inboundResendEmailId]) ||
+        (originalMessageId && inMemoryEdgeDb.deleted_emails[originalMessageId])
+      ) {
         isDuplicate = true;
-        lastSavedId = memDup.id;
         continue;
       }
 
-      const docId = `inbox-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+      const memDup = inMemoryEdgeDb.emails[deterministicDocId] || Object.values(inMemoryEdgeDb.emails).find(
+        (e: any) =>
+          ((inboundResendEmailId && e.resendMessageId === inboundResendEmailId) || (originalMessageId && e.messageId === originalMessageId)) &&
+          String(e.mailboxId || e.ownerId || "").trim().toLowerCase() === targetMailbox
+      );
+      if (memDup) {
+        isDuplicate = true;
+        lastSavedId = memDup.id;
+        savedIds.push(memDup.id);
+        mailboxesMatched.push(targetMailbox);
+        continue;
+      }
+
+      const rawHeadersMeta = {
+        cc: ccList.length > 0 ? ccList : undefined,
+        bcc: bccList.length > 0 ? bccList : undefined,
+        replyTo: replyTo || undefined,
+        inReplyTo: inReplyTo || undefined,
+        references: referencesList,
+        threadId: inReplyTo || originalMessageId,
+        html: htmlBody || undefined,
+        text: textBody || undefined,
+        status: "received",
+        sentVia: isManualTest ? "Manual Test Inbound" : "Resend Inbound Webhook"
+      };
+
       const emailRecord: any = {
-        id: docId,
+        id: deterministicDocId,
         from,
         fromName: from.includes("<") ? from.split("<")[0].trim() : from,
-        to: Array.isArray(rawTo) ? rawTo.join(", ") : String(rawTo),
-        ...(rawCc && (Array.isArray(rawCc) ? rawCc.length > 0 : String(rawCc).length > 0) ? { cc: Array.isArray(rawCc) ? rawCc.join(", ") : String(rawCc) } : {}),
+        to: Array.isArray(rawTo) ? rawTo.join(", ") : (String(rawTo || "") || targetMailbox),
+        ...(ccList.length > 0 ? { cc: ccList } : {}),
+        ...(bccList.length > 0 ? { bcc: bccList } : {}),
+        ...(replyTo ? { replyTo } : {}),
+        ...(inReplyTo ? { inReplyTo } : {}),
+        ...(referencesList ? { references: referencesList } : {}),
+        threadId: inReplyTo || originalMessageId,
         subject,
         body: bodyContent,
         html: htmlBody,
         text: textBody,
-        timestamp: Date.now(),
+        textBody,
+        timestamp: emailTimestamp,
+        date: new Date(emailTimestamp).toISOString(),
         read: false,
+        isRead: false,
         folder: "inbox",
         ownerId: resolvedOwnerId,
         mailboxId: targetMailbox,
         messageId: originalMessageId,
         resendMessageId: inboundResendEmailId,
-        attachments: storedAttachments
+        attachments: storedAttachments,
+        status: "received",
+        sentVia: rawHeadersMeta.sentVia
       };
 
-      // Save in memory
-      inMemoryEdgeDb.emails[docId] = emailRecord;
-
-      // Save in D1
+      // Save in D1 first so any transient D1 error throws and triggers Resend 500 retry
       if (env.DB) {
         try {
           await env.DB.prepare(
-            `INSERT INTO emails (id, from_addr, from_name, to_addr, subject, body, timestamp, read, folder, owner_id, mailbox_id, resend_message_id, message_id, attachments)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            `INSERT INTO emails (id, from_addr, from_name, to_addr, subject, body, timestamp, read, folder, owner_id, mailbox_id, resend_message_id, message_id, attachments, raw_headers)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           ).bind(
-            docId,
+            deterministicDocId,
             emailRecord.from,
             emailRecord.fromName,
             emailRecord.to,
@@ -1795,51 +2125,90 @@ export async function processInboundEmail(
             emailRecord.body,
             emailRecord.timestamp,
             0,
-            'inbox',
+            "inbox",
             resolvedOwnerId,
             targetMailbox,
             inboundResendEmailId,
             originalMessageId,
-            JSON.stringify(storedAttachments)
+            JSON.stringify(storedAttachments),
+            JSON.stringify(rawHeadersMeta)
           ).run();
 
-          // Also record in delivery_logs
           await env.DB.prepare(
             `INSERT OR REPLACE INTO delivery_logs (id, message_id, resend_message_id, sender, recipient, subject, status, submission_time, last_event_time, saved_to_inbox, r2_storage_status)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           ).bind(
-            `log-${docId}`,
+            `log-${deterministicDocId}`,
             originalMessageId,
             inboundResendEmailId,
             from,
             targetMailbox,
             subject,
-            'delivered',
-            Date.now(),
+            "received",
+            emailTimestamp,
             Date.now(),
             1,
-            storedAttachments.some(a => a.r2Key) ? 'stored' : 'none'
+            storedAttachments.some(a => a.r2Key) ? "stored" : "none"
           ).run();
-
-          console.log(`[INBOUND] Saved email to D1 for mailbox "${targetMailbox}" with docId="${docId}"`);
         } catch (insertErr: any) {
           console.error(`[INBOUND D1 INSERT ERROR] Failed for mailbox ${targetMailbox}:`, insertErr);
+          recordWorkerWebhookLog({
+            status: "error",
+            sender: from,
+            recipient: targetMailbox,
+            subject,
+            messageId: originalMessageId,
+            resendMessageId: inboundResendEmailId,
+            errorMessage: insertErr?.message || String(insertErr)
+          });
+          return { success: false, error: `D1 persistence failed: ${insertErr?.message || insertErr}` };
         }
       }
 
-      lastSavedId = docId;
+      inMemoryEdgeDb.emails[deterministicDocId] = emailRecord;
+      inMemoryEdgeDb.delivery_logs[`log-${deterministicDocId}`] = {
+        id: `log-${deterministicDocId}`,
+        messageId: originalMessageId,
+        resendMessageId: inboundResendEmailId,
+        sender: from,
+        recipient: targetMailbox,
+        subject,
+        status: "received",
+        submissionTime: emailTimestamp,
+        lastEventTime: Date.now(),
+        savedToInbox: true
+      };
+      recordWorkerWebhookLog({
+        status: "success",
+        sender: from,
+        recipient: targetMailbox,
+        subject,
+        messageId: originalMessageId,
+        resendMessageId: inboundResendEmailId,
+        details: `Saved to inbox ${targetMailbox}`
+      });
+
+      lastSavedId = deterministicDocId;
+      savedIds.push(deterministicDocId);
+      mailboxesMatched.push(targetMailbox);
     }
 
-    return { success: true, savedId: lastSavedId, isDuplicate };
+    return {
+      success: true,
+      savedId: lastSavedId,
+      savedIds,
+      mailboxesMatched,
+      isDuplicate
+    };
   } catch (err: any) {
     console.error("[INBOUND PROCESSING ERROR]", err);
-    return { success: false, error: err.message || "Failed to process inbound email" };
+    return { success: false, error: err?.message || "Failed to process inbound email" };
   }
 }
 
 export let lastInboundSyncTimestamp = 0;
 
-export async function syncInboundReceivingEmails(env: Env): Promise<{
+export async function syncInboundReceivingEmails(env: Env, maxPages = 5): Promise<{
   success: boolean;
   totalFetched: number;
   totalSaved: number;
@@ -1867,52 +2236,100 @@ export async function syncInboundReceivingEmails(env: Env): Promise<{
 
   for (const key of keys) {
     try {
-      const res = await fetch("https://api.resend.com/emails/receiving", {
-        headers: {
-          "Authorization": `Bearer ${key}`,
-          "User-Agent": "tonygists-mail-cloudflare"
+      let afterCursor: string | undefined = undefined;
+      let pageCount = 0;
+      const itemsToProcess: any[] = [];
+
+      do {
+        pageCount++;
+        const listUrl = new URL("https://api.resend.com/emails/receiving");
+        listUrl.searchParams.set("limit", "100");
+        if (afterCursor) listUrl.searchParams.set("after", afterCursor);
+
+        const res = await fetch(listUrl.toString(), {
+          headers: {
+            "Authorization": `Bearer ${key}`,
+            "User-Agent": "tonygists-mail-cloudflare"
+          }
+        });
+
+        if (!res.ok) {
+          const errText = await res.text();
+          errors.push(`Key ${key.substring(0, 7)}...: HTTP ${res.status} - ${errText}`);
+          break;
         }
-      });
 
-      if (!res.ok) {
-        const errText = await res.text();
-        errors.push(`Key ${key.substring(0, 7)}...: HTTP ${res.status} - ${errText}`);
-        continue;
-      }
+        const data: any = await res.json().catch(() => ({}));
+        const pageItems = Array.isArray(data.data) ? data.data : (Array.isArray(data) ? data : []);
+        itemsToProcess.push(...pageItems);
 
-      const data: any = await res.json().catch(() => ({}));
-      const emails = Array.isArray(data.data) ? data.data : (Array.isArray(data) ? data : []);
-      totalFetched += emails.length;
+        if (data?.has_more && pageItems.length > 0) {
+          afterCursor = pageItems[pageItems.length - 1].id;
+        } else {
+          afterCursor = undefined;
+        }
+      } while (afterCursor && pageCount < maxPages);
 
-      for (const item of emails) {
+      totalFetched += itemsToProcess.length;
+
+      for (const item of itemsToProcess) {
         try {
-          const resendId = item.id;
+          const resendId = String(item.id || "").trim();
+          const itemMsgId = String(item.message_id || "").trim();
           if (!resendId) continue;
 
-          // Fast deduplication check before making network calls to Resend
-          if (inMemoryEdgeDb.emails[resendId] || inMemoryEdgeDb.deleted_emails[resendId]) {
+          if (inMemoryEdgeDb.deleted_emails[resendId] || (itemMsgId && inMemoryEdgeDb.deleted_emails[itemMsgId])) {
             continue;
           }
-          const alreadyInMemory = Object.values(inMemoryEdgeDb.emails).some((e: any) => e.resendMessageId === resendId);
-          if (alreadyInMemory) {
-            continue;
-          }
-          if (env.DB) {
-            try {
-              const row = await env.DB.prepare(
-                "SELECT id FROM emails WHERE resend_message_id = ? OR id = ? LIMIT 1"
-              ).bind(resendId, resendId).first();
-              if (row) continue;
-              const tomb = await env.DB.prepare(
-                "SELECT id FROM deleted_emails WHERE resend_message_id = ? OR id = ? LIMIT 1"
-              ).bind(resendId, resendId).first();
-              if (tomb) continue;
-            } catch (e) {}
+
+          // Per-mailbox skip ONLY if all resolved targets on list item are already stored
+          const listRecipients = Array.from(new Set([
+            ...parseWorkerRecipientList(item.to),
+            ...parseWorkerRecipientList(item.cc),
+            ...parseWorkerRecipientList(item.bcc),
+            ...parseWorkerRecipientList(item.received_for)
+          ]));
+          if (listRecipients.length > 0) {
+            const resolvedTargets: Array<{ mailboxId: string; ownerId: string }> = [];
+            for (const r of listRecipients) {
+              const tList = await resolveWorkerMailboxTargets(r, env);
+              for (const t of tList) {
+                if (!resolvedTargets.some(x => x.mailboxId === t.mailboxId)) resolvedTargets.push(t);
+              }
+            }
+            if (resolvedTargets.length > 0) {
+              let allKnown = true;
+              for (const t of resolvedTargets) {
+                const memMatch = Object.values(inMemoryEdgeDb.emails).some(
+                  (e: any) =>
+                    (e.resendMessageId === resendId || (itemMsgId && e.messageId === itemMsgId)) &&
+                    String(e.mailboxId || e.ownerId || "").trim().toLowerCase() === t.mailboxId
+                );
+                if (memMatch) continue;
+                if (env.DB) {
+                  try {
+                    const row = await env.DB.prepare(
+                      "SELECT id FROM emails WHERE (resend_message_id = ? OR (message_id != '' AND message_id = ?)) AND LOWER(TRIM(mailbox_id)) = ? LIMIT 1"
+                    ).bind(resendId, itemMsgId, t.mailboxId).first();
+                    if (row) continue;
+                    const tomb = await env.DB.prepare(
+                      "SELECT id FROM deleted_emails WHERE (resend_message_id = ? OR (message_id != '' AND message_id = ?)) AND (LOWER(TRIM(mailbox_id)) = ? OR mailbox_id IS NULL OR TRIM(mailbox_id) = '') LIMIT 1"
+                    ).bind(resendId, itemMsgId, t.mailboxId).first();
+                    if (tomb) continue;
+                  } catch (e) {}
+                }
+                allKnown = false;
+                break;
+              }
+              if (allKnown) continue;
+            }
           }
 
           const result = await processInboundEmail({ id: resendId, ...item }, {}, env);
-          if (result.success && !result.isDuplicate) {
+          if (result.success && !result.isDuplicate && (result.savedIds?.length || 0) > 0) {
             totalSaved++;
+          } else if (!result.success && result.error) {
+            errors.push(`Email ${resendId}: ${result.error}`);
           }
         } catch (itemErr: any) {
           errors.push(`Email ${item.id}: ${itemErr.message}`);
@@ -3019,6 +3436,15 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         return jsonResponse({ success: false, error: "Forbidden: You do not have permission to access this mailbox" }, 403);
       }
 
+      if (folderName === "inbox" && Date.now() - lastInboundSyncTimestamp > 15000) {
+        const bgSync = syncInboundReceivingEmails(env, 1).catch(err => {
+          console.warn("[WORKER AUTO INBOUND SYNC WARN]:", err?.message || err);
+        });
+        if (ctx && typeof ctx.waitUntil === "function") {
+          ctx.waitUntil(bgSync);
+        }
+      }
+
       const isTrash = folderName === "trash";
       let matched: any[] = [];
 
@@ -3968,15 +4394,32 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   if (path === "/api/resend/webhook" || path === "/api/webhooks/resend" || path === "/api/mail/webhook") {
     try {
       const rawBody = await request.text();
-      const webhookSecret = env.RESEND_WEBHOOK_SECRET || env.INBOUND_WEBHOOK_SECRET;
+      const webhookSecrets = getWorkerWebhookSecrets(env);
+      const sharedSecret = cleanWorkerSecret(env.INBOUND_WEBHOOK_SECRET);
+      const providedShared = String(
+        url.searchParams.get("secret") ||
+        request.headers.get("x-inbound-secret") ||
+        request.headers.get("x-webhook-secret") ||
+        ""
+      ).trim();
+      const sharedMatches = Boolean(sharedSecret && providedShared && sharedSecret === providedShared);
+      const svixId = request.headers.get("svix-id");
 
-      // Svix Signature Verification
-      if (webhookSecret) {
-        const isValid = await verifySvixSignature(rawBody, request.headers, webhookSecret);
+      if (webhookSecrets.length > 0 && !sharedMatches) {
+        const isValid = await verifySvixSignature(rawBody, request.headers, webhookSecrets);
         if (!isValid) {
           console.warn("[RESEND WEBHOOK] Svix signature verification failed.");
+          recordWorkerWebhookLog({ status: "error", errorMessage: "Invalid Svix webhook signature" });
           return jsonResponse({ success: false, error: "Invalid webhook signature" }, 401);
         }
+      } else if (sharedSecret && webhookSecrets.length === 0 && !sharedMatches) {
+        recordWorkerWebhookLog({ status: "error", errorMessage: "Invalid or missing INBOUND_WEBHOOK_SECRET" });
+        return jsonResponse({ success: false, error: "Invalid webhook secret" }, 401);
+      }
+
+      if (svixId && completedWorkerSvixIds.has(svixId)) {
+        recordWorkerWebhookLog({ status: "duplicate", details: `Duplicate svix-id skipped: ${svixId}` });
+        return jsonResponse({ success: true, duplicate: true, svixId });
       }
 
       const event: any = JSON.parse(rawBody || "{}");
@@ -3992,10 +4435,13 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
           return jsonResponse({ success: false, error: result.error }, 500);
         }
 
+        rememberWorkerSvixId(svixId);
         return jsonResponse({
           success: true,
           received: true,
           savedId: result.savedId,
+          savedIds: result.savedIds,
+          mailboxesMatched: result.mailboxesMatched,
           isDuplicate: result.isDuplicate
         });
       }
@@ -4084,7 +4530,7 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
         verified: analysis.verified,
         apiKeyConfigured: Boolean(apiKey),
         keySource,
-        webhookSecretConfigured: Boolean(env.RESEND_WEBHOOK_SECRET || env.INBOUND_WEBHOOK_SECRET),
+        webhookSecretConfigured: getWorkerWebhookSecrets(env).length > 0 || Boolean(env.INBOUND_WEBHOOK_SECRET),
         records: analysis.records
       });
     } catch (err: any) {
@@ -4374,7 +4820,7 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
     const resendConfigured = keyTonyGistsMail || keyTonyGists || keyDefault;
     const resendDetails = `Resend configuration: @tonygistsmail.name.ng (${keyTonyGistsMail ? "Configured" : "Missing"}), @tonygists.name.ng (${keyTonyGists ? "Configured" : "Missing"}), Default Fallback (${keyDefault ? "Configured" : "Missing"}).`;
 
-    const hasWebhookSecret = Boolean(env.RESEND_WEBHOOK_SECRET || env.INBOUND_WEBHOOK_SECRET);
+    const hasWebhookSecret = getWorkerWebhookSecrets(env).length > 0 || Boolean(env.INBOUND_WEBHOOK_SECRET);
     const webhookUrl = `${env.APP_URL || "https://tonygistsmail.name.ng"}/api/webhooks/resend`;
     const webhookDetails = hasWebhookSecret
       ? `Resend Webhook active at ${webhookUrl} (also accepts /api/resend/webhook) with Svix signature verification enabled.`
@@ -4482,5 +4928,13 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
 export default {
   fetch(request: Request, env: Env, ctx: any): Promise<Response> {
     return handleRequest(request, env, ctx);
+  },
+  scheduled(_event: any, env: Env, ctx: any): void {
+    const syncJob = syncInboundReceivingEmails(env, 2).catch(err => {
+      console.error("[WORKER CRON SYNC ERROR]:", err);
+    });
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(syncJob);
+    }
   }
 };

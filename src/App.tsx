@@ -429,6 +429,36 @@ export default function App() {
     };
   }, [activeMailbox?.id, currentFolder, emailLimit]);
 
+  // --- Automatic Resend Receiving sync when viewing Inbox (on open/switch + every 45s) ---
+  useEffect(() => {
+    if (!currentUser || !activeMailbox?.id || currentFolder !== "inbox") return;
+    let cancelled = false;
+
+    const runAutoInboundSync = async () => {
+      try {
+        const authHeaders = getAuthHeaders();
+        const res = await fetch("/api/mail/sync-receiving", {
+          method: "POST",
+          headers: authHeaders,
+          credentials: "include"
+        });
+        if (!res.ok || cancelled) return;
+        const json = await res.json().catch(() => null);
+        if (!cancelled && Number(json?.result?.totalSaved || 0) > 0) {
+          await triggerManualRefresh();
+          await refreshInboxUnreadCount(activeMailbox.id);
+        }
+      } catch (e) {}
+    };
+
+    void runAutoInboundSync();
+    const intervalId = window.setInterval(runAutoInboundSync, 45000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [currentUser?.email, activeMailbox?.id, currentFolder]);
+
   // Sync recipient simulation address with currently active Mailbox to make it convenient
   useEffect(() => {
     if (activeMailbox) {

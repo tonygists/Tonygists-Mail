@@ -49,31 +49,21 @@ export async function autoRegisterResendWebhook(customAppUrl?: string): Promise<
     };
   }
 
-  const isEphemeralPreview = (u: string) => u.includes(".run.app") || u.includes("localhost") || u.includes("127.0.0.1");
-  const customDomainHost = (process.env.CUSTOM_DOMAIN || "").trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
-  const configuredAppUrl = (customAppUrl || (customDomainHost ? `https://${customDomainHost}` : "") || process.env.APP_URL || "").trim().replace(/\/+$/, "");
+  const appUrl = (
+    customAppUrl ||
+    (process.env.CUSTOM_DOMAIN ? `https://${process.env.CUSTOM_DOMAIN}` : "") ||
+    process.env.APP_URL ||
+    ""
+  ).replace(/\/+$/, "");
 
-  if (!configuredAppUrl) {
+  if (!appUrl) {
     return {
       success: false,
       message: "APP_URL or CUSTOM_DOMAIN is not defined. Cannot determine public webhook endpoint."
     };
   }
 
-  if (!customAppUrl && !customDomainHost && isEphemeralPreview(configuredAppUrl) && process.env.ALLOW_EPHEMERAL_WEBHOOK_URL !== "true") {
-    return {
-      success: true,
-      message: `Skipped automatic Resend webhook registration for ephemeral dev URL (${configuredAppUrl}). Production webhooks remain preserved.`
-    };
-  }
-
-  const appUrl = configuredAppUrl;
   const targetEndpoint = `${appUrl}/api/resend/webhook`;
-  const acceptedEndpoints = new Set([
-    `${appUrl}/api/resend/webhook`,
-    `${appUrl}/api/webhooks/resend`,
-    `${appUrl}/api/mail/webhook`
-  ]);
   const details: NonNullable<WebhookRegistrationResult["details"]> = [];
   let anySuccess = false;
   let primaryWebhookId: string | undefined;
@@ -95,7 +85,7 @@ export async function autoRegisterResendWebhook(customAppUrl?: string): Promise<
         const listData = await listRes.json();
         const existingWebhooks = listData.data || listData || [];
         const match = Array.isArray(existingWebhooks)
-          ? existingWebhooks.find((wh: any) => acceptedEndpoints.has(String(wh.endpoint || wh.url || "").replace(/\/+$/, "")))
+          ? existingWebhooks.find((wh: any) => wh.endpoint === targetEndpoint || wh.url === targetEndpoint)
           : null;
 
         if (match) {
@@ -113,8 +103,8 @@ export async function autoRegisterResendWebhook(customAppUrl?: string): Promise<
                   "User-Agent": "tonygists-mail-server"
                 },
                 body: JSON.stringify({
-                  endpoint: match.endpoint || match.url || targetEndpoint,
-                  events: Array.from(new Set([...currentEvents, ...REQUIRED_RESEND_WEBHOOK_EVENTS]))
+                  endpoint: targetEndpoint,
+                  events: REQUIRED_RESEND_WEBHOOK_EVENTS
                 })
               });
               updatedEvents = patchRes.ok;
@@ -132,7 +122,7 @@ export async function autoRegisterResendWebhook(customAppUrl?: string): Promise<
             updatedEvents,
             message: updatedEvents
               ? `Webhook ${match.id} updated with full event list`
-              : `Webhook ${match.id} already registered (${match.endpoint || match.url})`
+              : `Webhook ${match.id} already registered`
           });
           continue;
         }

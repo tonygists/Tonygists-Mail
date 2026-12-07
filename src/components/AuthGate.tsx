@@ -76,10 +76,11 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
     // Check if user has an existing active session on the server
     const checkActiveSession = async () => {
       try {
-        const headers = getAuthHeaders();
-        if (Object.keys(headers).length === 0) return;
+        const token = localStorage.getItem("tg_session_token");
+        const headers: Record<string, string> = {};
+        if (token) headers["Authorization"] = `Bearer ${token}`;
 
-        const res = await fetch("/api/auth/me", { headers, credentials: "include" });
+        const res = await fetch("/api/auth/me", { headers });
         if (res.ok) {
           const data = await safeParseJson(res);
           if (data.authenticated && data.user) {
@@ -666,9 +667,6 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
       });
 
       const resData = await safeParseJson(response);
-      if (resData?.token) {
-        localStorage.setItem("tg_session_token", resData.token);
-      }
 
       // Clear timers upon successful completion
       clearTimeout(timeoutId);

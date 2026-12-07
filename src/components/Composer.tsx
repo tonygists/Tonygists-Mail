@@ -37,9 +37,6 @@ interface ComposerProps {
     subject: string;
     body: string;
     attachments?: Email["attachments"];
-    inReplyTo?: string;
-    references?: string[];
-    threadId?: string;
   };
   onClose: () => void;
   onMailSent: () => void;
@@ -53,15 +50,15 @@ export default function Composer({
   onMailSent
 }: ComposerProps) {
   const [fromMailbox, setFromMailbox] = useState<string>(() => {
-    if (draftData?.from) {
+    if (draftData?.from && (draftData.from.endsWith("@tonygistsmail.name.ng") || draftData.from.endsWith("@tonygists.name.ng"))) {
       return draftData.from;
     }
-    if (activeMailbox?.id) {
+    if (activeMailbox?.id && (activeMailbox.id.endsWith("@tonygistsmail.name.ng") || activeMailbox.id.endsWith("@tonygists.name.ng"))) {
       return activeMailbox.id;
     }
     const hostedMb = mailboxes.find(m => m.id.endsWith("@tonygistsmail.name.ng") || m.id.endsWith("@tonygists.name.ng"));
     if (hostedMb) return hostedMb.id;
-    return mailboxes[0]?.id || "tonygiststv@tonygistsmail.name.ng";
+    return "tonygiststv@tonygistsmail.name.ng";
   });
   const [recipients, setRecipients] = useState<string[]>(() => {
     if (draftData?.to) {
@@ -115,8 +112,7 @@ export default function Composer({
   const [ziaTone, setZiaTone] = useState<"professional" | "casual" | "persuasive">("professional");
   const [ziaPrompt, setZiaPrompt] = useState("");
   const [showZiaPanel, setShowZiaPanel] = useState(false);
-  const [showColorPicker, setShowColorPicker] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<{ type: "success" | "error" | "info"; text: string } | null>(null);
+  const [statusMsg, setStatusMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   useEffect(() => {
     if (editorRef.current) {
@@ -427,7 +423,7 @@ export default function Composer({
 
       setStatusMsg({ type: "info", text: "Sending email..." });
 
-      const sendResult: any = await dbService.sendEmail(
+      await dbService.sendEmail(
         fromMailbox,
         fromName,
         finalToAddress,
@@ -437,22 +433,10 @@ export default function Composer({
         draftData?.id, // Clear draft if we had draft ID
         attachments,
         finalCcAddress,
-        finalBccAddress,
-        {
-          inReplyTo: draftData?.inReplyTo,
-          references: draftData?.references,
-          threadId: draftData?.threadId,
-          replyTo: fromMailbox
-        }
+        finalBccAddress
       );
-
-      const acceptedStatus = sendResult?.status;
-      setStatusMsg({
-        type: "success",
-        text: acceptedStatus === "delivered"
-          ? "Email delivered successfully."
-          : "Email submitted and accepted for delivery."
-      });
+      
+      setStatusMsg({ type: "success", text: "Email sent successfully." });
       setTimeout(() => {
         onMailSent();
         onClose();
@@ -512,13 +496,7 @@ export default function Composer({
         draftData?.id,
         attachments,
         finalCcAddress,
-        finalBccAddress,
-        {
-          inReplyTo: draftData?.inReplyTo,
-          references: draftData?.references,
-          threadId: draftData?.threadId,
-          replyTo: fromMailbox
-        }
+        finalBccAddress
       );
       setStatusMsg({ type: "success", text: "Draft successfully saved." });
       setTimeout(() => setStatusMsg(null), 2500);
@@ -657,9 +635,7 @@ export default function Composer({
             <div className={`p-2.5 rounded text-xs font-medium flex items-center gap-2 ${
               statusMsg.type === "success" 
                 ? "bg-emerald-50 text-emerald-800 border border-emerald-200" 
-                : statusMsg.type === "info"
-                  ? "bg-blue-50 text-blue-800 border border-blue-200"
-                  : "bg-red-50 text-red-700 border border-red-200"
+                : "bg-red-50 text-red-700 border border-red-200"
             }`}>
               <span>{statusMsg.text}</span>
             </div>
@@ -683,11 +659,8 @@ export default function Composer({
                 className="flex-1 bg-transparent text-xs text-gray-800 font-semibold outline-none cursor-pointer"
               >
                 {(() => {
-                  const availableMailboxes = mailboxes.length > 0
-                    ? mailboxes
-                    : (activeMailbox ? [activeMailbox] : []);
-
-                  if (availableMailboxes.length === 0) {
+                  const hosted = mailboxes.filter(m => m.id.endsWith("@tonygistsmail.name.ng") || m.id.endsWith("@tonygists.name.ng"));
+                  if (hosted.length === 0) {
                     return (
                       <>
                         <option value="tonygiststv@tonygistsmail.name.ng">
@@ -699,7 +672,7 @@ export default function Composer({
                       </>
                     );
                   }
-                  return availableMailboxes.map((mb) => (
+                  return hosted.map((mb) => (
                     <option key={mb.id} value={mb.id}>
                       {mb.name} &lt;{mb.id}&gt;
                     </option>
@@ -943,33 +916,17 @@ export default function Composer({
 
               <div className="w-px h-3.5 bg-gray-300 mx-1" />
 
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setShowColorPicker(!showColorPicker)}
-                  className="p-1 hover:bg-gray-200 rounded text-gray-600 flex items-center gap-0.5 transition-colors cursor-pointer"
-                  title="Text Color"
-                >
-                  <Palette className="w-3.5 h-3.5" />
-                </button>
-                {showColorPicker && (
-                  <div className="absolute left-0 top-7 bg-white border border-gray-200 shadow-lg rounded-md p-2 z-30 flex items-center gap-1.5">
-                    {["#1e1e2d", "#2563eb", "#059669", "#dc2626", "#d97706", "#7c3aed"].map((hex) => (
-                      <button
-                        key={hex}
-                        type="button"
-                        onClick={() => {
-                          execEditorCommand("foreColor", hex);
-                          setShowColorPicker(false);
-                        }}
-                        className="w-4 h-4 rounded-full border border-gray-300 cursor-pointer"
-                        style={{ backgroundColor: hex }}
-                        title={hex}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const color = prompt("Enter a hex color or name (e.g. #ff0000):", "#1e1e2d");
+                  if (color) execEditorCommand("foreColor", color);
+                }}
+                className="p-1 hover:bg-gray-200 rounded text-gray-600 flex items-center gap-0.5 transition-colors"
+                title="Text Color"
+              >
+                <Palette className="w-3.5 h-3.5" />
+              </button>
 
               <div className="w-px h-3.5 bg-gray-300 mx-1" />
 

@@ -702,7 +702,7 @@ async function persistEmailStateToD1(
       }
     }
 
-    if (updatedChanges === 0) {
+    if (updatedChanges === 0 && (emailObj.subject || emailObj.from || emailObj.mailboxId || emailObj.ownerId)) {
       const merged = { ...emailObj, ...patch, id: canonicalId, updatedAt: now };
       const bodyStr = String(merged.body || merged.html || merged.htmlBody || merged.text || "");
       const labelsStr = JSON.stringify(Array.isArray(merged.labels) ? merged.labels : []);
@@ -2338,16 +2338,67 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
   // --------------------------------------------------------------------------
 
   // Helper inside fetch handler to find email across D1 and edge memory
-  const resolveEdgeEmail = async (tid: string): Promise<{ existing: any | null; mailbox: string }> => {
-    let existing: any = inMemoryEdgeDb.emails[tid] || Object.values(inMemoryEdgeDb.emails).find(
-      (e: any) => e.id === tid || e.messageId === tid || e.resendMessageId === tid
-    ) || null;
+  const resolveEdgeEmail = async (tid: string, expectedMailbox?: string): Promise<{ existing: any | null; mailbox: string }> => {
+    const cleanTid = String(tid || "").trim();
+    const tidLower = cleanTid.toLowerCase();
+    const expectedMb = String(expectedMailbox || "").trim().toLowerCase();
+    const matchesMb = (rec: any): boolean => {
+      if (!rec) return false;
+      if (!expectedMb) return true;
+      const recMb = String(rec.mailboxId || rec.ownerId || "").trim().toLowerCase();
+      return recMb === expectedMb;
+    };
+
+    let existing: any = null;
+    if (inMemoryEdgeDb.emails[cleanTid] && matchesMb(inMemoryEdgeDb.emails[cleanTid])) {
+      existing = inMemoryEdgeDb.emails[cleanTid];
+    }
+    if (!existing) {
+      const memValues = Object.values(inMemoryEdgeDb.emails);
+      existing =
+        memValues.find((e: any) => e && matchesMb(e) && String(e.id || "").trim().toLowerCase() === tidLower) ||
+        memValues.find((e: any) =>
+          e &&
+          matchesMb(e) &&
+          (String(e.messageId || "").trim().toLowerCase() === tidLower ||
+            String(e.resendMessageId || "").trim().toLowerCase() === tidLower)
+        ) ||
+        null;
+    }
+
     if (!existing && env.DB) {
       try {
-        const row = await env.DB.prepare("SELECT * FROM emails WHERE id = ? OR message_id = ? OR resend_message_id = ? LIMIT 1")
-          .bind(tid, tid, tid)
-          .first();
-        if (row) existing = formatD1EmailRow(row);
+        if (expectedMb) {
+          const exactRow = await env.DB.prepare(
+            "SELECT * FROM emails WHERE id = ? AND (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) LIMIT 1"
+          )
+            .bind(cleanTid, expectedMb, expectedMb)
+            .first();
+          if (exactRow) {
+            existing = formatD1EmailRow(exactRow);
+          } else {
+            const aliasRow = await env.DB.prepare(
+              "SELECT * FROM emails WHERE ((message_id != '' AND message_id = ?) OR (resend_message_id != '' AND resend_message_id = ?)) AND (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) LIMIT 1"
+            )
+              .bind(cleanTid, cleanTid, expectedMb, expectedMb)
+              .first();
+            if (aliasRow) existing = formatD1EmailRow(aliasRow);
+          }
+        } else {
+          const exactRow = await env.DB.prepare("SELECT * FROM emails WHERE id = ? LIMIT 1")
+            .bind(cleanTid)
+            .first();
+          if (exactRow) {
+            existing = formatD1EmailRow(exactRow);
+          } else {
+            const row = await env.DB.prepare(
+              "SELECT * FROM emails WHERE (message_id != '' AND message_id = ?) OR (resend_message_id != '' AND resend_message_id = ?) LIMIT 1"
+            )
+              .bind(cleanTid, cleanTid)
+              .first();
+            if (row) existing = formatD1EmailRow(row);
+          }
+        }
       } catch (e) {}
     }
     const mailbox = existing ? String(existing.mailboxId || existing.ownerId || "").trim().toLowerCase() : "";
@@ -2363,8 +2414,20 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       }
 
       const body: any = await request.json().catch(() => ({}));
+      const requestedMailbox = String(
+        body.mailboxId ||
+          body.userEmail ||
+          url.searchParams.get("mailboxId") ||
+          url.searchParams.get("userEmail") ||
+          ""
+      )
+        .trim()
+        .toLowerCase();
+      if (requestedMailbox && !isUserAuthorizedForMailbox(user, requestedMailbox)) {
+        return jsonResponse({ success: false, error: "Forbidden: You do not have permission to access this mailbox" }, 403);
+      }
+
       const isRead = typeof body.read === "boolean" ? body.read : (body.isRead !== undefined ? Boolean(body.isRead) : true);
-      const readVal = isRead ? 1 : 0;
 
       const targetIds: string[] = Array.isArray(body.ids) && body.ids.length > 0
         ? body.ids.map((id: any) => String(id).trim()).filter(Boolean)
@@ -2379,17 +2442,25 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       const now = Date.now();
 
       for (const id of targetIds) {
-        const { existing, mailbox } = await resolveEdgeEmail(id);
+        const { existing, mailbox } = await resolveEdgeEmail(id, requestedMailbox || undefined);
         if (!existing) {
+          if (requestedMailbox) {
+            const other = await resolveEdgeEmail(id);
+            if (other.existing) {
+              failedIds.push({ id, reason: "Forbidden: Email belongs to another mailbox", status: 403 });
+              continue;
+            }
+          }
           failedIds.push({ id, reason: "Email not found", status: 404 });
           continue;
         }
-        if (!mailbox || !isUserAuthorizedForMailbox(user, mailbox)) {
+        if (!mailbox || !isUserAuthorizedForMailbox(user, mailbox) || (requestedMailbox && mailbox !== requestedMailbox)) {
           failedIds.push({ id, reason: "Forbidden: You do not own this email", status: 403 });
           continue;
         }
-        syncEdgeMemoryEmail(id, existing, { read: isRead, isRead, updatedAt: now });
-        await persistEmailStateToD1(env, existing, { read: isRead, updatedAt: now });
+        const writeTs = Math.max(now, Number(existing.updatedAt || existing.updated_at || 0) + 1);
+        syncEdgeMemoryEmail(id, existing, { read: isRead, isRead, updatedAt: writeTs });
+        await persistEmailStateToD1(env, existing, { read: isRead, updatedAt: writeTs });
         updatedIds.push(id);
       }
 
@@ -2895,11 +2966,14 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       if (updatesMap && typeof updatesMap === "object") {
         const mutNow = Date.now();
         for (const [id, up] of Object.entries(updatesMap)) {
-          const item = inMemoryEdgeDb.emails[id] || (await resolveEdgeEmail(id)).existing;
+          const reqMb = String((up as any)?.mailboxId || (up as any)?.ownerId || "").trim().toLowerCase() || undefined;
+          const resolved = await resolveEdgeEmail(id, reqMb);
+          const item = resolved.existing;
           if (item) {
             const mId = (item.mailboxId || item.ownerId || "").toLowerCase().trim();
             if (isUserAuthorizedForMailbox(user, mId)) {
-              const patch = { ...(up as any), updatedAt: (up as any)?.updatedAt || mutNow };
+              const writeTs = Math.max(mutNow, Number(item.updatedAt || item.updated_at || 0) + 1, Number((up as any)?.updatedAt || 0));
+              const patch = { ...(up as any), updatedAt: writeTs };
               syncEdgeMemoryEmail(id, item, patch);
               await persistEmailStateToD1(env, item, patch);
             }
@@ -3581,7 +3655,16 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
       }
 
       if (action === "updateDoc") {
-        const nextRecord = { ...(table[id] || { id }), ...data, id };
+        let baseRec: any = table[id] || null;
+        if (!baseRec && colName === "emails" && env.DB && d1Table) {
+          try {
+            const row = await env.DB.prepare(`SELECT * FROM ${d1Table} WHERE id = ? LIMIT 1`).bind(id).first();
+            if (row) baseRec = normalizeLocalDbRecord(colName, row);
+          } catch (e) {}
+        }
+        const prevTs = Number(baseRec?.updatedAt || baseRec?.updated_at || 0);
+        const nextTs = colName === "emails" ? Math.max(Date.now(), prevTs + 1, Number(data?.updatedAt || 0)) : data?.updatedAt;
+        const nextRecord = { ...(baseRec || { id }), ...data, ...(nextTs ? { updatedAt: nextTs } : {}), id };
         table[id] = nextRecord;
         await persistLocalDbRecordToD1(env, colName, id, nextRecord);
         return jsonResponse({ success: true });
@@ -3608,7 +3691,16 @@ export async function handleRequest(request: Request, env: Env, ctx?: any): Prom
               opTable[op.id] = nextRec;
               await persistLocalDbRecordToD1(env, op.colName, op.id, nextRec);
             } else if (op.action === "updateDoc") {
-              const nextRec = { ...(opTable[op.id] || { id: op.id }), ...op.data, id: op.id };
+              let baseRec: any = opTable[op.id] || null;
+              if (!baseRec && op.colName === "emails" && env.DB && opD1Table) {
+                try {
+                  const row = await env.DB.prepare(`SELECT * FROM ${opD1Table} WHERE id = ? LIMIT 1`).bind(op.id).first();
+                  if (row) baseRec = normalizeLocalDbRecord(op.colName, row);
+                } catch (e) {}
+              }
+              const prevTs = Number(baseRec?.updatedAt || baseRec?.updated_at || 0);
+              const nextTs = op.colName === "emails" ? Math.max(Date.now(), prevTs + 1, Number(op.data?.updatedAt || 0)) : op.data?.updatedAt;
+              const nextRec = { ...(baseRec || { id: op.id }), ...op.data, ...(nextTs ? { updatedAt: nextTs } : {}), id: op.id };
               opTable[op.id] = nextRec;
               await persistLocalDbRecordToD1(env, op.colName, op.id, nextRec);
             } else if (op.action === "deleteDoc") {

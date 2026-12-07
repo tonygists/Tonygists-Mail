@@ -500,23 +500,30 @@ app.post("/api/local-db", async (req, res) => {
     
     if (action === "updateDoc") {
       const patchNow = Date.now();
-      const effectiveData = colName === "emails" ? { ...data, updatedAt: data?.updatedAt || patchNow } : data;
-      let success = executeUpdateDoc(colName, id, effectiveData);
+      let existingEmailRec: any = null;
+      if (colName === "emails") {
+        existingEmailRec = executeGetDoc("emails", id)?.data() || getEmailById(id) || null;
+      }
+      const prevTs = Number(existingEmailRec?.updatedAt || 0);
+      const nextTs = Math.max(patchNow, prevTs + 1, Number(data?.updatedAt || 0));
+      const scopeMb = String(data?.mailboxId || data?.ownerId || existingEmailRec?.mailboxId || existingEmailRec?.ownerId || "").trim().toLowerCase();
+      const effectiveData = colName === "emails" ? { ...data, updatedAt: nextTs } : data;
+      let success = executeUpdateDoc(colName, id, effectiveData, scopeMb || undefined);
       if (colName === "emails") {
         try {
           const sqlPatch = { ...effectiveData };
           if (sqlPatch.read !== undefined) sqlPatch.read = sqlPatch.read ? 1 : 0;
           if (sqlPatch.starred !== undefined) sqlPatch.starred = sqlPatch.starred ? 1 : 0;
           if (sqlPatch.flagged !== undefined) sqlPatch.flagged = sqlPatch.flagged ? 1 : 0;
-          updateEmail(id, sqlPatch);
+          updateEmail(id, sqlPatch, scopeMb || undefined);
           if (effectiveData && effectiveData.folder) {
-            updateEmailFolder(id, effectiveData.folder, effectiveData.deleted || effectiveData.folder === "trash", effectiveData.trashedAt);
+            updateEmailFolder(id, effectiveData.folder, effectiveData.deleted || effectiveData.folder === "trash", effectiveData.trashedAt, undefined, scopeMb || undefined);
           }
-          if (!getEmailById(id)) {
+          if (!getEmailById(id, scopeMb || undefined)) {
             const docSnap = executeGetDoc("emails", id)?.data();
             if (docSnap) saveEmail(docSnap);
           } else if (!success) {
-            const sqlDoc = getEmailById(id);
+            const sqlDoc = getEmailById(id, scopeMb || undefined);
             if (sqlDoc) {
               executeSetDoc("emails", sqlDoc.id || id, sqlDoc, { merge: true });
               success = true;
@@ -524,9 +531,15 @@ app.post("/api/local-db", async (req, res) => {
           }
           const lowerId = String(id).toLowerCase();
           const updateMem = (item: any) => {
-            if ((item.id && String(item.id).toLowerCase() === lowerId) ||
-                (item.messageId && String(item.messageId).toLowerCase() === lowerId) ||
-                (item.resendMessageId && String(item.resendMessageId).toLowerCase() === lowerId)) {
+            if (!item) return;
+            const itemMb = String(item.mailboxId || item.ownerId || "").trim().toLowerCase();
+            if (scopeMb && itemMb && itemMb !== scopeMb) return;
+            const isExactId = item.id && String(item.id).toLowerCase() === lowerId;
+            const isScopedAlias = Boolean(scopeMb) && (
+              (item.messageId && String(item.messageId).toLowerCase() === lowerId) ||
+              (item.resendMessageId && String(item.resendMessageId).toLowerCase() === lowerId)
+            );
+            if (isExactId || isScopedAlias) {
               Object.assign(item, effectiveData);
             }
           };
@@ -594,19 +607,55 @@ app.post("/api/local-db", async (req, res) => {
               try { saveMailbox({ id: op.id, ...op.data }); } catch (e) {}
             }
           } else if (op.action === "updateDoc") {
-            executeUpdateDoc(op.colName, op.id, op.data);
             if (op.colName === "emails") {
+              const patchNow = Date.now();
+              const existingEmailRec = executeGetDoc("emails", op.id)?.data() || getEmailById(op.id) || null;
+              const prevTs = Number(existingEmailRec?.updatedAt || 0);
+              const nextTs = Math.max(patchNow, prevTs + 1, Number(op.data?.updatedAt || 0));
+              const scopeMb = String(op.data?.mailboxId || op.data?.ownerId || existingEmailRec?.mailboxId || existingEmailRec?.ownerId || "").trim().toLowerCase();
+              const effectiveData = { ...(op.data || {}), updatedAt: nextTs };
+              const jsonUpdated = executeUpdateDoc(op.colName, op.id, effectiveData, scopeMb || undefined);
               try {
-                updateEmail(op.id, op.data);
-                if (op.data && op.data.folder) {
-                  updateEmailFolder(op.id, op.data.folder, op.data.deleted || op.data.folder === "trash", op.data.trashedAt);
+                const sqlPatch = { ...effectiveData };
+                if (sqlPatch.read !== undefined) sqlPatch.read = sqlPatch.read ? 1 : 0;
+                if (sqlPatch.starred !== undefined) sqlPatch.starred = sqlPatch.starred ? 1 : 0;
+                if (sqlPatch.flagged !== undefined) sqlPatch.flagged = sqlPatch.flagged ? 1 : 0;
+                updateEmail(op.id, sqlPatch, scopeMb || undefined);
+                if (effectiveData.folder) {
+                  updateEmailFolder(op.id, effectiveData.folder, effectiveData.deleted || effectiveData.folder === "trash", effectiveData.trashedAt, undefined, scopeMb || undefined);
                 }
+                if (!getEmailById(op.id, scopeMb || undefined)) {
+                  const docSnap = executeGetDoc("emails", op.id)?.data();
+                  if (docSnap) saveEmail(docSnap);
+                } else if (!jsonUpdated) {
+                  const sqlDoc = getEmailById(op.id, scopeMb || undefined);
+                  if (sqlDoc) executeSetDoc("emails", sqlDoc.id || op.id, sqlDoc, { merge: true });
+                }
+                const lowerId = String(op.id || "").toLowerCase();
+                const updateMem = (item: any) => {
+                  if (!item) return;
+                  const itemMb = String(item.mailboxId || item.ownerId || "").trim().toLowerCase();
+                  if (scopeMb && itemMb && itemMb !== scopeMb) return;
+                  const isExactId = item.id && String(item.id).toLowerCase() === lowerId;
+                  const isScopedAlias = Boolean(scopeMb) && (
+                    (item.messageId && String(item.messageId).toLowerCase() === lowerId) ||
+                    (item.resendMessageId && String(item.resendMessageId).toLowerCase() === lowerId)
+                  );
+                  if (isExactId || isScopedAlias) {
+                    Object.assign(item, effectiveData);
+                  }
+                };
+                inboundQueue.forEach(updateMem);
+                persistentEmailsStore.forEach(updateMem);
               } catch (e) {}
-            } else if (op.colName === "mailboxes") {
-              try {
-                const updated = executeGetDoc("mailboxes", op.id)?.data();
-                if (updated) saveMailbox(updated);
-              } catch (e) {}
+            } else {
+              executeUpdateDoc(op.colName, op.id, op.data);
+              if (op.colName === "mailboxes") {
+                try {
+                  const updated = executeGetDoc("mailboxes", op.id)?.data();
+                  if (updated) saveMailbox(updated);
+                } catch (e) {}
+              }
             }
           } else if (op.action === "deleteDoc") {
             if (op.colName === "emails") {
@@ -5434,19 +5483,33 @@ export function isUserAuthorizedForMailbox(user: any, targetMailbox: string): bo
 }
 
 // Helper to resolve an email across JSON DB, SQLite DB, and Memory queues
-function findEmailRecordAcrossStores(targetId: string): {
+function findEmailRecordAcrossStores(targetId: string, expectedMailboxId?: string): {
   docId: string;
   record: any | null;
   mailboxId: string;
 } {
   const needle = String(targetId || "").trim();
   const needleLower = needle.toLowerCase();
-  let record: any = executeGetDoc("emails", needle)?.data() || null;
-  let docId = record ? needle : needle;
+  const expectedMb = String(expectedMailboxId || "").trim().toLowerCase();
+  const matchesExpectedMb = (rec: any): boolean => {
+    if (!rec) return false;
+    if (!expectedMb) return true;
+    const recMb = String(rec.mailboxId || rec.ownerId || "").trim().toLowerCase();
+    return recMb === expectedMb;
+  };
+
+  let record: any = null;
+  let docId = needle;
+
+  const directJson = executeGetDoc("emails", needle)?.data() || null;
+  if (directJson && matchesExpectedMb(directJson)) {
+    record = directJson;
+    docId = directJson.id || needle;
+  }
 
   if (!record) {
-    const sqlRec = getEmailById(needle);
-    if (sqlRec) {
+    const sqlRec = getEmailById(needle, expectedMb || undefined);
+    if (sqlRec && matchesExpectedMb(sqlRec)) {
       record = sqlRec;
       docId = sqlRec.id || needle;
     }
@@ -5454,12 +5517,13 @@ function findEmailRecordAcrossStores(targetId: string): {
 
   if (!record) {
     const allDocs = executeGetDocs("emails", []);
-    const matchedDoc = allDocs.find((d: any) => {
-      const dt = d;
+    // Prioritize exact id match first, then alias match, strictly within expectedMailboxId if supplied
+    const exactDoc = allDocs.find((d: any) => d && matchesExpectedMb(d) && String(d.id || "").toLowerCase() === needleLower);
+    const matchedDoc = exactDoc || allDocs.find((d: any) => {
+      if (!d || !matchesExpectedMb(d)) return false;
       return (
-        String(d.id || "").toLowerCase() === needleLower ||
-        String(dt.messageId || dt.message_id || "").toLowerCase() === needleLower ||
-        String(dt.resendMessageId || dt.resend_message_id || "").toLowerCase() === needleLower
+        String(d.messageId || d.message_id || "").toLowerCase() === needleLower ||
+        String(d.resendMessageId || d.resend_message_id || "").toLowerCase() === needleLower
       );
     });
     if (matchedDoc) {
@@ -5469,10 +5533,13 @@ function findEmailRecordAcrossStores(targetId: string): {
   }
 
   if (!record) {
-    const memMatch = [...inboundQueue, ...persistentEmailsStore].find((item: any) =>
-      String(item?.id || "").toLowerCase() === needleLower ||
-      String(item?.messageId || "").toLowerCase() === needleLower ||
-      String(item?.resendMessageId || "").toLowerCase() === needleLower
+    const memPool = [...inboundQueue, ...persistentEmailsStore];
+    const exactMem = memPool.find((item: any) => item && matchesExpectedMb(item) && String(item.id || "").toLowerCase() === needleLower);
+    const memMatch = exactMem || memPool.find((item: any) =>
+      item && matchesExpectedMb(item) && (
+        String(item.messageId || "").toLowerCase() === needleLower ||
+        String(item.resendMessageId || "").toLowerCase() === needleLower
+      )
     );
     if (memMatch) {
       record = memMatch;
@@ -6557,7 +6624,16 @@ app.all(["/api/mail/read", "/api/mail/read/", "/api/mail/mark-read", "/api/mail/
     if (!user || !userEmail) {
       return res.status(401).json({ success: false, error: "UNAUTHORIZED", message: "Authentication required" });
     }
-    const { id, ids, emailId, emailIds, read, isRead } = (req.body || {});
+    const { id, ids, emailId, emailIds, read, isRead, mailboxId: bodyMailboxId, userEmail: bodyUserEmail } = (req.body || {});
+    const requestedMailbox = String(bodyMailboxId || bodyUserEmail || req.query.mailboxId || req.query.userEmail || "").trim().toLowerCase();
+    if (requestedMailbox && !isUserAuthorizedForMailbox(user, requestedMailbox)) {
+      return res.status(403).json({
+        success: false,
+        error: "FORBIDDEN",
+        message: "Forbidden: You do not have permission to access this mailbox"
+      });
+    }
+
     const targetIds: string[] = [];
     if (Array.isArray(ids)) targetIds.push(...ids.map(String).filter(Boolean));
     if (Array.isArray(emailIds)) targetIds.push(...emailIds.map(String).filter(Boolean));
@@ -6575,30 +6651,43 @@ app.all(["/api/mail/read", "/api/mail/read/", "/api/mail/mark-read", "/api/mail/
     const failedIds: Array<{ id: string; reason: string; status: number }> = [];
 
     for (const tid of targetIds) {
-      const { docId, record, mailboxId } = findEmailRecordAcrossStores(tid);
+      const { docId, record, mailboxId } = findEmailRecordAcrossStores(tid, requestedMailbox || undefined);
       if (!record) {
+        if (requestedMailbox) {
+          const otherMatch = findEmailRecordAcrossStores(tid);
+          if (otherMatch.record) {
+            failedIds.push({ id: tid, reason: "Forbidden: Email belongs to another mailbox", status: 403 });
+            continue;
+          }
+        }
         failedIds.push({ id: tid, reason: "Email not found", status: 404 });
         continue;
       }
-      if (!mailboxId || !isUserAuthorizedForMailbox(user, mailboxId)) {
+      if (!mailboxId || !isUserAuthorizedForMailbox(user, mailboxId) || (requestedMailbox && mailboxId !== requestedMailbox)) {
         failedIds.push({ id: tid, reason: "Forbidden: You do not have permission to modify this email", status: 403 });
         continue;
       }
 
-      const jsonUpdated = executeUpdateDoc("emails", docId, { read: isReadBool, isRead: isReadBool, updatedAt: now });
+      const sqlExisting = getEmailById(docId, mailboxId);
+      const writeTs = Math.max(now, Number(record.updatedAt || 0) + 1, Number(sqlExisting?.updatedAt || 0) + 1);
+
+      const jsonUpdated = executeUpdateDoc("emails", docId, { read: isReadBool, isRead: isReadBool, updatedAt: writeTs }, mailboxId);
       if (!jsonUpdated) {
-        executeSetDoc("emails", docId, { ...record, id: docId, read: isReadBool, isRead: isReadBool, updatedAt: now }, { merge: true });
+        executeSetDoc("emails", docId, { ...record, id: docId, read: isReadBool, isRead: isReadBool, updatedAt: writeTs }, { merge: true });
       }
-      updateEmail(docId, { read: readVal, isRead: isReadBool, updatedAt: now });
-      if (!getEmailById(docId)) {
+      updateEmail(docId, { read: readVal, isRead: isReadBool, updatedAt: writeTs }, mailboxId);
+      if (!getEmailById(docId, mailboxId)) {
         try {
-          saveEmail({ ...record, id: docId, read: isReadBool, isRead: isReadBool, updatedAt: now });
+          saveEmail({ ...record, id: docId, read: isReadBool, isRead: isReadBool, updatedAt: writeTs });
         } catch (e) {}
       }
 
       const tidLower = tid.toLowerCase();
       const docLower = docId.toLowerCase();
       const updateMem = (item: any) => {
+        if (!item) return;
+        const itemMb = String(item.mailboxId || item.ownerId || "").trim().toLowerCase();
+        if (itemMb && itemMb !== mailboxId) return;
         if (
           (item.id && (String(item.id).toLowerCase() === tidLower || String(item.id).toLowerCase() === docLower)) ||
           (item.messageId && String(item.messageId).toLowerCase() === tidLower) ||
@@ -6606,7 +6695,7 @@ app.all(["/api/mail/read", "/api/mail/read/", "/api/mail/mark-read", "/api/mail/
         ) {
           item.read = isReadBool;
           item.isRead = isReadBool;
-          item.updatedAt = now;
+          item.updatedAt = writeTs;
         }
       };
       inboundQueue.forEach(updateMem);
@@ -7421,23 +7510,37 @@ app.post(["/api/mail/mutate", "/api/mail/mutate/"], async (req, res) => {
     }
 
     if (updatesMap && typeof updatesMap === "object") {
+      const mutNow = Date.now();
       Object.entries(updatesMap).forEach(([id, updates]: [string, any]) => {
-        const { docId, record, mailboxId } = findEmailRecordAcrossStores(id);
+        const reqMb = String(updates?.mailboxId || updates?.ownerId || "").trim().toLowerCase() || undefined;
+        const { docId, record, mailboxId } = findEmailRecordAcrossStores(id, reqMb);
         if (!record || !mailboxId || !isUserAuthorizedForMailbox(user, mailboxId)) {
           return;
         }
+        const writeTs = Math.max(mutNow, Number(record.updatedAt || 0) + 1, Number(updates?.updatedAt || 0));
+        const effectiveUpdates = { ...(updates || {}), updatedAt: writeTs };
         const lowerId = docId.toLowerCase();
         inboundQueue.forEach(item => {
-          if (item.id && String(item.id).toLowerCase() === lowerId) Object.assign(item, updates);
+          const itemMb = String(item?.mailboxId || item?.ownerId || "").trim().toLowerCase();
+          if (item && item.id && String(item.id).toLowerCase() === lowerId && (!itemMb || itemMb === mailboxId)) {
+            Object.assign(item, effectiveUpdates);
+          }
         });
         persistentEmailsStore.forEach(item => {
-          if (item.id && String(item.id).toLowerCase() === lowerId) Object.assign(item, updates);
+          const itemMb = String(item?.mailboxId || item?.ownerId || "").trim().toLowerCase();
+          if (item && item.id && String(item.id).toLowerCase() === lowerId && (!itemMb || itemMb === mailboxId)) {
+            Object.assign(item, effectiveUpdates);
+          }
         });
-        executeUpdateDoc("emails", docId, updates);
+        executeUpdateDoc("emails", docId, effectiveUpdates, mailboxId);
         try {
-          updateEmail(docId, updates);
-          if (updates && updates.folder) {
-            updateEmailFolder(docId, updates.folder, updates.deleted || updates.folder === "trash", updates.trashedAt);
+          const sqlUpdates = { ...effectiveUpdates };
+          if (sqlUpdates.read !== undefined) sqlUpdates.read = sqlUpdates.read ? 1 : 0;
+          if (sqlUpdates.starred !== undefined) sqlUpdates.starred = sqlUpdates.starred ? 1 : 0;
+          if (sqlUpdates.flagged !== undefined) sqlUpdates.flagged = sqlUpdates.flagged ? 1 : 0;
+          updateEmail(docId, sqlUpdates, mailboxId);
+          if (effectiveUpdates && effectiveUpdates.folder) {
+            updateEmailFolder(docId, effectiveUpdates.folder, effectiveUpdates.deleted || effectiveUpdates.folder === "trash", effectiveUpdates.trashedAt, undefined, mailboxId);
           }
         } catch (e) {}
       });

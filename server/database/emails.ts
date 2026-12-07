@@ -185,10 +185,27 @@ export function saveEmail(email: any): any {
   return getEmailById(id);
 }
 
-export function getEmailById(id: string) {
+export function getEmailById(id: string, mailboxId?: string) {
   const cleanId = String(id || "").trim();
   if (!cleanId) return null;
-  const row = sqlite.prepare("SELECT * FROM emails WHERE id = ? OR (message_id != '' AND message_id = ?) OR (resend_message_id != '' AND resend_message_id = ?) LIMIT 1").get(cleanId, cleanId, cleanId) as unknown as DbEmail | undefined;
+  const cleanMb = String(mailboxId || "").trim().toLowerCase();
+
+  if (cleanMb) {
+    const exactRow = sqlite.prepare(
+      "SELECT * FROM emails WHERE id = ? AND (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) LIMIT 1"
+    ).get(cleanId, cleanMb, cleanMb) as unknown as DbEmail | undefined;
+    if (exactRow) return formatEmail(exactRow);
+
+    const scopedFallback = sqlite.prepare(
+      "SELECT * FROM emails WHERE ((message_id != '' AND message_id = ?) OR (resend_message_id != '' AND resend_message_id = ?)) AND (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) LIMIT 1"
+    ).get(cleanId, cleanId, cleanMb, cleanMb) as unknown as DbEmail | undefined;
+    return formatEmail(scopedFallback);
+  }
+
+  const exactRow = sqlite.prepare("SELECT * FROM emails WHERE id = ? LIMIT 1").get(cleanId) as unknown as DbEmail | undefined;
+  if (exactRow) return formatEmail(exactRow);
+
+  const row = sqlite.prepare("SELECT * FROM emails WHERE (message_id != '' AND message_id = ?) OR (resend_message_id != '' AND resend_message_id = ?) LIMIT 1").get(cleanId, cleanId) as unknown as DbEmail | undefined;
   return formatEmail(row);
 }
 
@@ -261,31 +278,60 @@ export function updateEmailFolder(
   folder: string,
   isDeleted: boolean = false,
   trashedAt?: number | null,
-  previousFolder?: string | null
+  previousFolder?: string | null,
+  mailboxId?: string
 ) {
+  const cleanId = String(id || "").trim();
+  const cleanMb = String(mailboxId || "").trim().toLowerCase();
   const cleanFolder = folder.trim().toLowerCase();
   const delVal = isDeleted || cleanFolder === "trash" ? 1 : 0;
   const trashTime = delVal === 1 ? (trashedAt || Date.now()) : null;
   const now = Date.now();
 
+  const mbClause = cleanMb
+    ? " AND (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?))"
+    : "";
+  const mbParams = cleanMb ? [cleanMb, cleanMb] : [];
+
+  let changes = 0;
   if (previousFolder !== undefined) {
-    sqlite.prepare(`
+    const info = sqlite.prepare(`
       UPDATE emails 
       SET folder = ?, previous_folder = ?, deleted = ?, trashed_at = ?, updated_at = ?
-      WHERE id = ? OR message_id = ? OR resend_message_id = ?
-    `).run(cleanFolder, previousFolder, delVal, trashTime, now, id, id, id);
+      WHERE id = ?${mbClause}
+    `).run(cleanFolder, previousFolder, delVal, trashTime, now, cleanId, ...mbParams);
+    changes = Number(info.changes || 0);
+    if (changes === 0 && cleanId) {
+      sqlite.prepare(`
+        UPDATE emails 
+        SET folder = ?, previous_folder = ?, deleted = ?, trashed_at = ?, updated_at = ?
+        WHERE ((message_id != '' AND message_id = ?) OR (resend_message_id != '' AND resend_message_id = ?))${mbClause}
+      `).run(cleanFolder, previousFolder, delVal, trashTime, now, cleanId, cleanId, ...mbParams);
+    }
   } else {
-    sqlite.prepare(`
+    const info = sqlite.prepare(`
       UPDATE emails 
       SET folder = ?, deleted = ?, trashed_at = ?, updated_at = ?
-      WHERE id = ? OR message_id = ? OR resend_message_id = ?
-    `).run(cleanFolder, delVal, trashTime, now, id, id, id);
+      WHERE id = ?${mbClause}
+    `).run(cleanFolder, delVal, trashTime, now, cleanId, ...mbParams);
+    changes = Number(info.changes || 0);
+    if (changes === 0 && cleanId) {
+      sqlite.prepare(`
+        UPDATE emails 
+        SET folder = ?, deleted = ?, trashed_at = ?, updated_at = ?
+        WHERE ((message_id != '' AND message_id = ?) OR (resend_message_id != '' AND resend_message_id = ?))${mbClause}
+      `).run(cleanFolder, delVal, trashTime, now, cleanId, cleanId, ...mbParams);
+    }
   }
 
-  return getEmailById(id);
+  return getEmailById(cleanId, cleanMb || undefined);
 }
 
-export function updateEmail(id: string, updates: any) {
+export function updateEmail(id: string, updates: any, mailboxId?: string) {
+  const cleanId = String(id || "").trim();
+  if (!cleanId) return null;
+  const cleanMb = String(mailboxId || updates?.mailboxId || updates?.ownerId || "").trim().toLowerCase();
+
   const fields: string[] = [];
   const values: any[] = [];
 
@@ -313,33 +359,43 @@ export function updateEmail(id: string, updates: any) {
     sentVia: "sent_via"
   };
 
-  for (const [k, v] of Object.entries(updates)) {
+  for (const [k, v] of Object.entries(updates || {})) {
     const col = map[k];
     if (col && v !== undefined) {
       fields.push(`${col} = ?`);
       if (col === "read" || col === "starred" || col === "flagged" || col === "deleted") {
-        values.push(v ? 1 : 0);
+        const isTrue = v === true || v === 1 || v === "1" || v === "true";
+        values.push(isTrue ? 1 : 0);
       } else {
         values.push(v);
       }
     }
   }
 
-  if (updates.labels !== undefined) {
+  if (updates?.labels !== undefined) {
     fields.push("labels = ?");
     values.push(JSON.stringify(updates.labels));
   }
 
-  if (fields.length === 0) return getEmailById(id);
+  if (fields.length === 0) return getEmailById(cleanId, cleanMb || undefined);
 
   if (!fields.some(f => f.startsWith("updated_at"))) {
     fields.push("updated_at = ?");
     values.push(Date.now());
   }
 
-  values.push(id, id, id);
-  sqlite.prepare(`UPDATE emails SET ${fields.join(", ")} WHERE id = ? OR (message_id != '' AND message_id = ?) OR (resend_message_id != '' AND resend_message_id = ?)`).run(...values);
-  return getEmailById(id);
+  const mbClause = cleanMb
+    ? " AND (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?))"
+    : "";
+  const mbParams = cleanMb ? [cleanMb, cleanMb] : [];
+
+  const exactInfo = sqlite.prepare(`UPDATE emails SET ${fields.join(", ")} WHERE id = ?${mbClause}`).run(...values, cleanId, ...mbParams);
+  if ((exactInfo.changes || 0) === 0) {
+    sqlite.prepare(
+      `UPDATE emails SET ${fields.join(", ")} WHERE ((message_id != '' AND message_id = ?) OR (resend_message_id != '' AND resend_message_id = ?))${mbClause}`
+    ).run(...values, cleanId, cleanId, ...mbParams);
+  }
+  return getEmailById(cleanId, cleanMb || undefined);
 }
 
 export function updateEmailDeliveryStatusByMsgId(msgId: string, updates: {

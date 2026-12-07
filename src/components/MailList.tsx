@@ -126,7 +126,8 @@ export default function MailList({
       .filter((email) => {
         if (!email) return false;
         // 1. Sorter/Filter type
-        if (filterType === "unread" && email.read) return false;
+        const isReadStatus = Boolean(email.read ?? (email as any).isRead);
+        if (filterType === "unread" && isReadStatus) return false;
         if (filterType === "starred" && !email.starred) return false;
         if (filterType === "flagged" && !email.flagged) return false;
 
@@ -720,6 +721,7 @@ export default function MailList({
           filteredEmails.map((email) => {
             const isSelected = selectedEmailId === email.id;
             const isChecked = selectedIds.includes(email.id);
+            const isEmailRead = Boolean(email.read ?? (email as any).isRead);
 
             return (
               <div
@@ -729,7 +731,7 @@ export default function MailList({
                   isSelected 
                     ? "bg-blue-50/50 border-l-blue-500 border-b border-gray-100" 
                     : "border-l-transparent hover:bg-gray-50 border-b border-gray-100"
-                } ${!email.read ? "bg-blue-50/15" : "bg-white"}`}
+                } ${!isEmailRead ? "bg-blue-50/15" : "bg-white"}`}
               >
                 
                 {/* Meta details & Checkbox */}
@@ -746,7 +748,7 @@ export default function MailList({
                       )}
                     </button>
 
-                    <span className={`text-xs truncate ${!email.read ? "font-bold text-gray-900" : "font-medium text-gray-700"}`}>
+                    <span className={`text-xs truncate ${!isEmailRead ? "font-bold text-gray-900" : "font-medium text-gray-700"}`}>
                       {email.fromName || email.from}
                     </span>
                   </div>
@@ -757,7 +759,7 @@ export default function MailList({
                 </div>
 
                 {/* Email Subject line */}
-                <h4 className={`text-xs truncate ${!email.read ? "font-semibold text-blue-700" : "text-gray-800"}`}>
+                <h4 className={`text-xs truncate ${!isEmailRead ? "font-semibold text-blue-700" : "text-gray-800"}`}>
                   {email.subject}
                 </h4>
 
@@ -808,12 +810,12 @@ export default function MailList({
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        onUpdateReadStatus(email.id, !email.read);
+                        onUpdateReadStatus(email.id, !isEmailRead);
                       }}
                       className="p-1 hover:bg-gray-100 rounded text-gray-400 hover:text-gray-700 cursor-pointer"
-                      title={email.read ? "Mark Unread" : "Mark Read"}
+                      title={isEmailRead ? "Mark Unread" : "Mark Read"}
                     >
-                      {email.read ? <Mail className="w-3.5 h-3.5" /> : <MailOpen className="w-3.5 h-3.5" />}
+                      {isEmailRead ? <Mail className="w-3.5 h-3.5" /> : <MailOpen className="w-3.5 h-3.5" />}
                     </button>
                     {email.folder !== "archive" && email.folder !== "trash" && !(email as any).deleted && (
                       <button

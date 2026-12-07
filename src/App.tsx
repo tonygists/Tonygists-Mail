@@ -470,16 +470,16 @@ export default function App() {
 
   // --- Database Update Proxies for Mail list & detail operations ---
   const handleUpdateReadStatus = async (id: string, read: boolean, silent = false) => {
-    const prevSelectedRead = selectedEmail && selectedEmail.id === id ? Boolean(selectedEmail.read) : undefined;
+    const prevSelectedRead = selectedEmail && selectedEmail.id === id ? Boolean(selectedEmail.read ?? (selectedEmail as any).isRead) : undefined;
     if (selectedEmail && selectedEmail.id === id) {
       setSelectedEmail(prev => (prev && prev.id === id ? { ...prev, read, isRead: read } as any : prev));
     }
     try {
-      await dbService.updateEmailReadStatus(id, read);
+      await dbService.updateEmailReadStatus(id, read, activeMailbox?.id);
       if (selectedEmail && selectedEmail.id === id) {
         setSelectedEmail(prev => (prev && prev.id === id ? { ...prev, read, isRead: read } as any : prev));
       }
-      await refreshInboxUnreadCount();
+      await refreshInboxUnreadCount(activeMailbox?.id);
       if (!silent) {
         addToast("success", read ? "Marked as read." : "Marked as unread.");
       }
@@ -731,18 +731,18 @@ export default function App() {
 
   const handleBulkUpdateReadStatus = async (ids: string[], read: boolean) => {
     if (ids.length === 0) return { succeededIds: [], failedIds: [] };
-    const prevSelectedRead = selectedEmail && ids.includes(selectedEmail.id) ? Boolean(selectedEmail.read) : undefined;
+    const prevSelectedRead = selectedEmail && ids.includes(selectedEmail.id) ? Boolean(selectedEmail.read ?? (selectedEmail as any).isRead) : undefined;
     if (selectedEmail && ids.includes(selectedEmail.id)) {
       setSelectedEmail(prev => (prev ? { ...prev, read, isRead: read } as any : prev));
     }
     try {
-      const res = await dbService.bulkUpdateEmailReadStatus(ids, read);
+      const res = await dbService.bulkUpdateEmailReadStatus(ids, read, activeMailbox?.id);
       if (selectedEmail && res.updatedIds.includes(selectedEmail.id)) {
         setSelectedEmail(prev => (prev ? { ...prev, read, isRead: read } as any : prev));
       } else if (prevSelectedRead !== undefined && selectedEmail && !res.updatedIds.includes(selectedEmail.id)) {
         setSelectedEmail(prev => (prev ? { ...prev, read: prevSelectedRead, isRead: prevSelectedRead } as any : prev));
       }
-      await refreshInboxUnreadCount();
+      await refreshInboxUnreadCount(activeMailbox?.id);
       if (res.failedIds.length > 0 && res.updatedIds.length > 0) {
         addToast("warning", `Updated ${res.updatedIds.length} email(s); ${res.failedIds.length} failed.`);
       } else if (res.updatedIds.length > 0) {
@@ -1084,13 +1084,13 @@ export default function App() {
 
   useEffect(() => {
     if (currentFolder === "inbox") {
-      const count = emails.filter(e => e && (e.folder || "inbox").trim().toLowerCase() === "inbox" && !e.read).length;
+      const count = emails.filter(e => e && (e.folder || "inbox").trim().toLowerCase() === "inbox" && !Boolean(e.read ?? (e as any).isRead)).length;
       setInboxUnreadCount(count);
     }
   }, [emails, currentFolder]);
 
   const unreadCount = currentFolder === "inbox" 
-    ? emails.filter(e => e && (e.folder || "inbox").trim().toLowerCase() === "inbox" && !e.read).length
+    ? emails.filter(e => e && (e.folder || "inbox").trim().toLowerCase() === "inbox" && !Boolean(e.read ?? (e as any).isRead)).length
     : inboxUnreadCount;
 
   // --- Render Profile Deleted Error Screen ---
@@ -1449,10 +1449,11 @@ export default function App() {
                   if (email.folder === "drafts") {
                     handleEditDraft(email);
                   } else {
-                    const updatedView = !email.read ? { ...email, read: true, isRead: true } : email;
+                    const isAlreadyRead = Boolean(email.read ?? (email as any).isRead);
+                    const updatedView = !isAlreadyRead ? { ...email, read: true, isRead: true } : email;
                     setSelectedEmail(updatedView);
                     setCurrentMobilePanel("viewer");
-                    if (!email.read) {
+                    if (!isAlreadyRead) {
                       handleUpdateReadStatus(email.id, true, true);
                     }
                   }

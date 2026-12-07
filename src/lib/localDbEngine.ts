@@ -523,19 +523,27 @@ export function executeAddDoc(colName: string, data: any) {
 }
 
 // Emulates firestore updateDoc
-export function executeUpdateDoc(colName: string, id: string, data: any) {
+export function executeUpdateDoc(colName: string, id: string, data: any, scopeMailboxId?: string) {
   loadDb();
   if (!dbState[colName]) return false;
 
   const lowerId = String(id || "").toLowerCase().trim();
+  const effectiveMb = String(scopeMailboxId || data?.mailboxId || data?.ownerId || "").toLowerCase().trim();
+  const matchesScope = (v: any) => {
+    if (!effectiveMb || colName !== "emails") return true;
+    const vMb = String(v?.mailboxId || v?.ownerId || "").toLowerCase().trim();
+    return !vMb || vMb === effectiveMb;
+  };
+
   const matchedKeys = new Set<string>();
 
-  if (dbState[colName][id]) {
+  if (dbState[colName][id] && matchesScope(dbState[colName][id])) {
     matchedKeys.add(id);
   }
 
   for (const [k, v] of Object.entries(dbState[colName])) {
     if (!v) continue;
+    if (!matchesScope(v)) continue;
     if (
       k.toLowerCase().trim() === lowerId ||
       (v.id && String(v.id).toLowerCase().trim() === lowerId)
@@ -544,16 +552,21 @@ export function executeUpdateDoc(colName: string, id: string, data: any) {
     }
   }
 
-  // Fallback match by messageId / resendMessageId / resendEmailId if no direct ID match existed
+  // Fallback match by messageId / resendMessageId / resendEmailId ONLY if no direct ID match existed
+  // Wait: if no direct match existed and colName === "emails", require effectiveMb if multiple rows could share messageId
   if (matchedKeys.size === 0 && lowerId) {
     for (const [k, v] of Object.entries(dbState[colName])) {
       if (!v) continue;
+      if (!matchesScope(v)) continue;
       if (
         (v.messageId && String(v.messageId).toLowerCase().trim() === lowerId) ||
         (v.resendMessageId && String(v.resendMessageId).toLowerCase().trim() === lowerId) ||
         (v.resendEmailId && String(v.resendEmailId).toLowerCase().trim() === lowerId)
       ) {
         matchedKeys.add(k);
+        if (colName === "emails" && !effectiveMb) {
+          break;
+        }
       }
     }
   }

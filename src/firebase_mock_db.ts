@@ -189,23 +189,7 @@ function getInitialSeedForCollection(colName: string): any[] {
   }
 
   if (colName === "emails") {
-    return [
-      {
-        id: "welcome-email-tg",
-        from: "welcome@tonygistsmail.name.ng",
-        fromName: "Tonygists Mail Engine",
-        to: "tonygiststv@tonygistsmail.name.ng",
-        subject: "Welcome to Tonygists Mail — Cloudflare & Resend Active",
-        body: "<div><h2>Welcome to Tonygists Mail!</h2><p>Your enterprise private email suite is now active and powered by Cloudflare edge network and Resend infrastructure.</p><ul><li>Cloudflare Workers & Pages Edge Delivery</li><li>Cloudflare R2 Object Storage for Attachments</li><li>Resend Inbound Webhook Receiving & Outbound SMTP Delivery</li></ul><p>Enjoy secure, lightning-fast private cloud email.</p></div>",
-        html: "<div><h2>Welcome to Tonygists Mail!</h2><p>Your enterprise private email suite is now active and powered by Cloudflare edge network and Resend infrastructure.</p><ul><li>Cloudflare Workers & Pages Edge Delivery</li><li>Cloudflare R2 Object Storage for Attachments</li><li>Resend Inbound Webhook Receiving & Outbound SMTP Delivery</li></ul><p>Enjoy secure, lightning-fast private cloud email.</p></div>",
-        folder: "inbox",
-        read: false,
-        starred: true,
-        mailboxId: "tonygiststv@tonygistsmail.name.ng",
-        ownerId: "tonygiststv@gmail.com",
-        timestamp: Date.now()
-      }
-    ];
+    return [];
   }
 
   return [];
@@ -216,7 +200,14 @@ function getClientStore(colName: string): Record<string, any> {
   if (typeof window === "undefined" || !window.localStorage) return {};
   try {
     const raw = localStorage.getItem(`tg_store_${colName}`);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (colName === "emails" && parsed && typeof parsed === "object" && parsed["welcome-email-tg"]) {
+        delete parsed["welcome-email-tg"];
+        localStorage.setItem(`tg_store_${colName}`, JSON.stringify(parsed));
+      }
+      return parsed;
+    }
   } catch (e) {}
 
   const initial = getInitialSeedForCollection(colName);
@@ -242,7 +233,7 @@ function getRpcAuthHeaders(): Record<string, string> {
   if (typeof window === "undefined" || !window.localStorage) return headers;
 
   let token = localStorage.getItem("tg_session_token");
-  if (token && token.startsWith("cf-token-")) {
+  if (!token || token === "null" || token === "undefined" || token.startsWith("cf-token-")) {
     token = null;
   }
   let userEmail = "";
@@ -253,7 +244,7 @@ function getRpcAuthHeaders(): Record<string, string> {
       userEmail = String(u.email || u.id || u.mailboxId || "").trim().toLowerCase();
       if (!token) {
         const candidate = u.sessionToken || u.token || "";
-        if (candidate && !String(candidate).startsWith("cf-token-")) {
+        if (candidate && candidate !== "null" && candidate !== "undefined" && !String(candidate).startsWith("cf-token-")) {
           token = String(candidate);
         }
       }
@@ -285,19 +276,41 @@ function getLocalTombstoneSet(): Set<string> {
 function updateMatchingStoreRecords(store: Record<string, any>, id: string, data: Record<string, any>) {
   const target = String(id || "").trim().toLowerCase();
   if (!target) return;
-  if (store[id]) {
+  const scopeMb = String(data?.mailboxId || data?.ownerId || "").trim().toLowerCase();
+  const matchesMb = (item: any) => {
+    if (!scopeMb) return true;
+    const itemMb = String(item?.mailboxId || item?.ownerId || "").trim().toLowerCase();
+    return !itemMb || itemMb === scopeMb;
+  };
+
+  let matchedExact = false;
+  if (store[id] && matchesMb(store[id])) {
     store[id] = { ...store[id], ...data };
+    matchedExact = true;
   }
+
   Object.keys(store).forEach((k) => {
     const item = store[k];
-    if (!item) return;
+    if (!item || !matchesMb(item)) return;
+    const keyLower = k.trim().toLowerCase();
     const itemId = String(item.id || k).trim().toLowerCase();
-    const mid = String(item.messageId || "").trim().toLowerCase();
-    const rid = String(item.resendMessageId || "").trim().toLowerCase();
-    if (itemId === target || mid === target || rid === target) {
+    if (keyLower === target || itemId === target) {
       store[k] = { ...item, ...data };
+      matchedExact = true;
     }
   });
+
+  if (!matchedExact) {
+    Object.keys(store).forEach((k) => {
+      const item = store[k];
+      if (!item || !matchesMb(item)) return;
+      const mid = String(item.messageId || "").trim().toLowerCase();
+      const rid = String(item.resendMessageId || "").trim().toLowerCase();
+      if ((mid && mid === target) || (rid && rid === target)) {
+        store[k] = { ...item, ...data };
+      }
+    });
+  }
 }
 
 function deleteMatchingStoreRecords(store: Record<string, any>, id: string) {
@@ -347,11 +360,33 @@ async function executeDbRpc(action: string, payload: any): Promise<any> {
             });
           }
           data.docs.forEach((d: any) => {
-            if (d && d.id) store[d.id] = d;
+            if (!d || !d.id) return;
+            if (colName === "emails") {
+              const existing = store[d.id];
+              const localTs = Number(existing?._userStatusTimestamp || existing?.updatedAt || 0);
+              const remoteTs = Number(d.updatedAt || 0);
+              if (existing && localTs > remoteTs && (Date.now() - localTs) < 15000) {
+                store[d.id] = {
+                  ...d,
+                  read: existing.read !== undefined ? existing.read : d.read,
+                  isRead: existing.isRead !== undefined ? existing.isRead : (existing.read ?? d.read),
+                  starred: existing.starred !== undefined ? existing.starred : d.starred,
+                  flagged: existing.flagged !== undefined ? existing.flagged : d.flagged,
+                  folder: existing.folder || d.folder,
+                  labels: existing.labels || d.labels,
+                  updatedAt: Math.max(localTs, remoteTs),
+                  _userStatusTimestamp: existing._userStatusTimestamp
+                };
+                return;
+              }
+            }
+            store[d.id] = d;
           });
           saveClientStore(colName, store);
         } else if (action === "updateDoc" && payload.id) {
-          updateMatchingStoreRecords(store, payload.id, payload.data || {});
+          const tsNow = Date.now();
+          const patchData = colName === "emails" ? { ...(payload.data || {}), _userStatusTimestamp: tsNow } : (payload.data || {});
+          updateMatchingStoreRecords(store, payload.id, patchData);
           saveClientStore(colName, store);
         } else if (action === "setDoc" && payload.id) {
           store[payload.id] = { ...(store[payload.id] || {}), ...(payload.data || {}), id: payload.id };
@@ -360,12 +395,14 @@ async function executeDbRpc(action: string, payload: any): Promise<any> {
           deleteMatchingStoreRecords(store, payload.id);
           saveClientStore(colName, store);
         } else if (action === "commitBatch" && Array.isArray(payload.operations)) {
+          const tsNow = Date.now();
           for (const op of payload.operations) {
             const opStore = getClientStore(op.colName);
             if (op.action === "setDoc") {
               opStore[op.id] = { ...(opStore[op.id] || {}), ...op.data, id: op.id };
             } else if (op.action === "updateDoc") {
-              updateMatchingStoreRecords(opStore, op.id, op.data || {});
+              const patchData = op.colName === "emails" ? { ...(op.data || {}), _userStatusTimestamp: tsNow } : (op.data || {});
+              updateMatchingStoreRecords(opStore, op.id, patchData);
             } else if (op.action === "deleteDoc") {
               deleteMatchingStoreRecords(opStore, op.id);
             }

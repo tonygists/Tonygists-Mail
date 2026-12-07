@@ -22,7 +22,9 @@ import {
   BookOpen,
   FolderDot,
   Settings,
-  Globe
+  Globe,
+  Check,
+  X
 } from "lucide-react";
 
 interface SidebarProps {
@@ -72,12 +74,15 @@ export default function Sidebar({
   const [foldersExpanded, setFoldersExpanded] = useState(true);
   const [labelsExpanded, setLabelsExpanded] = useState(true);
 
-  // New Folder / Label creation states
+  // New Folder / Label creation states & inline confirmation states
   const [showFolderInput, setShowFolderInput] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
   const [showLabelInput, setShowLabelInput] = useState(false);
   const [newLabelName, setNewLabelName] = useState("");
   const [newLabelColor, setNewLabelColor] = useState("bg-red-500");
+  const [sidebarError, setSidebarError] = useState<string | null>(null);
+  const [confirmDeleteFolderId, setConfirmDeleteFolderId] = useState<string | null>(null);
+  const [confirmDeleteLabelId, setConfirmDeleteLabelId] = useState<string | null>(null);
 
   const colors = [
     { value: "bg-red-500", label: "Red" },
@@ -91,9 +96,10 @@ export default function Sidebar({
   const handleCreateFolder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeMailbox || !newFolderName.trim()) return;
+    setSidebarError(null);
     const clean = newFolderName.trim();
     if (isSystemFolder(clean)) {
-      alert(`"${clean}" is a reserved system folder name.`);
+      setSidebarError(`"${clean}" is a reserved system folder name.`);
       return;
     }
     try {
@@ -101,36 +107,45 @@ export default function Sidebar({
       setNewFolderName("");
       setShowFolderInput(false);
     } catch (err: any) {
-      alert(err?.message || "Failed to create folder");
+      setSidebarError(err?.message || "Failed to create folder");
     }
   };
 
   const handleCreateLabel = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeMailbox || !newLabelName.trim()) return;
+    setSidebarError(null);
     try {
       await dbService.addCustomLabel(newLabelName, newLabelColor, activeMailbox.id);
       setNewLabelName("");
       setShowLabelInput(false);
-    } catch (err) {
-      alert("Failed to create label");
+    } catch (err: any) {
+      setSidebarError(err?.message || "Failed to create label");
     }
   };
 
-  const handleDeleteFolder = async (folderId: string, e: React.MouseEvent) => {
+  const handleConfirmDeleteFolder = async (folderId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (confirm("Delete this folder? Emails inside will not be deleted but will move to archive.")) {
+    setSidebarError(null);
+    try {
       await dbService.deleteCustomFolder(folderId, activeMailbox?.id);
+      setConfirmDeleteFolderId(null);
       if (currentFolder === folderId) {
         setCurrentFolder("inbox");
       }
+    } catch (err: any) {
+      setSidebarError(err?.message || "Failed to delete folder");
     }
   };
 
-  const handleDeleteLabel = async (labelId: string, e: React.MouseEvent) => {
+  const handleConfirmDeleteLabel = async (labelId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (confirm("Delete this label?")) {
+    setSidebarError(null);
+    try {
       await dbService.deleteCustomLabel(labelId);
+      setConfirmDeleteLabelId(null);
+    } catch (err: any) {
+      setSidebarError(err?.message || "Failed to delete label");
     }
   };
 
@@ -224,7 +239,8 @@ export default function Sidebar({
           <div className="bg-gray-50 p-2.5 rounded-md border border-gray-200 space-y-1.5">
             <label className="block text-[9px] uppercase font-bold text-gray-400 tracking-wider">Active Mailbox</label>
             {["tonygiststv@gmail.com", "tonygists@gmail.com", "tonygists2@gmail.com", "tonygiststv@tonygistsmail.name.ng"].includes(currentUserEmail.trim().toLowerCase()) || 
-            ["tonygiststv@tonygistsmail.name.ng", "tony@tonygists.name.ng", "tonygists@tonygists.name.ng", "tonygists@tonygistsmail.name.ng", "tony@tonygistsmail.name.ng"].includes(activeMailbox?.id?.toLowerCase()) ? (
+            ["tonygiststv@tonygistsmail.name.ng", "tony@tonygists.name.ng", "tonygists@tonygists.name.ng", "tonygists@tonygistsmail.name.ng", "tony@tonygistsmail.name.ng"].includes(activeMailbox?.id?.toLowerCase()) ||
+            mailboxes.length > 1 ? (
               <select
                 value={activeMailbox?.id || ""}
                 onChange={(e) => {
@@ -263,6 +279,19 @@ export default function Sidebar({
             >
               <Globe className="w-3.5 h-3.5 animate-pulse" /> Custom Domains & Services
             </button>
+          )}
+
+          {sidebarError && (
+            <div className="px-2.5 py-2 bg-red-50 border border-red-200 rounded text-[11px] text-red-700 flex items-center justify-between gap-1.5">
+              <span className="leading-snug">{sidebarError}</span>
+              <button
+                type="button"
+                onClick={() => setSidebarError(null)}
+                className="text-red-500 hover:text-red-700 cursor-pointer flex-shrink-0"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
           )}
 
           {/* System Folders list */}
@@ -344,16 +373,45 @@ export default function Sidebar({
                           isSelected ? "bg-blue-50 text-blue-700 font-semibold" : "hover:bg-gray-100 text-gray-600 hover:text-gray-950"
                         }`}
                       >
-                        <div className="flex items-center gap-2">
-                          <FolderDot className="w-3.5 h-3.5 text-blue-500" />
-                          <span>{folder.name}</span>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <FolderDot className="w-3.5 h-3.5 text-blue-500 flex-shrink-0" />
+                          <span className="truncate">{folder.name}</span>
                         </div>
-                        <button
-                          onClick={(e) => handleDeleteFolder(folder.id, e)}
-                          className="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-red-500 transition-opacity p-0.5"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {confirmDeleteFolderId === folder.id ? (
+                          <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={(e) => handleConfirmDeleteFolder(folder.id, e)}
+                              className="p-0.5 text-red-600 hover:bg-red-50 rounded cursor-pointer"
+                              title="Confirm delete folder"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmDeleteFolderId(null);
+                              }}
+                              className="p-0.5 text-gray-400 hover:bg-gray-200 rounded cursor-pointer"
+                              title="Cancel"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setConfirmDeleteFolderId(folder.id);
+                            }}
+                            className="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-red-500 transition-opacity p-0.5 cursor-pointer"
+                            title="Delete folder"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     );
                   })
@@ -428,16 +486,45 @@ export default function Sidebar({
                           isSelected ? "bg-blue-50 text-blue-700 font-semibold" : "hover:bg-gray-100 text-gray-600 hover:text-gray-950"
                         }`}
                       >
-                        <div className="flex items-center gap-2">
-                          <div className={`w-2 h-2 rounded-full ${label.color}`} />
-                          <span className={isSelected ? "font-bold text-blue-700" : ""}>{label.name}</span>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className={`w-2 h-2 rounded-full flex-shrink-0 ${label.color}`} />
+                          <span className={`truncate ${isSelected ? "font-bold text-blue-700" : ""}`}>{label.name}</span>
                         </div>
-                        <button
-                          onClick={(e) => handleDeleteLabel(label.id, e)}
-                          className="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-red-500 transition-opacity p-0.5"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {confirmDeleteLabelId === label.id ? (
+                          <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={(e) => handleConfirmDeleteLabel(label.id, e)}
+                              className="p-0.5 text-red-600 hover:bg-red-50 rounded cursor-pointer"
+                              title="Confirm delete label"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmDeleteLabelId(null);
+                              }}
+                              className="p-0.5 text-gray-400 hover:bg-gray-200 rounded cursor-pointer"
+                              title="Cancel"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setConfirmDeleteLabelId(label.id);
+                            }}
+                            className="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-red-500 transition-opacity p-0.5 cursor-pointer"
+                            title="Delete label"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     );
                   })

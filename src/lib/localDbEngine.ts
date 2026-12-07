@@ -84,32 +84,120 @@ function seedInitialLocalData() {
       name: "Tony Gists",
       domain: "tonygists.name.ng",
       avatarColor: "#007eff",
-      createdAt: Date.now(),
-      ownerId: "tonygists@tonygists.name.ng"
+      createdAt: 1789634766856,
+      ownerId: "tonygiststv@gmail.com"
     },
     "tonygists@tonygistsmail.name.ng": {
       id: "tonygists@tonygistsmail.name.ng",
       name: "Tony Gists",
       domain: "tonygistsmail.name.ng",
       avatarColor: "#007eff",
-      createdAt: Date.now(),
-      ownerId: "tonygists@tonygistsmail.name.ng"
+      createdAt: 1789634766876,
+      ownerId: "tonygiststv@gmail.com"
     },
     "tony@tonygistsmail.name.ng": {
       id: "tony@tonygistsmail.name.ng",
       name: "Tony Gists",
       domain: "tonygistsmail.name.ng",
       avatarColor: "#007eff",
-      createdAt: Date.now(),
-      ownerId: "tony@tonygistsmail.name.ng"
+      createdAt: 1789634766897,
+      ownerId: "tonygiststv@gmail.com"
     },
     "tony@tonygists.name.ng": {
       id: "tony@tonygists.name.ng",
       name: "Tony Gists",
       domain: "tonygists.name.ng",
       avatarColor: "#05b383",
-      createdAt: Date.now(),
-      ownerId: "tony@tonygists.name.ng"
+      createdAt: 1789634766833,
+      ownerId: "tonygiststv@gmail.com"
+    },
+    "tonygiststv@tonygistsmail.name.ng": {
+      id: "tonygiststv@tonygistsmail.name.ng",
+      name: "Tony Gists",
+      domain: "tonygistsmail.name.ng",
+      avatarColor: "#007eff",
+      createdAt: 1789634766814,
+      ownerId: "tonygiststv@gmail.com"
+    },
+    "tonygiststv@gmail.com": {
+      id: "tonygiststv@gmail.com",
+      name: "Tony GISTS Tv",
+      domain: "gmail.com",
+      avatarColor: "#05b383",
+      createdAt: 1782466547213,
+      ownerId: "tonygiststv@gmail.com"
+    },
+    "tonygists@gmail.com": {
+      id: "tonygists@gmail.com",
+      name: "Tony Gists",
+      domain: "gmail.com",
+      avatarColor: "#e84e4e",
+      createdAt: 1782635520566,
+      ownerId: "tonygists@gmail.com"
+    },
+    "tonygists2@gmail.com": {
+      id: "tonygists2@gmail.com",
+      name: "TONY",
+      domain: "gmail.com",
+      avatarColor: "#05b383",
+      createdAt: 1786535020022,
+      ownerId: "tonygists2@gmail.com"
+    },
+    "adedapoabdazeez@gmail.com": {
+      id: "adedapoabdazeez@gmail.com",
+      name: "Adedapo Abd Azeez",
+      domain: "gmail.com",
+      avatarColor: "#ffa800",
+      createdAt: 1785491989695,
+      ownerId: "adedapoabdazeez@gmail.com"
+    },
+    "adedapoabdazeez@tonygistsmail.name.ng": {
+      id: "adedapoabdazeez@tonygistsmail.name.ng",
+      name: "Adedapo Abd Azeez",
+      domain: "tonygistsmail.name.ng",
+      avatarColor: "#ffa800",
+      createdAt: 1785491989286,
+      ownerId: "adedapoabdazeez@gmail.com"
+    },
+    "edemjoy497@gmail.com": {
+      id: "edemjoy497@gmail.com",
+      name: "Joy Edem",
+      domain: "gmail.com",
+      avatarColor: "#14b8a6",
+      createdAt: 1782561833003,
+      ownerId: "edemjoy497@gmail.com"
+    },
+    "edemjoy497@tonygistsmail.name.ng": {
+      id: "edemjoy497@tonygistsmail.name.ng",
+      name: "Joy Edem",
+      domain: "tonygistsmail.name.ng",
+      avatarColor: "#e84e4e",
+      createdAt: 1782561828033,
+      ownerId: "edemjoy497@gmail.com"
+    },
+    "keithkabayo1@gmail.com": {
+      id: "keithkabayo1@gmail.com",
+      name: "purity",
+      domain: "gmail.com",
+      avatarColor: "#a855f7",
+      createdAt: 1787319238895,
+      ownerId: "keithkabayo1@gmail.com"
+    },
+    "purity@tonygistsmail.name.ng": {
+      id: "purity@tonygistsmail.name.ng",
+      name: "purity",
+      domain: "tonygistsmail.name.ng",
+      avatarColor: "#a855f7",
+      createdAt: 1787319238542,
+      ownerId: "keithkabayo1@gmail.com"
+    },
+    "nandera@tonygistsmail.name.ng": {
+      id: "nandera@tonygistsmail.name.ng",
+      name: "Nandera Ann",
+      domain: "tonygistsmail.name.ng",
+      avatarColor: "#8b5cf6",
+      createdAt: 1792858388708,
+      ownerId: "nandera@tonygistsmail.name.ng"
     }
   };
 
@@ -122,7 +210,7 @@ function seedInitialLocalData() {
       name: "Tony Gists",
       fullName: "Tony Gists",
       username: "tonygiststv",
-      mailboxId: "tonygists@tonygists.name.ng",
+      mailboxId: "tony@tonygists.name.ng",
       plan: "Enterprise",
       storageLimit: 50 * 1024 * 1024 * 1024, // 50GB
       createdAt: Date.now(),
@@ -136,7 +224,7 @@ function seedInitialLocalData() {
       name: "Tony Gists",
       fullName: "Tony Gists",
       username: "tonygists",
-      mailboxId: "tonygists@tonygistsmail.name.ng",
+      mailboxId: "tonygists@gmail.com",
       plan: "Enterprise",
       storageLimit: 50 * 1024 * 1024 * 1024,
       createdAt: Date.now(),
@@ -150,7 +238,7 @@ function seedInitialLocalData() {
       name: "TONY",
       fullName: "TONY",
       username: "tonygists2",
-      mailboxId: "tony@tonygists.name.ng",
+      mailboxId: "tonygists2@gmail.com",
       plan: "Enterprise",
       storageLimit: 50 * 1024 * 1024 * 1024,
       createdAt: Date.now(),
@@ -164,7 +252,7 @@ function seedInitialLocalData() {
       name: "Adedapo Abd Azeez",
       fullName: "Adedapo Abd Azeez",
       username: "adedapoabdazeez",
-      mailboxId: "adedapoabdazeez@tonygistsmail.name.ng",
+      mailboxId: "adedapoabdazeez@gmail.com",
       plan: "Free",
       storageLimit: 4 * 1024 * 1024 * 1024,
       createdAt: Date.now(),
@@ -178,7 +266,7 @@ function seedInitialLocalData() {
       name: "Joy Edem",
       fullName: "Joy Edem",
       username: "edemjoy497",
-      mailboxId: "edemjoy497@tonygistsmail.name.ng",
+      mailboxId: "edemjoy497@gmail.com",
       plan: "Free",
       storageLimit: 4 * 1024 * 1024 * 1024,
       createdAt: Date.now(),
@@ -192,7 +280,7 @@ function seedInitialLocalData() {
       name: "purity",
       fullName: "purity",
       username: "keithkabayo1",
-      mailboxId: "purity@tonygistsmail.name.ng",
+      mailboxId: "keithkabayo1@gmail.com",
       plan: "Free",
       storageLimit: 4 * 1024 * 1024 * 1024,
       createdAt: Date.now(),
@@ -210,6 +298,20 @@ function seedInitialLocalData() {
       plan: "Free",
       storageLimit: 4 * 1024 * 1024 * 1024,
       createdAt: Date.now(),
+      role: "user",
+      status: "active",
+      emailVerified: true
+    },
+    "nandera@tonygistsmail.name.ng": {
+      id: "nandera@tonygistsmail.name.ng",
+      email: "nandera@tonygistsmail.name.ng",
+      name: "Nandera Ann",
+      fullName: "Nandera Ann",
+      username: "nandera",
+      mailboxId: "nandera@tonygistsmail.name.ng",
+      plan: "Free",
+      storageLimit: 4 * 1024 * 1024 * 1024,
+      createdAt: 1792858388708,
       role: "user",
       status: "active",
       emailVerified: true
@@ -384,7 +486,12 @@ export function executeGetDocs(colName: string, constraints: any[] = []) {
     }
   }
 
-  return docs;
+  return docs.map(doc => ({
+    ...(doc || {}),
+    id: doc?.id || "",
+    exists: true,
+    data: () => doc || {}
+  }));
 }
 
 // Emulates firestore setDoc
@@ -416,19 +523,27 @@ export function executeAddDoc(colName: string, data: any) {
 }
 
 // Emulates firestore updateDoc
-export function executeUpdateDoc(colName: string, id: string, data: any) {
+export function executeUpdateDoc(colName: string, id: string, data: any, scopeMailboxId?: string) {
   loadDb();
   if (!dbState[colName]) return false;
 
   const lowerId = String(id || "").toLowerCase().trim();
+  const effectiveMb = String(scopeMailboxId || data?.mailboxId || data?.ownerId || "").toLowerCase().trim();
+  const matchesScope = (v: any) => {
+    if (!effectiveMb || colName !== "emails") return true;
+    const vMb = String(v?.mailboxId || v?.ownerId || "").toLowerCase().trim();
+    return !vMb || vMb === effectiveMb;
+  };
+
   const matchedKeys = new Set<string>();
 
-  if (dbState[colName][id]) {
+  if (dbState[colName][id] && matchesScope(dbState[colName][id])) {
     matchedKeys.add(id);
   }
 
   for (const [k, v] of Object.entries(dbState[colName])) {
     if (!v) continue;
+    if (!matchesScope(v)) continue;
     if (
       k.toLowerCase().trim() === lowerId ||
       (v.id && String(v.id).toLowerCase().trim() === lowerId)
@@ -437,16 +552,21 @@ export function executeUpdateDoc(colName: string, id: string, data: any) {
     }
   }
 
-  // Fallback match by messageId / resendMessageId / resendEmailId if no direct ID match existed
+  // Fallback match by messageId / resendMessageId / resendEmailId ONLY if no direct ID match existed
+  // Wait: if no direct match existed and colName === "emails", require effectiveMb if multiple rows could share messageId
   if (matchedKeys.size === 0 && lowerId) {
     for (const [k, v] of Object.entries(dbState[colName])) {
       if (!v) continue;
+      if (!matchesScope(v)) continue;
       if (
         (v.messageId && String(v.messageId).toLowerCase().trim() === lowerId) ||
         (v.resendMessageId && String(v.resendMessageId).toLowerCase().trim() === lowerId) ||
         (v.resendEmailId && String(v.resendEmailId).toLowerCase().trim() === lowerId)
       ) {
         matchedKeys.add(k);
+        if (colName === "emails" && !effectiveMb) {
+          break;
+        }
       }
     }
   }

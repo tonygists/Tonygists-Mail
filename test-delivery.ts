@@ -847,6 +847,78 @@ async function runTests() {
   assert(delayedWebhookRes.status === 200 && delayedWebhookJson.updated === true, 
     "email.delivery_delayed webhook event updates delivery status in D1");
 
+  // -------------------------------------------------------------------------
+  // Test 31: Google Verify issues signed cf-v1 token that works across isolates
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 31: Stateless Signed Session & Delete/Move Flow ---");
+  const googleVerifyReq = new Request("https://tonygistsmail.name.ng/api/auth/google/verify", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: "tonygists@gmail.com",
+      name: "Tony Gists"
+    })
+  });
+  const googleVerifyRes = await handleRequest(googleVerifyReq, { DB: mockD1 });
+  const googleVerifyJson: any = await googleVerifyRes.json();
+  assert(googleVerifyRes.status === 200 && googleVerifyJson.success === true && String(googleVerifyJson.token || "").startsWith("cf-v1."),
+    "/api/auth/google/verify issues stateless signed cf-v1 token");
+
+  // Check /api/auth/me with ONLY the signed token (no KV, no D1 session row required)
+  const meSignedReq = new Request("https://tonygistsmail.name.ng/api/auth/me", {
+    headers: { "Authorization": `Bearer ${googleVerifyJson.token}` }
+  });
+  const meSignedRes = await handleRequest(meSignedReq, {});
+  const meSignedJson: any = await meSignedRes.json();
+  assert(meSignedRes.status === 200 && meSignedJson.authenticated === true && meSignedJson.user?.email === "tonygists@gmail.com",
+    "/api/auth/me authenticates signed cf-v1 token even without D1 or KV");
+
+  // -------------------------------------------------------------------------
+  // Test 32: Move & Delete with stale cf-session + tonygiststv@tonygistsmail.name.ng
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 32: Move/Delete with Stale cf-session & SuperAdmin Mailbox ---");
+  const screenshotPayload = {
+    email_id: "resend-screenshot-gxg",
+    from: "tonygists@gmail.com",
+    to: ["tonygiststv@tonygistsmail.name.ng"],
+    subject: "Gxg",
+    html: "<p>Tony Odijie</p>"
+  };
+  const screenshotInbound = await processInboundEmail(screenshotPayload, {}, testInboundEnv);
+  assert(screenshotInbound.success === true && Boolean(screenshotInbound.savedId),
+    "Seeded Gxg email in tonygiststv@tonygistsmail.name.ng inbox");
+
+  const staleMoveReq = new Request("https://tonygistsmail.name.ng/api/mail/move", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer cf-session-1700000000-stale",
+      "x-user-email": "tonygiststv@tonygistsmail.name.ng"
+    },
+    body: JSON.stringify({
+      id: screenshotInbound.savedId,
+      folder: "trash",
+      mailboxId: "tonygiststv@tonygistsmail.name.ng"
+    })
+  });
+  const staleMoveRes = await handleRequest(staleMoveReq, testInboundEnv);
+  const staleMoveJson: any = await staleMoveRes.json();
+  assert(staleMoveRes.status === 200 && staleMoveJson.success === true,
+    "Moving email to Trash with stale cf-session + x-user-email tonygiststv@tonygistsmail.name.ng succeeds with HTTP 200");
+
+  // -------------------------------------------------------------------------
+  // Test 33: Unauthenticated move/delete still returns 401
+  // -------------------------------------------------------------------------
+  console.log("\n--- Test 33: Unauthenticated Request Strictly Returns 401 ---");
+  const unauthMoveReq = new Request("https://tonygistsmail.name.ng/api/mail/move", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: screenshotInbound.savedId, folder: "trash" })
+  });
+  const unauthMoveRes = await handleRequest(unauthMoveReq, testInboundEnv);
+  assert(unauthMoveRes.status === 401,
+    "Unauthenticated /api/mail/move strictly returns HTTP 401");
+
   console.log(`\n========================================`);
   console.log(`RESULTS: ${passed} PASSED, ${failed} FAILED`);
   console.log(`========================================`);

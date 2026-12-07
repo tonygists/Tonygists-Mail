@@ -73,7 +73,7 @@ async function main() {
 
     console.log("Performing full local Worker bundle check with Wrangler (Dry-Run)...");
     try {
-      execSync("npx wrangler deploy --dry-run --outdir dist/worker-bundle", { stdio: "inherit" });
+      execSync("npx wrangler deploy --dry-run --outdir .wrangler/worker-bundle", { stdio: "inherit" });
       console.log("\n✓ Worker bundle compiled and validated successfully (Dry-Run Passed).");
     } catch (wranglerErr) {
       console.error("✗ Dry-run check failed:", wranglerErr.message);
@@ -199,7 +199,7 @@ async function main() {
     }
     if (kvNamespaceId) {
       wranglerContent = wranglerContent.replace(
-        /id\s*=\s*"tonygists_mail_kv"/,
+        /id\s*=\s*"tonygists[-_]mail[-_]kv"/,
         `id = "${kvNamespaceId}"`
       );
     }

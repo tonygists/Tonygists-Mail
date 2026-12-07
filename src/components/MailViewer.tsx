@@ -32,23 +32,24 @@ import {
   RotateCcw,
   X,
   Mail,
-  MailOpen
+  MailOpen,
+  Inbox
 } from "lucide-react";
 
-// Robust decoder for Quoted-Printable format
+// Robust decoder for Quoted-Printable format with proper UTF-8 multi-byte decoding
 function decodeQuotedPrintable(str: string): string {
   if (!str) return "";
-  // Unescape soft line breaks
-  let decoded = str.replace(/=\r?\n/g, "");
-  // Unescape hex character codes like =3D
-  decoded = decoded.replace(/=([0-9A-F]{2})/gi, (_, hex) => {
+  const unfolded = str.replace(/=\r?\n/g, "");
+  const decoder = new TextDecoder("utf-8");
+  return unfolded.replace(/(?:=[0-9A-F]{2})+/gi, (match) => {
     try {
-      return String.fromCharCode(parseInt(hex, 16));
-    } catch (e) {
-      return `=${hex}`;
+      const hexPairs = match.slice(1).split("=");
+      const bytes = new Uint8Array(hexPairs.map((h) => parseInt(h, 16)));
+      return decoder.decode(bytes);
+    } catch {
+      return match;
     }
   });
-  return decoded;
 }
 
 // Robust decoder for Base64 format supporting UTF-8 and latin1 fallback
@@ -213,16 +214,16 @@ function decodeEmailBody(body: string): string {
   return result;
 }
 
-// Lightweight HTML sanitizer to strip script tags and inline handlers for secure execution
+// Lightweight HTML sanitizer to strip active content, script tags, and inline handlers for secure execution
 function sanitizeEmailHtml(html: string): string {
   if (!html) return "";
   let clean = html;
-  // Remove script tags and their content
-  clean = clean.replace(/<script[^>]*>([\s\S]*?)<\/script>/gi, "");
-  // Remove inline event handlers
-  clean = clean.replace(/on\w+\s*=\s*["'][^"']*["']/gi, "");
-  // Remove javascript: URLs
-  clean = clean.replace(/href\s*=\s*["']javascript:[^"']*["']/gi, 'href="#"');
+  clean = clean.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+  clean = clean.replace(/<(iframe|object|embed|form)\b[^>]*>[\s\S]*?<\/\1>/gi, "");
+  clean = clean.replace(/<(iframe|object|embed)\b[^>]*\/?>/gi, "");
+  clean = clean.replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+  clean = clean.replace(/(href|src)\s*=\s*["']\s*javascript:[^"']*["']/gi, '$1="#"');
+  clean = clean.replace(/src\s*=\s*["']\s*data:text\/html[^"']*["']/gi, 'src="#"');
   return clean;
 }
 
@@ -274,12 +275,18 @@ function SecureEmailIframe({ html, attachments }: SecureEmailIframeProps) {
   let processedHtml = html;
   if (attachments && attachments.length > 0) {
     attachments.forEach((att) => {
-      if (att.id && att.url) {
-        const cidRegex = new RegExp(`src=["']cid:${att.id}["']`, "gi");
-        processedHtml = processedHtml.replace(cidRegex, `src="${att.url}"`);
-        const cidRegexNoQuotes = new RegExp(`cid:${att.id}`, "gi");
-        processedHtml = processedHtml.replace(cidRegexNoQuotes, att.url);
-      }
+      if (!att || !att.url) return;
+      const candidates = [att.contentId, att.cid, att.id, att.filename]
+        .filter(Boolean)
+        .map((val) => String(val).replace(/^<|>$/g, "").trim())
+        .filter(Boolean);
+      candidates.forEach((cidVal) => {
+        const escapedCid = escapeRegExp(cidVal);
+        const cidAttrRegex = new RegExp(`src=["']cid:${escapedCid}["']`, "gi");
+        processedHtml = processedHtml.replace(cidAttrRegex, `src="${att.url}"`);
+        const cidPlainRegex = new RegExp(`cid:${escapedCid}`, "gi");
+        processedHtml = processedHtml.replace(cidPlainRegex, att.url);
+      });
     });
   }
 
@@ -878,8 +885,16 @@ export default function MailViewer({
   const [activeEmail, setActiveEmail] = useState<Email>(email);
   const [previewAttachment, setPreviewAttachment] = useState<any | null>(null);
 
-  // Local storage cache lookup for instant reopening
+  // Local storage cache lookup for instant reopening (preserving live read/metadata props)
   useEffect(() => {
+    const liveMetadata = {
+      read: email.read,
+      isRead: (email as any).isRead ?? email.read,
+      starred: email.starred,
+      flagged: email.flagged,
+      folder: email.folder,
+      labels: email.labels,
+    };
     const targetId = email.id || email.messageId;
     if (targetId) {
       try {
@@ -887,14 +902,27 @@ export default function MailViewer({
         if (cachedStr) {
           const cachedObj = JSON.parse(cachedStr);
           if (cachedObj && (cachedObj.html || cachedObj.body || cachedObj.textBody || cachedObj.htmlBody)) {
-            setActiveEmail(prev => ({ ...prev, ...cachedObj }));
+            setActiveEmail({ ...email, ...cachedObj, ...liveMetadata });
             return;
           }
         }
       } catch (e) {}
     }
     setActiveEmail(email);
-  }, [email.id, email.messageId, email.body, (email as any).html, (email as any).htmlBody, (email as any).textBody]);
+  }, [
+    email.id,
+    email.messageId,
+    email.read,
+    (email as any).isRead,
+    email.starred,
+    email.flagged,
+    email.folder,
+    email.labels,
+    email.body,
+    (email as any).html,
+    (email as any).htmlBody,
+    (email as any).textBody,
+  ]);
 
   // Self-healing and database retrieval state
   const [healing, setHealing] = useState(false);
@@ -1001,7 +1029,17 @@ export default function MailViewer({
             const fetchedHtml = fetchedExtracted.html || data.email.html || data.email.htmlBody || data.email.body || "";
             const fetchedText = fetchedExtracted.text || data.email.text || data.email.textBody || "";
             if (fetchedHtml || fetchedText || data.email.body) {
-              setActiveEmail(prev => ({ ...prev, ...data.email, bodyTruncated: false }));
+              setActiveEmail(prev => ({
+                ...prev,
+                ...data.email,
+                read: prev.id === data.email.id ? prev.read : data.email.read,
+                isRead: prev.id === data.email.id ? ((prev as any).isRead ?? prev.read) : (data.email.isRead ?? data.email.read),
+                starred: prev.id === data.email.id ? prev.starred : data.email.starred,
+                flagged: prev.id === data.email.id ? prev.flagged : data.email.flagged,
+                folder: prev.id === data.email.id ? prev.folder : data.email.folder,
+                labels: prev.id === data.email.id ? prev.labels : data.email.labels,
+                bodyTruncated: false
+              }));
               setHealing(false);
               setLoadingStage("idle");
               setHealError(null);
@@ -1030,7 +1068,17 @@ export default function MailViewer({
                   .then(res => res.ok ? res.json() : null)
                   .then(finalDbData => {
                     if (finalDbData && finalDbData.success && finalDbData.email) {
-                      setActiveEmail(prev => ({ ...prev, ...finalDbData.email, bodyTruncated: false }));
+                      setActiveEmail(prev => ({
+                        ...prev,
+                        ...finalDbData.email,
+                        read: prev.id === finalDbData.email.id ? prev.read : finalDbData.email.read,
+                        isRead: prev.id === finalDbData.email.id ? ((prev as any).isRead ?? prev.read) : (finalDbData.email.isRead ?? finalDbData.email.read),
+                        starred: prev.id === finalDbData.email.id ? prev.starred : finalDbData.email.starred,
+                        flagged: prev.id === finalDbData.email.id ? prev.flagged : finalDbData.email.flagged,
+                        folder: prev.id === finalDbData.email.id ? prev.folder : finalDbData.email.folder,
+                        labels: prev.id === finalDbData.email.id ? prev.labels : finalDbData.email.labels,
+                        bodyTruncated: false
+                      }));
                       setHealError(null);
                       return;
                     }
@@ -1133,11 +1181,12 @@ export default function MailViewer({
   };
 
   const handleToggleLabel = (labelName: string) => {
-    const isTagged = email.labels.includes(labelName);
+    const currentLabels = activeEmail.labels || [];
+    const isTagged = currentLabels.includes(labelName);
     const updated = isTagged 
-      ? email.labels.filter(l => l !== labelName)
-      : [...email.labels, labelName];
-    onUpdateLabels(email.id, updated);
+      ? currentLabels.filter(l => l !== labelName)
+      : [...currentLabels, labelName];
+    onUpdateLabels(activeEmail.id, updated);
   };
 
   // Zia Summarize Email
@@ -1235,8 +1284,9 @@ export default function MailViewer({
 
   // Deciding visibility constraints on BCC metadata to users (Requirement 3)
   const isSenderOfMail = extracted.from?.trim().toLowerCase() === currentUserEmail?.trim().toLowerCase();
-  const isSentFolderMail = email.folder === "sent";
+  const isSentFolderMail = activeEmail.folder === "sent";
   const permittedBccVisibility = isSenderOfMail || isSentFolderMail;
+  const replyToAddress = (activeEmail as any).replyTo || (email as any).replyTo || "";
 
   return (
     <div id="mail-viewer" className="flex-1 bg-slate-50 dark:bg-slate-900 flex flex-col h-full overflow-hidden select-text">
@@ -1245,21 +1295,21 @@ export default function MailViewer({
       <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-white dark:bg-slate-900 flex-shrink-0 shadow-sm">
         <div className="flex items-center gap-0.5 flex-wrap">
           <button
-            onClick={() => onTriggerComposeAction("reply", email)}
+            onClick={() => onTriggerComposeAction("reply", activeEmail)}
             className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded flex items-center gap-1.5 text-xs font-semibold cursor-pointer transition-all"
             title="Reply"
           >
             <CornerUpLeft className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Reply</span>
           </button>
           <button
-            onClick={() => onTriggerComposeAction("replyAll", email)}
+            onClick={() => onTriggerComposeAction("replyAll", activeEmail)}
             className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded flex items-center gap-1.5 text-xs font-semibold cursor-pointer transition-all"
             title="Reply All"
           >
             <Reply className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Reply All</span>
           </button>
           <button
-            onClick={() => onTriggerComposeAction("forward", email)}
+            onClick={() => onTriggerComposeAction("forward", activeEmail)}
             className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded flex items-center gap-1.5 text-xs font-semibold cursor-pointer transition-all"
             title="Forward"
           >
@@ -1269,32 +1319,42 @@ export default function MailViewer({
           <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-1.5" />
 
           <button
-            onClick={() => onUpdateReadStatus(email.id, !email.read)}
+            onClick={() => onUpdateReadStatus(activeEmail.id, !activeEmail.read)}
             className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 rounded cursor-pointer transition-all"
-            title={email.read ? "Mark as Unread" : "Mark as Read"}
+            title={activeEmail.read ? "Mark as Unread" : "Mark as Read"}
           >
-            {email.read ? <Mail className="w-3.5 h-3.5" /> : <MailOpen className="w-3.5 h-3.5" />}
+            {activeEmail.read ? <Mail className="w-3.5 h-3.5" /> : <MailOpen className="w-3.5 h-3.5" />}
           </button>
 
           <button
-            onClick={() => onDeleteEmail(email.id)}
+            onClick={() => onDeleteEmail(activeEmail.id)}
             className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-red-600 rounded cursor-pointer transition-all"
-            title={email.folder === "trash" ? "Delete Permanently" : "Move to Trash"}
+            title={activeEmail.folder === "trash" || (activeEmail as any).deleted ? "Delete Permanently" : "Move to Trash"}
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
-          {onRestoreEmail && (email.folder === "trash" || (email as any).deleted) && (
+          {onRestoreEmail && (activeEmail.folder === "trash" || (activeEmail as any).deleted) && (
             <button
-              onClick={() => onRestoreEmail(email.id)}
+              onClick={() => onRestoreEmail(activeEmail.id)}
               className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-blue-600 dark:text-blue-400 hover:text-blue-700 rounded flex items-center gap-1 text-xs font-semibold cursor-pointer transition-all"
-              title="Restore to Inbox"
+              title="Restore from Trash"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Restore</span>
             </button>
           )}
+          {activeEmail.folder === "spam" && (
+            <button
+              onClick={() => onMoveToFolder(activeEmail.id, "inbox")}
+              className="p-1.5 hover:bg-emerald-50 text-emerald-700 hover:text-emerald-800 rounded flex items-center gap-1 text-xs font-semibold cursor-pointer transition-all"
+              title="Remove from Spam (Move to Inbox)"
+            >
+              <Inbox className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Not Spam</span>
+            </button>
+          )}
           <button
-            onClick={() => onMoveToFolder(email.id, "archive")}
+            onClick={() => onMoveToFolder(activeEmail.id, "archive")}
             className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded cursor-pointer transition-all"
             title="Archive"
           >
@@ -1322,10 +1382,10 @@ export default function MailViewer({
                   <button
                     key={folder}
                     onClick={() => {
-                      onMoveToFolder(email.id, folder);
+                      onMoveToFolder(activeEmail.id, folder);
                       setShowFolderMenu(false);
                     }}
-                    className={`w-full text-left px-3 py-1.5 text-xs hover:bg-slate-100 dark:hover:bg-slate-700 capitalize cursor-pointer ${email.folder === folder ? "font-bold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40" : "text-slate-700 dark:text-slate-300"}`}
+                    className={`w-full text-left px-3 py-1.5 text-xs hover:bg-slate-100 dark:hover:bg-slate-700 capitalize cursor-pointer ${activeEmail.folder === folder ? "font-bold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40" : "text-slate-700 dark:text-slate-300"}`}
                   >
                     {folder}
                   </button>
@@ -1334,10 +1394,10 @@ export default function MailViewer({
                   <button
                     key={folder.id}
                     onClick={() => {
-                      onMoveToFolder(email.id, folder.id);
+                      onMoveToFolder(activeEmail.id, folder.id);
                       setShowFolderMenu(false);
                     }}
-                    className={`w-full text-left px-3 py-1.5 text-xs hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer ${email.folder === folder.id ? "font-bold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40" : "text-slate-700 dark:text-slate-300"}`}
+                    className={`w-full text-left px-3 py-1.5 text-xs hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer ${activeEmail.folder === folder.id ? "font-bold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40" : "text-slate-700 dark:text-slate-300"}`}
                   >
                     {folder.name}
                   </button>
@@ -1362,7 +1422,7 @@ export default function MailViewer({
               <div className="absolute left-0 top-7 mt-1 w-48 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xl rounded-md py-1 z-30">
                 <div className="text-[9px] uppercase font-bold text-slate-400 dark:text-slate-500 px-3 py-1 border-b border-slate-100 dark:border-slate-700">Toggle Labels:</div>
                 {customLabels.map(label => {
-                  const isTagged = email.labels.includes(label.name);
+                  const isTagged = (activeEmail.labels || []).includes(label.name);
                   return (
                     <button
                       key={label.id}
@@ -1422,18 +1482,18 @@ export default function MailViewer({
           )}
 
           <button
-            onClick={() => onToggleStar(email.id, !email.starred)}
+            onClick={() => onToggleStar(activeEmail.id, !activeEmail.starred)}
             className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded text-slate-400 hover:text-amber-500 cursor-pointer transition-all"
-            title="Star email"
+            title={activeEmail.starred ? "Unstar email" : "Star email"}
           >
-            <Star className={`w-4 h-4 ${email.starred ? "fill-amber-500 text-amber-500" : ""}`} />
+            <Star className={`w-4 h-4 ${activeEmail.starred ? "fill-amber-500 text-amber-500" : ""}`} />
           </button>
           <button
-            onClick={() => onToggleFlag(email.id, !email.flagged)}
+            onClick={() => onToggleFlag(activeEmail.id, !activeEmail.flagged)}
             className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded text-slate-400 hover:text-indigo-600 cursor-pointer transition-all"
-            title="Flag email"
+            title={activeEmail.flagged ? "Unflag email" : "Flag email"}
           >
-            <Flag className={`w-4 h-4 ${email.flagged ? "fill-indigo-600 text-indigo-600" : ""}`} />
+            <Flag className={`w-4 h-4 ${activeEmail.flagged ? "fill-indigo-600 text-indigo-600" : ""}`} />
           </button>
         </div>
       </div>
@@ -1460,12 +1520,15 @@ export default function MailViewer({
                   <span className="text-sm font-bold text-slate-900 dark:text-slate-100">{extracted.fromName}</span>
                   <span className="text-[11px] text-slate-400 dark:text-slate-500 font-medium flex items-center gap-1">
                     <Clock className="w-3 h-3" />
-                    {new Date(email.timestamp).toLocaleString()}
+                    {new Date(activeEmail.timestamp || email.timestamp).toLocaleString()}
                   </span>
                 </div>
                 
                 <div className="grid grid-cols-1 gap-0.5 text-xs font-mono">
                   <div className="truncate"><span className="font-semibold text-slate-400 dark:text-slate-500">From:</span> &lt;{extracted.from}&gt;</div>
+                  {replyToAddress && (
+                    <div className="truncate"><span className="font-semibold text-slate-400 dark:text-slate-500">Reply-To:</span> &lt;{replyToAddress}&gt;</div>
+                  )}
                   <div className="truncate"><span className="font-semibold text-slate-400 dark:text-slate-500">To:</span> &lt;{extracted.to}&gt;</div>
                   
                   {extracted.cc && extracted.cc.length > 0 && (
@@ -1546,14 +1609,14 @@ export default function MailViewer({
                 ) : extracted.text ? (
                   /* Plain Text View */
                   <div className="bg-white dark:bg-slate-900 border border-slate-150 dark:border-slate-800 rounded-xl p-4 sm:p-6 select-text shadow-3xs min-h-[200px] flex-1 max-w-full overflow-x-auto">
-                    <div className="font-sans text-sm text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-wrap word-break:break-all select-text">
+                    <div className="font-sans text-sm text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-wrap break-words select-text">
                       {extracted.text}
                     </div>
                   </div>
                 ) : rawBodyFallback ? (
                   /* Raw Body / Snippet Fallback View */
                   <div className="bg-white dark:bg-slate-900 border border-slate-150 dark:border-slate-800 rounded-xl p-4 sm:p-6 select-text shadow-3xs min-h-[200px] flex-1 max-w-full overflow-x-auto">
-                    <div className="font-mono text-xs text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-wrap word-break:break-all select-text">
+                    <div className="font-mono text-xs text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-wrap break-words select-text">
                       {rawBodyFallback}
                     </div>
                   </div>
@@ -1786,8 +1849,8 @@ export default function MailViewer({
                 <div className="space-y-2.5">
                   <h4 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Raw JSON Database Payload</h4>
                   <div className="relative">
-                    <pre className="bg-slate-900 text-slate-200 font-mono p-4 rounded-xl text-xs overflow-x-auto border border-slate-800 max-h-96 select-text whitespace-pre-wrap word-break:break-all">
-                      {JSON.stringify(email, null, 2)}
+                    <pre className="bg-slate-900 text-slate-200 font-mono p-4 rounded-xl text-xs overflow-x-auto border border-slate-800 max-h-96 select-text whitespace-pre-wrap break-all">
+                      {JSON.stringify(activeEmail, null, 2)}
                     </pre>
                   </div>
                 </div>
@@ -1798,13 +1861,13 @@ export default function MailViewer({
           {/* Action reply/forward buttons at bottom */}
           <div className="mt-8 pt-5 border-t border-slate-200 dark:border-slate-800 flex space-x-2.5 flex-shrink-0 select-none">
             <button 
-              onClick={() => onTriggerComposeAction("reply", email)}
+              onClick={() => onTriggerComposeAction("reply", activeEmail)}
               className="px-5 py-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white rounded-lg text-xs font-bold cursor-pointer transition-colors shadow-3xs"
             >
               Reply
             </button>
             <button 
-              onClick={() => onTriggerComposeAction("forward", email)}
+              onClick={() => onTriggerComposeAction("forward", activeEmail)}
               className="px-5 py-2 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer transition-colors"
             >
               Forward
@@ -1901,7 +1964,7 @@ export default function MailViewer({
                   <div className="font-semibold text-[9px] text-blue-600 dark:text-blue-400 uppercase">Tonygists AI Draft Response:</div>
                   <div className="whitespace-pre-wrap leading-normal font-sans text-[11px]">{ziaReplyDraft}</div>
                   <button
-                    onClick={() => onTriggerComposeAction("reply", email, ziaReplyDraft)}
+                    onClick={() => onTriggerComposeAction("reply", activeEmail, ziaReplyDraft)}
                     className="w-full py-1 bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold rounded-md cursor-pointer transition-colors"
                   >
                     Open in Composer Tab

@@ -1225,39 +1225,40 @@ export default function App() {
   return (
     <div id="tonygists-mail-app" className="fixed inset-0 flex flex-col overflow-hidden bg-gray-50 font-sans antialiased text-gray-800 select-text">
       {/* 1. Global Branding Header Bar */}
-      <header className="h-11 bg-white border-b border-gray-200 px-3 sm:px-4 flex items-center justify-between shadow-2xs flex-shrink-0 z-10">
-        <div className="flex items-center gap-2">
-          {/* Mobile sidebar expansion trigger (Requirement 6) */}
+      <header className="h-11 bg-white border-b border-gray-200 px-3 sm:px-4 flex items-center justify-between gap-2 shadow-2xs flex-shrink-0 z-10">
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Mobile sidebar expansion trigger */}
           <button
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="lg:hidden p-1.5 hover:bg-gray-100 rounded text-gray-600 transition-colors"
+            className="md:hidden p-1.5 hover:bg-gray-100 rounded text-gray-600 transition-colors cursor-pointer"
+            title="Toggle Navigation Menu"
           >
             <Menu className="w-4.5 h-4.5" />
           </button>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             <img 
               src="/logo.jpg" 
-              className="w-5.5 h-5.5 rounded object-cover shadow-xs border border-gray-200" 
+              className="w-5.5 h-5.5 rounded object-cover shadow-xs border border-gray-200 shrink-0" 
               alt="logo" 
             />
-            <span className="text-xs sm:text-sm font-extrabold text-gray-950 tracking-tight flex items-center gap-1">
+            <span className="text-xs sm:text-sm font-extrabold text-gray-950 tracking-tight flex items-center gap-1 whitespace-nowrap">
               Tonygists Mail
-              <span className="text-[8px] font-extrabold px-1.5 py-0.2 bg-blue-50 text-blue-700 rounded-full border border-blue-100 hidden sm:inline-block uppercase tracking-wider">Workplace</span>
+              <span className="text-[8px] font-extrabold px-1.5 py-0.2 bg-blue-50 text-blue-700 rounded-full border border-blue-100 hidden sm:inline-block uppercase tracking-wider whitespace-nowrap">Workplace</span>
             </span>
           </div>
         </div>
 
         {/* Global Search box (Middle) */}
-        <div className="flex items-center w-36 xs:w-48 sm:w-64 lg:w-80 relative">
+        <div className="flex items-center flex-1 min-w-0 max-w-xs sm:max-w-sm lg:max-w-md mx-1 sm:mx-2 relative">
           <input
             type="text"
             value={globalSearchQuery}
             onChange={(e) => setGlobalSearchQuery(e.target.value)}
             placeholder="Search across all custom mailboxes..."
-            className="w-full pl-8 pr-8 py-1 bg-gray-100 border-none rounded text-[11px] placeholder-gray-400 outline-none text-gray-700 focus:ring-1 focus:ring-blue-500"
+            className="w-full min-w-0 pl-8 pr-8 py-1 bg-gray-100 border-none rounded text-[11px] placeholder-gray-400 outline-none text-gray-700 focus:ring-1 focus:ring-blue-500"
           />
-          <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5" />
+          <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 pointer-events-none" />
           {globalSearchQuery && (
             <button
               onClick={() => setGlobalSearchQuery("")}
@@ -1269,45 +1270,45 @@ export default function App() {
         </div>
 
         {/* User profile, simulator & admin indicators */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           
           {/* Custom Domain Request Module Button */}
           <button
             onClick={() => setShowCustomDomainPortal(true)}
-            className="flex items-center gap-1 px-2.5 py-1 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-extrabold text-[10px] sm:text-[11px] rounded border border-blue-600 transition-all shadow-3xs cursor-pointer uppercase tracking-wider"
+            className="flex items-center gap-1 px-2 sm:px-2.5 py-1 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-extrabold text-[10px] sm:text-[11px] rounded border border-blue-600 transition-all shadow-3xs cursor-pointer uppercase tracking-wider whitespace-nowrap shrink-0"
             title="Request Custom Domain or CBT Portal"
           >
-            <Globe className="w-3.5 h-3.5 animate-pulse" />
-            <span className="hidden xs:inline">Request Domain</span>
+            <Globe className="w-3.5 h-3.5 animate-pulse shrink-0" />
+            <span className="hidden xl:inline">Request Domain</span>
           </button>
 
           {/* External Email SMTP Simulator Tool */}
           <button
             onClick={() => setShowSimulator(true)}
-            className="flex items-center gap-1 px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-extrabold text-[10px] rounded border border-emerald-200 transition-colors shadow-3xs cursor-pointer uppercase tracking-wider"
+            className="flex items-center gap-1 px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-extrabold text-[10px] rounded border border-emerald-200 transition-colors shadow-3xs cursor-pointer uppercase tracking-wider whitespace-nowrap shrink-0"
+            title="Simulate Incoming Email"
           >
-            <ArrowDownCircle className="w-3.5 h-3.5 text-emerald-600" />
-            <span className="hidden xs:inline">Simulate</span>
+            <ArrowDownCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span className="hidden xl:inline">Simulate</span>
           </button>
-
-
 
           {(currentUser?.email?.trim().toLowerCase() === "tonygiststv@gmail.com" || currentUser?.email?.trim().toLowerCase() === "tonygists@gmail.com") && (
             <button
               onClick={handleOpenAdmin}
-              className="flex items-center gap-1 px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 font-extrabold text-[10px] sm:text-[11px] rounded border border-blue-200 transition-colors shadow-2xs cursor-pointer uppercase tracking-wider"
+              className="flex items-center gap-1 px-2 sm:px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 font-extrabold text-[10px] sm:text-[11px] rounded border border-blue-200 transition-colors shadow-2xs cursor-pointer uppercase tracking-wider whitespace-nowrap shrink-0"
+              title="Open Multi-Domain Admin Console"
             >
-              <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />
+              <ShieldCheck className="w-3.5 h-3.5 text-blue-600 shrink-0" />
               <span className="hidden sm:inline">Admin Console</span>
               <span className="sm:hidden">Admin</span>
             </button>
           )}
 
-          <div className="w-px h-5 bg-gray-200 hidden sm:block" />
+          <div className="w-px h-5 bg-gray-200 hidden sm:block shrink-0" />
 
           {/* User Profile Avatar Card with logout capability */}
           {activeMailbox ? (
-            <div className="relative">
+            <div className="relative shrink-0">
               <div 
                 onClick={() => setShowProfileMenu(!showProfileMenu)}
                 className={`flex items-center gap-1.5 py-0.5 pl-0.5 pr-1 sm:pr-2.5 rounded-full border transition-all cursor-pointer select-none ${showProfileMenu ? 'bg-indigo-50 border-indigo-200 shadow-2xs' : 'bg-gray-50 hover:bg-gray-100 border-gray-200'}`}
@@ -1319,16 +1320,16 @@ export default function App() {
                 >
                   {activeMailbox.name.split(" ").map(w => w[0]).join("").toUpperCase()}
                 </div>
-                <div className="text-left hidden lg:block select-none leading-none">
-                  <div className="text-[11px] font-extrabold text-gray-800 leading-none">{activeMailbox.name}</div>
-                  <div className="text-[8px] font-mono text-gray-400 mt-0.5 leading-none">{activeMailbox.id}</div>
+                <div className="text-left hidden lg:block select-none leading-none min-w-0 max-w-[140px] xl:max-w-[190px]">
+                  <div className="text-[11px] font-extrabold text-gray-800 leading-none truncate">{activeMailbox.name}</div>
+                  <div className="text-[8px] font-mono text-gray-400 mt-0.5 leading-none truncate">{activeMailbox.id}</div>
                 </div>
                 <LogOut 
                   onClick={(e) => {
                     e.stopPropagation();
                     handleLogout();
                   }}
-                  className="w-3 h-3 text-gray-400 hover:text-red-600 hidden sm:block ml-0.5" 
+                  className="w-3 h-3 text-gray-400 hover:text-red-600 hidden sm:block ml-0.5 shrink-0" 
                   title="Log Out of Workspace"
                 />
               </div>
@@ -1437,14 +1438,14 @@ export default function App() {
         {mobileMenuOpen && (
           <div 
             onClick={() => setMobileMenuOpen(false)}
-            className="lg:hidden fixed inset-0 bg-gray-900/40 z-30 transition-opacity"
+            className="md:hidden fixed inset-0 bg-gray-900/40 z-30 transition-opacity"
           />
         )}
 
         {/* Sidebar Container (Responsive Slider & Desktop Fixed) */}
         <div className={`
-          fixed lg:relative top-0 bottom-0 left-0 w-72 bg-white border-r border-gray-200 z-40 transition-transform duration-300 transform 
-          ${mobileMenuOpen ? "translate-x-0 flex" : "-translate-x-full hidden lg:flex"} lg:translate-x-0 flex-shrink-0 h-full
+          fixed md:relative top-0 bottom-0 left-0 w-72 md:w-64 lg:w-72 bg-white border-r border-gray-200 z-40 transition-transform duration-300 transform 
+          ${mobileMenuOpen ? "translate-x-0 flex" : "-translate-x-full hidden md:flex"} md:translate-x-0 flex-shrink-0 h-full
         `}>
           <Sidebar
             mailboxes={mailboxes}
@@ -1493,12 +1494,12 @@ export default function App() {
 
         {/* MAIN MAIL WORKSPACE (Split panels responsive toggling) */}
         {activeTabId === "mail" ? (
-          <div className="flex-1 flex overflow-hidden bg-white">
+          <div className="flex-1 min-w-0 flex overflow-hidden bg-white">
             
             {/* Middle Mail items list */}
             <div className={`
-              w-full lg:w-80 xl:w-96 flex-shrink-0 h-full border-r border-gray-200 bg-white
-              ${currentMobilePanel === "viewer" && selectedEmail ? "hidden lg:block" : "block"}
+              w-full md:w-64 lg:w-80 xl:w-96 flex-shrink-0 h-full border-r border-gray-200 bg-white
+              ${currentMobilePanel === "viewer" && selectedEmail ? "hidden md:block" : "block"}
             `}>
               <MailList
                 emails={folderEmails}
@@ -1544,17 +1545,17 @@ export default function App() {
 
             {/* Right Detailed Reading Area */}
             <div className={`
-              flex-1 h-full bg-white flex flex-col overflow-hidden
-              ${currentMobilePanel !== "viewer" || !selectedEmail ? "hidden lg:flex" : "flex"}
+              flex-1 min-w-0 h-full bg-white flex flex-col overflow-hidden
+              ${currentMobilePanel !== "viewer" || !selectedEmail ? "hidden md:flex" : "flex"}
             `}>
               {selectedEmail ? (
                 <div className="flex-1 flex flex-col overflow-hidden relative">
                   
                   {/* Mobile Back Button */}
-                  <div className="lg:hidden px-4 py-2 bg-gray-50 border-b border-gray-100 flex items-center">
+                  <div className="md:hidden px-4 py-2 bg-gray-50 border-b border-gray-100 flex items-center">
                     <button
                       onClick={() => setCurrentMobilePanel("list")}
-                      className="flex items-center gap-1 text-xs font-bold text-blue-600"
+                      className="flex items-center gap-1 text-xs font-bold text-blue-600 cursor-pointer"
                     >
                       <ChevronLeft className="w-4 h-4" /> Back to List
                     </button>

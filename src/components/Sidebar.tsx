@@ -176,9 +176,9 @@ export default function Sidebar({
   ];
 
   return (
-    <div id="zoho-sidebar" className="w-full h-full bg-white text-gray-700 flex border-r border-gray-200 flex-row select-none">
+    <div id="zoho-sidebar" className="w-full h-full bg-white text-gray-700 flex flex-row select-none">
       {/* 1. Left Extreme Utility Strip (Zoho Ecosystem panel) - Custom Navy Dark background as requested */}
-      <div className="w-16 bg-[#2c3e50] flex flex-col items-center py-4 justify-between flex-shrink-0 text-gray-300">
+      <div className="w-14 lg:w-16 bg-[#2c3e50] flex flex-col items-center py-4 justify-between flex-shrink-0 text-gray-300">
         <div className="flex flex-col gap-5 items-center w-full">
           {/* Main Logo Container */}
           <div className="flex flex-col items-center gap-1">
@@ -231,9 +231,9 @@ export default function Sidebar({
       </div>
 
       {/* 2. Main Mail Navigation Hierarchy */}
-      <div className="flex-1 flex flex-col justify-between py-4 overflow-hidden bg-white text-gray-700">
+      <div className="flex-1 min-w-0 flex flex-col justify-between pt-4 overflow-hidden bg-white text-gray-700">
         {/* Navigation lists */}
-        <div className="space-y-4 flex-1 overflow-y-auto px-3">
+        <div className="space-y-4 flex-1 min-h-0 overflow-y-auto px-3 pb-3">
           
           {/* Active Profile Switcher */}
           <div className="bg-gray-50 p-2.5 rounded-md border border-gray-200 space-y-1.5">
@@ -536,7 +536,7 @@ export default function Sidebar({
         </div>
 
         {/* Disk Space Meter & Upgrade Options */}
-        <div className="p-3 border-t border-gray-100 bg-white space-y-2">
+        <div className="p-3 border-t border-gray-100 bg-white space-y-2 flex-shrink-0">
           <div className="flex items-center justify-between text-[10px] font-bold text-gray-500 px-1">
             <span className="uppercase text-[9px] font-extrabold tracking-wider bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded border border-blue-200">
               {userPlan} Space

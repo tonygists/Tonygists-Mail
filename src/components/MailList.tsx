@@ -374,7 +374,7 @@ export default function MailList({
   };
 
   return (
-    <div id="mail-list-panel" className="w-80 border-r border-gray-200 bg-white flex flex-col h-full flex-shrink-0 select-text">
+    <div id="mail-list-panel" className="w-full min-w-0 bg-white flex flex-col h-full select-text">
       
       {/* 1. List Search & Sorter panel */}
       <div className="p-3 border-b border-gray-100 space-y-2 flex-shrink-0 bg-white">

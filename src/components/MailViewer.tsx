@@ -1879,7 +1879,7 @@ export default function MailViewer({
         </div>
 
         {/* Tonygists AI Smart Assistant Panel (Docked on Right) */}
-        <div className="w-full lg:w-72 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-4 flex flex-col justify-between lg:overflow-y-auto flex-shrink-0 text-slate-700 dark:text-slate-300 select-text">
+        <div className="w-full lg:w-64 xl:w-72 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-4 flex flex-col justify-between lg:overflow-y-auto flex-shrink-0 text-slate-700 dark:text-slate-300 select-text">
           <div className="space-y-5">
             <div className="flex items-center gap-2">
               <div className="p-1.5 bg-blue-600 text-white rounded-lg shadow-2xs">

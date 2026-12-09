@@ -5404,7 +5404,18 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
   // 10. Static Asset Serving (Frontend SPA)
   // --------------------------------------------------------------------------
   if (env.ASSETS) {
-    return await env.ASSETS.fetch(request);
+    const assetRes = await env.ASSETS.fetch(request);
+    const contentType = assetRes.headers.get("Content-Type") || "";
+    if (contentType.includes("text/html")) {
+      const headers = new Headers(assetRes.headers);
+      headers.set("Cache-Control", "no-cache, no-store, must-revalidate");
+      return new Response(assetRes.body, {
+        status: assetRes.status,
+        statusText: assetRes.statusText,
+        headers
+      });
+    }
+    return assetRes;
   }
 
   return jsonResponse({

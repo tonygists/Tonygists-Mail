@@ -14418,7 +14418,12 @@ https://appstore.tonygists.name.ng/?app=tg-calendar`,
       resendEmailId: "d8f29bd0-05e9-41a0-a4d2-9924f24c9b50",
       attachments: [],
       labels: [],
-      status: "received"
+      status: "received",
+      deleted: true,
+      trashedAt: 1796822942695,
+      restoredAt: 1796822942261,
+      updatedAt: 1796822942695,
+      previousFolder: "inbox"
     },
     "inbound-tonygiststv@tonygistsmail.name.ng-d077aaf25a95ac8fa87870353ef08185796ceb5e828d1b98a57d2e8f3694a322": {
       id: "inbound-tonygiststv@tonygistsmail.name.ng-d077aaf25a95ac8fa87870353ef08185796ceb5e828d1b98a57d2e8f3694a322",
@@ -31466,7 +31471,18 @@ Recipient: ${toEmail}`;
     return jsonResponse({ error: `API route ${method} ${path} not found` }, 404);
   }
   if (env2.ASSETS) {
-    return await env2.ASSETS.fetch(request);
+    const assetRes = await env2.ASSETS.fetch(request);
+    const contentType = assetRes.headers.get("Content-Type") || "";
+    if (contentType.includes("text/html")) {
+      const headers = new Headers(assetRes.headers);
+      headers.set("Cache-Control", "no-cache, no-store, must-revalidate");
+      return new Response(assetRes.body, {
+        status: assetRes.status,
+        statusText: assetRes.statusText,
+        headers
+      });
+    }
+    return assetRes;
   }
   return jsonResponse({
     status: "ok",

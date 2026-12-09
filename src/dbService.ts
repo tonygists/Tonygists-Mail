@@ -65,16 +65,45 @@ function cleanTokenVal(val: string | null | undefined): string | null {
   return trimmed;
 }
 
+function isTokenExpiredClientSide(token: string | null): boolean {
+  if (!token) return true;
+  if (token.startsWith("cf-token-")) return true;
+  if (token.startsWith("cf-v1.") || token.split(".").length === 3) {
+    try {
+      const b64 = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+      const jsonStr = typeof atob === "function" ? atob(b64) : "";
+      if (jsonStr) {
+        const payload = JSON.parse(jsonStr);
+        const rawExp = Number(payload?.exp || 0);
+        if (rawExp > 0) {
+          const expMs = rawExp > 1e12 ? rawExp : rawExp * 1000;
+          if (expMs <= Date.now()) return true;
+        }
+      }
+    } catch (e) {}
+  }
+  return false;
+}
+
 export function getAuthHeaders(extraHeaders: Record<string, string> = {}): Record<string, string> {
   let token = typeof window !== "undefined" ? cleanTokenVal(localStorage.getItem("tg_session_token")) : null;
+  if (token && isTokenExpiredClientSide(token)) {
+    token = null;
+  }
+
   let userEmail = "";
   try {
     const rawUser = typeof window !== "undefined" ? localStorage.getItem("tg_mail_user") : null;
     if (rawUser) {
       const u = JSON.parse(rawUser);
       userEmail = String(u.email || u.id || u.mailboxId || "").trim().toLowerCase();
-      if (!token || token.startsWith("cf-token-")) {
-        token = cleanTokenVal(u.sessionToken || u.token) || userEmail || token;
+      if (!token) {
+        const candidate = cleanTokenVal(u.sessionToken || u.token);
+        if (candidate && !isTokenExpiredClientSide(candidate)) {
+          token = candidate;
+        } else {
+          token = userEmail || null;
+        }
       }
     }
   } catch (e) {}
@@ -135,16 +164,37 @@ export async function ensureFreshServerSession(): Promise<boolean> {
         }
       }
 
-      // 2. Otherwise check if /api/auth/me succeeds with x-user-email fallback
+      // 2. Otherwise verify session via /api/auth/me (clearing stale/rejected token if needed for password accounts)
       const headers = getAuthHeaders();
-      if (headers["x-user-email"]) {
-        const meRes = await fetch("/api/auth/me", { headers, credentials: "include" });
+      const userEmail = headers["x-user-email"] || "";
+      if (userEmail) {
+        let meRes = await fetch("/api/auth/me", { headers, credentials: "include" });
+        let rejectedPreviousToken = false;
+
+        if (meRes.status === 401) {
+          rejectedPreviousToken = true;
+          localStorage.removeItem("tg_session_token");
+          meRes = await fetch("/api/auth/me", {
+            headers: {
+              "Authorization": `Bearer ${userEmail}`,
+              "x-user-email": userEmail,
+              "x-session-token": userEmail
+            },
+            credentials: "include"
+          });
+        }
+
         if (meRes.ok) {
           const meData = await safeParseJson(meRes);
           if (meData?.authenticated && meData.user) {
             localStorage.setItem("tg_mail_user", JSON.stringify(meData.user));
-            if (!cleanTokenVal(localStorage.getItem("tg_session_token"))) {
-              localStorage.setItem("tg_session_token", headers["x-user-email"]);
+            const nextToken =
+              cleanTokenVal(meData.token) ||
+              cleanTokenVal(meData.user.sessionToken || meData.user.token) ||
+              userEmail;
+            const currentStored = cleanTokenVal(localStorage.getItem("tg_session_token"));
+            if (rejectedPreviousToken || !currentStored || isTokenExpiredClientSide(currentStored) || currentStored.startsWith("cf-session-")) {
+              localStorage.setItem("tg_session_token", nextToken);
             }
             return true;
           }
@@ -3611,12 +3661,15 @@ export const dbService = {
   },
 
   async restoreEmailFromTrash(emailId: string, mailboxId?: string, targetFolder?: string) {
+    const existingSnap = getCurrentEmailSnapshot(emailId, mailboxId);
+    const effectiveMb = String(mailboxId || existingSnap?.mailboxId || existingSnap?.ownerId || "").trim().toLowerCase() || undefined;
+
     const res = await fetchWithAuthRetry("/api/mail/restore", {
       method: "POST",
       body: JSON.stringify({
         id: emailId,
         ...(targetFolder ? { targetFolder } : {}),
-        mailboxId
+        ...(effectiveMb ? { mailboxId: effectiveMb } : {})
       })
     }, { "Content-Type": "application/json" });
     const data = await safeParseJson(res);
@@ -3625,26 +3678,27 @@ export const dbService = {
     }
 
     const restoredFolder = data?.restoredItems?.[0]?.folder || data?.folder || targetFolder || "inbox";
+    const now = Date.now();
+    const restorePatch = {
+      folder: restoredFolder,
+      deleted: false,
+      trashedAt: null,
+      restoredAt: now,
+      updatedAt: now,
+      ...(effectiveMb ? { mailboxId: effectiveMb } : {})
+    };
+
+    recordUserEmailMutation([emailId], restorePatch, false, effectiveMb);
     removeClientTombstone(emailId);
     removeClientTrashed(emailId);
     purgeLocalCachesForEmails([emailId], restoredFolder);
 
     mutateLocalEmails([], {
-      [emailId]: {
-        folder: restoredFolder,
-        deleted: false,
-        trashedAt: null,
-        restoredAt: Date.now()
-      }
-    });
+      [emailId]: restorePatch
+    }, undefined, false, effectiveMb);
 
     try {
-      await updateDoc(doc(db, EMAILS_COL, emailId), {
-        folder: restoredFolder,
-        deleted: false,
-        trashedAt: null,
-        restoredAt: Date.now()
-      });
+      await updateDoc(doc(db, EMAILS_COL, emailId), restorePatch);
     } catch (dbErr: any) {
       console.warn("[QUOTA] Firestore direct update note:", dbErr);
     }
@@ -3660,13 +3714,15 @@ export const dbService = {
 
   async bulkRestoreEmailsFromTrash(emailIds: string[], mailboxId?: string, targetFolder?: string) {
     if (emailIds.length === 0) return { restoredIds: [], restoredItems: [], failedIds: [], partial: false };
+    const firstSnap = getCurrentEmailSnapshot(emailIds[0], mailboxId);
+    const effectiveMb = String(mailboxId || firstSnap?.mailboxId || firstSnap?.ownerId || "").trim().toLowerCase() || undefined;
 
     const res = await fetchWithAuthRetry("/api/mail/restore", {
       method: "POST",
       body: JSON.stringify({
         ids: emailIds,
         ...(targetFolder ? { targetFolder } : {}),
-        mailboxId
+        ...(effectiveMb ? { mailboxId: effectiveMb } : {})
       })
     }, { "Content-Type": "application/json" });
     const result = await safeParseJson(res);
@@ -3681,6 +3737,7 @@ export const dbService = {
     const failedIds: Array<{ id: string; reason: string }> = Array.isArray(result?.failedIds) ? result.failedIds : [];
 
     if (restoredIds.length > 0) {
+      const now = Date.now();
       removeClientTombstone(restoredIds);
       removeClientTrashed(restoredIds);
 
@@ -3688,12 +3745,16 @@ export const dbService = {
       const byFolder = new Map<string, string[]>();
       restoredItems.forEach(item => {
         const dest = item.folder || targetFolder || "inbox";
-        updates[item.id] = {
+        const patch = {
           folder: dest,
           deleted: false,
           trashedAt: null,
-          restoredAt: Date.now()
+          restoredAt: now,
+          updatedAt: now,
+          ...(effectiveMb ? { mailboxId: effectiveMb } : {})
         };
+        updates[item.id] = patch;
+        recordUserEmailMutation([item.id], patch, false, effectiveMb);
         const arr = byFolder.get(dest) || [];
         arr.push(item.id);
         byFolder.set(dest, arr);
@@ -3701,7 +3762,7 @@ export const dbService = {
       byFolder.forEach((idsInFolder, destFolder) => {
         purgeLocalCachesForEmails(idsInFolder, destFolder);
       });
-      mutateLocalEmails([], updates);
+      mutateLocalEmails([], updates, undefined, false, effectiveMb);
 
       try {
         const batch = writeBatch(db);
@@ -3710,7 +3771,9 @@ export const dbService = {
             folder: item.folder || targetFolder || "inbox",
             deleted: false,
             trashedAt: null,
-            restoredAt: Date.now()
+            restoredAt: now,
+            updatedAt: now,
+            ...(effectiveMb ? { mailboxId: effectiveMb } : {})
           });
         });
         await batch.commit();

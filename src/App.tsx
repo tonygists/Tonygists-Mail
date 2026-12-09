@@ -134,7 +134,13 @@ export default function App() {
             localStorage.setItem("tg_mail_user", JSON.stringify(data.user));
           }
         } else if (res.status === 401) {
-          await ensureFreshServerSession();
+          const refreshed = await ensureFreshServerSession();
+          if (refreshed) {
+            try {
+              const saved = localStorage.getItem("tg_mail_user");
+              if (saved) setRawCurrentUser(JSON.parse(saved));
+            } catch (e) {}
+          }
         }
       } catch (e) {
         // Session check error or not logged in
@@ -213,6 +219,7 @@ export default function App() {
   const [quotaError, setQuotaError] = useState<boolean>(false);
   const [dismissedQuotaError, setDismissedQuotaError] = useState<boolean>(false);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [restoringIds, setRestoringIds] = useState<string[]>([]);
 
   // Toast Notifications & Confirmation Modal States (replaces browser alert/confirm)
   const [toasts, setToasts] = useState<Array<{ id: string; type: "success" | "error" | "warning" | "info"; message: string }>>([]);
@@ -614,15 +621,20 @@ export default function App() {
   };
 
   const handleRestoreEmail = async (id: string) => {
+    if (!id || restoringIds.includes(id)) return;
     const targetMailbox = activeMailbox?.id || rawCurrentUser?.mailboxId || rawCurrentUser?.email;
+    setRestoringIds(prev => (prev.includes(id) ? prev : [...prev, id]));
     try {
-      const res = await dbService.restoreEmailFromTrash(id, targetMailbox);
+      await dbService.restoreEmailFromTrash(id, targetMailbox);
       if (selectedEmail?.id === id) setSelectedEmail(null);
       await refreshInboxUnreadCount();
-      addToast("success", `Restored email to ${res.folder || "inbox"}.`);
+      triggerManualRefresh().catch(() => {});
+      addToast("success", "Email successfully restored.");
     } catch (err: any) {
       console.error("Failed to restore email:", err);
-      addToast("error", err?.message || "Failed to restore email from Trash.");
+      addToast("error", err?.message ? `Could not restore email: ${err.message}` : "Failed to restore email from Trash.");
+    } finally {
+      setRestoringIds(prev => prev.filter(item => item !== id));
     }
   };
 
@@ -703,23 +715,32 @@ export default function App() {
   };
 
   const handleBulkRestoreEmails = async (ids: string[]) => {
-    if (ids.length === 0) return { succeededIds: [], failedIds: [] };
+    const pendingIds = ids.filter(id => id && !restoringIds.includes(id));
+    if (pendingIds.length === 0) return { succeededIds: [], failedIds: [] };
+    const targetMailbox = activeMailbox?.id || rawCurrentUser?.mailboxId || rawCurrentUser?.email;
+    setRestoringIds(prev => Array.from(new Set([...prev, ...pendingIds])));
     try {
-      const res = await dbService.bulkRestoreEmailsFromTrash(ids, activeMailbox?.id);
+      const res = await dbService.bulkRestoreEmailsFromTrash(pendingIds, targetMailbox);
       if (selectedEmail && res.restoredIds.includes(selectedEmail.id)) setSelectedEmail(null);
       await refreshInboxUnreadCount();
+      triggerManualRefresh().catch(() => {});
       if (res.failedIds.length > 0 && res.restoredIds.length > 0) {
         addToast("warning", `Restored ${res.restoredIds.length} email(s); ${res.failedIds.length} failed.`);
-      } else if (res.restoredIds.length > 0) {
-        addToast("success", `Restored ${res.restoredIds.length} email(s).`);
+      } else if (res.restoredIds.length === 1) {
+        addToast("success", "Email successfully restored.");
+      } else if (res.restoredIds.length > 1) {
+        addToast("success", `Restored ${res.restoredIds.length} emails successfully.`);
       } else {
         addToast("error", "No emails were restored.");
       }
       return { succeededIds: res.restoredIds, failedIds: res.failedIds };
     } catch (err: any) {
       console.error("Failed to bulk restore emails:", err);
-      addToast("error", err?.message || "Could not restore selected emails.");
-      return { succeededIds: [], failedIds: ids.map(id => ({ id, reason: err?.message })) };
+      addToast("error", err?.message ? `Could not restore selected emails: ${err.message}` : "Could not restore selected emails.");
+      return { succeededIds: [], failedIds: pendingIds.map(id => ({ id, reason: err?.message })) };
+    } finally {
+      const doneSet = new Set(pendingIds);
+      setRestoringIds(prev => prev.filter(item => !doneSet.has(item)));
     }
   };
 
@@ -1517,6 +1538,7 @@ export default function App() {
                 hasMore={emails.length === emailLimit}
                 onManualRefresh={handleManualRefresh}
                 isRefreshing={isRefreshing}
+                restoringIds={restoringIds}
               />
             </div>
 
@@ -1549,6 +1571,7 @@ export default function App() {
                     onMoveToFolder={handleMoveToFolder}
                     onDeleteEmail={handleDeleteEmail}
                     onRestoreEmail={handleRestoreEmail}
+                    isRestoring={restoringIds.includes(selectedEmail.id)}
                     onUpdateLabels={handleUpdateLabels}
                     onTriggerComposeAction={handleTriggerComposeAction}
                   />

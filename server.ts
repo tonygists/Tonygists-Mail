@@ -77,7 +77,8 @@ import {
   passwordResetHandler,
   googleVerifyHandler,
   getCurrentUser,
-  extractToken
+  extractToken,
+  extractCandidateTokens
 } from "./server/auth";
 import {
   getAllUsers,
@@ -5376,8 +5377,8 @@ function resolveRegisteredEmailOrMailbox(raw: string): string | null {
 
 // Helper to extract authenticated user identity strictly from auth headers/cookies (never from body or query params)
 function getAuthenticatedUserEmail(req: express.Request): string | null {
-  const token = extractToken(req);
-  if (token && token !== "null" && token !== "undefined") {
+  const candidateTokens = extractCandidateTokens(req);
+  for (const token of candidateTokens) {
     try {
       const u = validateSession(token);
       if (u && u.email) return u.email.toLowerCase();
@@ -5387,7 +5388,9 @@ function getAuthenticatedUserEmail(req: express.Request): string | null {
         const parts = token.split(".");
         if (parts.length === 3) {
           const payload = JSON.parse(Buffer.from(parts[1].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8"));
-          if (payload?.email && (!payload.exp || Number(payload.exp) > Date.now())) {
+          const rawExp = Number(payload?.exp || 0);
+          const expMs = rawExp > 1e12 ? rawExp : rawExp * 1000;
+          if (payload?.email && (!rawExp || expMs > Date.now())) {
             const matched = resolveRegisteredEmailOrMailbox(String(payload.email));
             if (matched) return matched;
           }
@@ -5401,7 +5404,9 @@ function getAuthenticatedUserEmail(req: express.Request): string | null {
     if (token.split(".").length === 3) {
       try {
         const payload = JSON.parse(Buffer.from(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8"));
-        if (payload?.email && (!payload.exp || Number(payload.exp) * 1000 > Date.now())) {
+        const rawExp = Number(payload?.exp || 0);
+        const expMs = rawExp > 1e12 ? rawExp : rawExp * 1000;
+        if (payload?.email && (!rawExp || expMs > Date.now())) {
           const matched = resolveRegisteredEmailOrMailbox(String(payload.email));
           if (matched) return matched;
         }
@@ -5419,8 +5424,8 @@ function getAuthenticatedUserEmail(req: express.Request): string | null {
 }
 
 export function getAuthenticatedUser(req: express.Request): any | null {
-  const token = extractToken(req);
-  if (token && token !== "null" && token !== "undefined") {
+  const candidateTokens = extractCandidateTokens(req);
+  for (const token of candidateTokens) {
     try {
       const user = validateSession(token);
       if (user) return user;
@@ -7274,6 +7279,13 @@ app.all(["/api/mail/restore", "/api/mail/restore/"], async (req, res) => {
       return res.status(401).json({ success: false, error: "UNAUTHORIZED", message: "Authentication required" });
     }
     const { id, ids, emailId, emailIds, targetFolder, mailboxId } = (req.body || {});
+    const requestedMailbox = String(
+      mailboxId ||
+      req.body?.userEmail ||
+      req.query.mailboxId ||
+      req.query.userEmail ||
+      ""
+    ).trim().toLowerCase();
     const targetIds: string[] = [];
     if (Array.isArray(ids)) targetIds.push(...ids.map(String).filter(Boolean));
     if (Array.isArray(emailIds)) targetIds.push(...emailIds.map(String).filter(Boolean));
@@ -7293,7 +7305,11 @@ app.all(["/api/mail/restore", "/api/mail/restore/"], async (req, res) => {
     const failedIds: Array<{ id: string; reason: string; status: number }> = [];
 
     for (const targetId of targetIds) {
-      const { docId, record, mailboxId: emailMb } = findEmailRecordAcrossStores(targetId);
+      let resolved = findEmailRecordAcrossStores(targetId, requestedMailbox || undefined);
+      if (!resolved.record && requestedMailbox) {
+        resolved = findEmailRecordAcrossStores(targetId);
+      }
+      const { docId, record, mailboxId: emailMb } = resolved;
       if (!record) {
         failedIds.push({ id: targetId, reason: "Email not found", status: 404 });
         continue;
@@ -7303,8 +7319,9 @@ app.all(["/api/mail/restore", "/api/mail/restore/"], async (req, res) => {
         continue;
       }
 
-      const prevFolder = record.previousFolder && String(record.previousFolder).trim().toLowerCase() !== "trash"
-        ? String(record.previousFolder).trim().toLowerCase()
+      const rawPrev = record.previousFolder || record.previous_folder || "";
+      const prevFolder = rawPrev && String(rawPrev).trim().toLowerCase() !== "trash"
+        ? String(rawPrev).trim().toLowerCase()
         : "inbox";
       const restoreDest = (explicitFolder && explicitFolder !== "auto" && explicitFolder !== "trash")
         ? explicitFolder
@@ -7338,9 +7355,9 @@ app.all(["/api/mail/restore", "/api/mail/restore/"], async (req, res) => {
       executeUpdateDoc("emails", docId, updateData);
 
       try {
-        updateEmailFolder(docId, restoreDest, false, null);
+        updateEmailFolder(docId, restoreDest, false, null, undefined, emailMb || undefined);
         if (record.messageId || record.message_id) {
-          updateEmailFolder(record.messageId || record.message_id, restoreDest, false, null);
+          updateEmailFolder(record.messageId || record.message_id, restoreDest, false, null, undefined, emailMb || undefined);
         }
       } catch (sqlErr) {
         console.warn("[SQLITE RESTORE WARNING]:", sqlErr);
@@ -7349,6 +7366,8 @@ app.all(["/api/mail/restore", "/api/mail/restore/"], async (req, res) => {
       const tidLower = targetId.toLowerCase();
       const docLower = docId.toLowerCase();
       const updateMem = (item: any) => {
+        const itemMb = String(item?.mailboxId || item?.ownerId || "").trim().toLowerCase();
+        if (emailMb && itemMb && itemMb !== emailMb) return;
         const match = (item.id && (String(item.id).toLowerCase() === tidLower || String(item.id).toLowerCase() === docLower)) ||
                       (item.messageId && String(item.messageId).toLowerCase() === tidLower) ||
                       (item.resendMessageId && String(item.resendMessageId).toLowerCase() === tidLower);

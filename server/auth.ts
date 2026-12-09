@@ -36,7 +36,9 @@ function decodeJwtEmail(token: string): string | null {
     if (parts.length !== 3) return null;
     const jsonStr = Buffer.from(parts[1].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
     const payload = JSON.parse(jsonStr);
-    if (payload?.exp && Number(payload.exp) * 1000 <= Date.now()) return null;
+    const rawExp = Number(payload?.exp || 0);
+    const expMs = rawExp > 1e12 ? rawExp : rawExp * 1000;
+    if (rawExp && expMs <= Date.now()) return null;
     const email = String(payload?.email || "").trim().toLowerCase();
     return email && email.includes("@") ? email : null;
   } catch (e) {
@@ -44,12 +46,18 @@ function decodeJwtEmail(token: string): string | null {
   }
 }
 
-export function extractToken(req: Request): string | null {
+export function extractCandidateTokens(req: Request): string[] {
+  const candidates: string[] = [];
+  const pushUnique = (val: unknown) => {
+    if (!isValidTokenStr(val)) return;
+    const clean = val.trim();
+    if (!candidates.includes(clean)) candidates.push(clean);
+  };
+
   // 1. From Authorization header
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith("Bearer ")) {
-    const t = authHeader.substring(7).trim();
-    if (isValidTokenStr(t)) return t;
+    pushUnique(authHeader.substring(7));
   }
 
   // 2. From Cookie header
@@ -64,27 +72,28 @@ export function extractToken(req: Request): string | null {
       const val = trimmed.slice(eqIdx + 1).trim();
       if (name === COOKIE_NAME && isValidTokenStr(val)) {
         try {
-          const decoded = decodeURIComponent(val);
-          if (isValidTokenStr(decoded)) return decoded;
+          pushUnique(decodeURIComponent(val));
         } catch (e) {
-          return val;
+          pushUnique(val);
         }
       }
     }
   }
 
   // 3. From custom x-session-token header
-  const customHeader = req.headers["x-session-token"];
-  if (isValidTokenStr(customHeader)) {
-    return customHeader.trim();
-  }
+  pushUnique(req.headers["x-session-token"]);
 
-  return null;
+  return candidates;
+}
+
+export function extractToken(req: Request): string | null {
+  const candidates = extractCandidateTokens(req);
+  return candidates.length > 0 ? candidates[0] : null;
 }
 
 export function getCurrentUser(req: Request) {
-  const token = extractToken(req);
-  if (token) {
+  const candidateTokens = extractCandidateTokens(req);
+  for (const token of candidateTokens) {
     const sessUser = validateSession(token);
     if (sessUser) return sessUser;
 
@@ -98,7 +107,9 @@ export function getCurrentUser(req: Request) {
       if (parts.length === 3) {
         try {
           const payload = JSON.parse(Buffer.from(parts[1].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8"));
-          if (payload?.email && (!payload.exp || Number(payload.exp) > Date.now())) {
+          const rawExp = Number(payload?.exp || 0);
+          const expMs = rawExp > 1e12 ? rawExp : rawExp * 1000;
+          if (payload?.email && (!rawExp || expMs > Date.now())) {
             const u = findUserByEmail(String(payload.email).toLowerCase());
             if (u) return sanitizeUser(u);
           }

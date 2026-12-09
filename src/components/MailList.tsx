@@ -71,6 +71,7 @@ interface MailListProps {
   hasMore?: boolean;
   onManualRefresh?: () => void;
   isRefreshing?: boolean;
+  restoringIds?: string[];
   isLoading?: boolean;
   error?: string | null;
   onRetry?: () => void;
@@ -104,6 +105,7 @@ export default function MailList({
   hasMore = false,
   onManualRefresh,
   isRefreshing = false,
+  restoringIds = [],
   isLoading = false,
   error = null,
   onRetry
@@ -569,12 +571,12 @@ export default function MailList({
             })) && (
               <button
                 type="button"
-                disabled={bulkBusy}
+                disabled={bulkBusy || selectedIds.some(id => restoringIds.includes(id))}
                 onClick={handleBulkRestore}
-                className="p-1 hover:bg-gray-200 text-blue-600 hover:text-blue-800 rounded cursor-pointer disabled:opacity-40"
+                className="p-1 hover:bg-gray-200 text-blue-600 hover:text-blue-800 rounded cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 title="Restore Selected from Trash"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
+                <RotateCcw className={bulkBusy ? "w-3.5 h-3.5 animate-spin" : "w-3.5 h-3.5"} />
               </button>
             )}
             
@@ -853,14 +855,15 @@ export default function MailList({
                     </button>
                     {(email.folder === "trash" || (email as any).deleted) && onRestoreEmail && (
                       <button
+                        disabled={bulkBusy || restoringIds.includes(email.id)}
                         onClick={(e) => {
                           e.stopPropagation();
                           onRestoreEmail(email.id);
                         }}
-                        className="p-1 hover:bg-gray-100 rounded text-blue-600 hover:text-blue-800 cursor-pointer"
-                        title="Restore from Trash"
+                        className="p-1 hover:bg-gray-100 rounded text-blue-600 hover:text-blue-800 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                        title={restoringIds.includes(email.id) ? "Restoring..." : "Restore from Trash"}
                       >
-                        <RotateCcw className="w-3.5 h-3.5" />
+                        <RotateCcw className={restoringIds.includes(email.id) ? "w-3.5 h-3.5 animate-spin" : "w-3.5 h-3.5"} />
                       </button>
                     )}
                   </div>

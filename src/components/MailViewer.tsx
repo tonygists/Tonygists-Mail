@@ -836,6 +836,7 @@ interface MailViewerProps {
   onMoveToFolder: (id: string, folder: string) => void;
   onDeleteEmail: (id: string) => void;
   onRestoreEmail?: (id: string) => void;
+  isRestoring?: boolean;
   onUpdateLabels: (id: string, labels: string[]) => void;
   onTriggerComposeAction: (actionType: "reply" | "replyAll" | "forward", originalEmail: Email, draftedText?: string) => void;
 }
@@ -851,6 +852,7 @@ export default function MailViewer({
   onMoveToFolder,
   onDeleteEmail,
   onRestoreEmail,
+  isRestoring = false,
   onUpdateLabels,
   onTriggerComposeAction
 }: MailViewerProps) {
@@ -1336,11 +1338,12 @@ export default function MailViewer({
           {onRestoreEmail && (activeEmail.folder === "trash" || (activeEmail as any).deleted) && (
             <button
               onClick={() => onRestoreEmail(activeEmail.id)}
-              className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-blue-600 dark:text-blue-400 hover:text-blue-700 rounded flex items-center gap-1 text-xs font-semibold cursor-pointer transition-all"
-              title="Restore from Trash"
+              disabled={isRestoring}
+              className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-blue-600 dark:text-blue-400 hover:text-blue-700 rounded flex items-center gap-1 text-xs font-semibold cursor-pointer transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+              title={isRestoring ? "Restoring..." : "Restore from Trash"}
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Restore</span>
+              {isRestoring ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">{isRestoring ? "Restoring..." : "Restore"}</span>
             </button>
           )}
           {activeEmail.folder === "spam" && (

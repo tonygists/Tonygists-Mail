@@ -1489,12 +1489,18 @@ async function resolveUserByIdentity(identifier: string, env: Env): Promise<any 
   return null;
 }
 
-function extractToken(request: Request): string | null {
+function extractCandidateTokens(request: Request): string[] {
+  const candidates: string[] = [];
+  const pushUnique = (val: string | null | undefined) => {
+    if (!isValidTokenString(val)) return;
+    const clean = String(val).trim();
+    if (!candidates.includes(clean)) candidates.push(clean);
+  };
+
   // 1. Authorization: Bearer <token>
   const authHeader = request.headers.get("Authorization") || "";
   if (authHeader.startsWith("Bearer ")) {
-    const t = authHeader.substring(7).trim();
-    if (isValidTokenString(t)) return t;
+    pushUnique(authHeader.substring(7));
   }
 
   // 2. Cookie header: tg_session=<token>
@@ -1509,131 +1515,133 @@ function extractToken(request: Request): string | null {
       const val = trimmed.slice(eqIdx + 1).trim();
       if (name === "tg_session" && isValidTokenString(val)) {
         try {
-          const decoded = decodeURIComponent(val);
-          if (isValidTokenString(decoded)) return decoded;
+          pushUnique(decodeURIComponent(val));
         } catch (e) {
-          return val;
+          pushUnique(val);
         }
       }
     }
   }
 
   // 3. x-session-token header
-  const customHeader = request.headers.get("x-session-token");
-  if (isValidTokenString(customHeader)) {
-    return customHeader.trim();
+  pushUnique(request.headers.get("x-session-token"));
+
+  return candidates;
+}
+
+function extractToken(request: Request): string | null {
+  const candidates = extractCandidateTokens(request);
+  return candidates.length > 0 ? candidates[0] : null;
+}
+
+async function resolveUserFromToken(token: string, env: Env): Promise<any | null> {
+  if (!isValidTokenString(token)) return null;
+
+  // 1a. Stateless HMAC-SHA256 signed edge token (survives isolate restarts & deploys)
+  if (token.startsWith("cf-v1.")) {
+    const claims = await verifyEdgeSessionToken(token, env);
+    if (claims && claims.email) {
+      const resolved = await resolveUserByIdentity(claims.email, env);
+      if (resolved) return resolved;
+      return {
+        id: claims.uid || claims.email,
+        email: claims.email,
+        mailbox_id: claims.mailboxId || claims.email,
+        role: claims.role || "user",
+        status: "active"
+      };
+    }
+  }
+
+  // 1b. Email directly used as bearer/session token
+  if (token.includes("@")) {
+    const resolved = await resolveUserByIdentity(token, env);
+    if (resolved) return resolved;
+  }
+
+  // 1c. In-memory sessions
+  const memSession = inMemoryEdgeDb.sessions[token];
+  if (memSession && memSession.expiresAt > Date.now()) {
+    const resolved = await resolveUserByIdentity(memSession.userEmail || memSession.userId, env);
+    if (resolved) return resolved;
+  }
+
+  // 1d. Cloudflare KV sessions
+  if (env.MAIL_KV) {
+    try {
+      const stored = await env.MAIL_KV.get(`session:${token}`);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (parsed && parsed.email) {
+          return inMemoryEdgeDb.users[parsed.email.toLowerCase().trim()] || parsed;
+        }
+      }
+    } catch (e) {}
+  }
+
+  // 1e. D1 sessions table
+  if (env.DB) {
+    try {
+      const sessRow = await env.DB.prepare("SELECT * FROM sessions WHERE id = ? AND expires_at > ? LIMIT 1")
+        .bind(token, Date.now())
+        .first();
+      if (sessRow && sessRow.user_email) {
+        const resolved = await resolveUserByIdentity(String(sessRow.user_email), env);
+        if (resolved) return resolved;
+      }
+    } catch (e) {}
+  }
+
+  // 1f. Firebase / Google JWT ID token passed as bearer
+  if (token.split(".").length === 3) {
+    const jwtPayload = decodeJwtPayload(token);
+    const jwtEmail = String(jwtPayload?.email || "").trim().toLowerCase();
+    const rawExp = Number(jwtPayload?.exp || 0);
+    const expMs = rawExp > 1e12 ? rawExp : rawExp * 1000;
+    if (jwtEmail && jwtEmail.includes("@") && (!rawExp || expMs > Date.now())) {
+      const resolved = await resolveUserByIdentity(jwtEmail, env);
+      if (resolved) return resolved;
+      return {
+        id: jwtPayload?.sub || jwtPayload?.user_id || jwtEmail,
+        email: jwtEmail,
+        name: jwtPayload?.name || jwtEmail.split("@")[0],
+        mailbox_id: `${jwtEmail.split("@")[0]}@tonygistsmail.name.ng`,
+        role: KNOWN_SUPER_ADMINS.has(jwtEmail) ? "super_admin" : "user",
+        status: "active"
+      };
+    }
+  }
+
+  // 1g. Reject unverified legacy cf-token- placeholders instead of impersonating an admin account
+
+  // 1h. Direct user ID match in D1
+  if (env.DB) {
+    try {
+      const uRowDirect = await env.DB.prepare("SELECT * FROM users WHERE LOWER(email) = ? OR id = ? LIMIT 1")
+        .bind(token.toLowerCase(), token)
+        .first();
+      if (uRowDirect) return uRowDirect;
+    } catch (e) {}
   }
 
   return null;
 }
 
 async function getAuthenticatedUser(request: Request, env: Env): Promise<any | null> {
-  const token = extractToken(request);
+  if (env.DB) {
+    await ensureD1TablesReady(env);
+  }
+
+  const candidateTokens = extractCandidateTokens(request);
   const xUserEmail = request.headers.get("x-user-email");
   const cleanXUserEmail = isValidTokenString(xUserEmail) && xUserEmail.includes("@")
     ? xUserEmail.trim().toLowerCase()
     : "";
 
-  // 1. Token / Cookie / x-session-token authentication first
-  if (token) {
-    // 1a. Stateless HMAC-SHA256 signed edge token (survives isolate restarts & deploys)
-    if (token.startsWith("cf-v1.")) {
-      const claims = await verifyEdgeSessionToken(token, env);
-      if (claims && claims.email) {
-        const resolved = await resolveUserByIdentity(claims.email, env);
-        if (resolved) return resolved;
-        return {
-          id: claims.uid || claims.email,
-          email: claims.email,
-          mailbox_id: claims.mailboxId || claims.email,
-          role: claims.role || "user",
-          status: "active"
-        };
-      }
-    }
-
-    // 1b. Email directly used as bearer/session token
-    if (token.includes("@")) {
-      const resolved = await resolveUserByIdentity(token, env);
-      if (resolved) return resolved;
-    }
-
-    // 1c. In-memory sessions
-    const memSession = inMemoryEdgeDb.sessions[token];
-    if (memSession && memSession.expiresAt > Date.now()) {
-      const resolved = await resolveUserByIdentity(memSession.userEmail || memSession.userId, env);
-      if (resolved) return resolved;
-    }
-
-    // 1d. Cloudflare KV sessions
-    if (env.MAIL_KV) {
-      try {
-        const stored = await env.MAIL_KV.get(`session:${token}`);
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (parsed && parsed.email) {
-            return inMemoryEdgeDb.users[parsed.email.toLowerCase().trim()] || parsed;
-          }
-        }
-      } catch (e) {}
-    }
-
-    // 1e. D1 sessions table
-    if (env.DB) {
-      try {
-        const sessRow = await env.DB.prepare("SELECT * FROM sessions WHERE id = ? AND expires_at > ? LIMIT 1")
-          .bind(token, Date.now())
-          .first();
-        if (sessRow && sessRow.user_email) {
-          const resolved = await resolveUserByIdentity(String(sessRow.user_email), env);
-          if (resolved) return resolved;
-        }
-      } catch (e) {}
-    }
-
-    // 1f. Firebase / Google JWT ID token passed as bearer
-    if (token.split(".").length === 3) {
-      const jwtPayload = decodeJwtPayload(token);
-      const jwtEmail = String(jwtPayload?.email || "").trim().toLowerCase();
-      if (jwtEmail && jwtEmail.includes("@") && (!jwtPayload?.exp || Number(jwtPayload.exp) * 1000 > Date.now())) {
-        const resolved = await resolveUserByIdentity(jwtEmail, env);
-        if (resolved) return resolved;
-        return {
-          id: jwtPayload?.sub || jwtPayload?.user_id || jwtEmail,
-          email: jwtEmail,
-          name: jwtPayload?.name || jwtEmail.split("@")[0],
-          mailbox_id: `${jwtEmail.split("@")[0]}@tonygistsmail.name.ng`,
-          role: KNOWN_SUPER_ADMINS.has(jwtEmail) ? "super_admin" : "user",
-          status: "active"
-        };
-      }
-    }
-
-    // 1g. Legacy cf-token- or stale cf-session- paired with valid x-user-email
-    if (cleanXUserEmail) {
-      const resolved = await resolveUserByIdentity(cleanXUserEmail, env);
-      if (resolved) return resolved;
-    }
-
-    if (token.startsWith("cf-token-")) {
-      return {
-        id: "tonygiststv@gmail.com",
-        email: "tonygiststv@gmail.com",
-        mailbox_id: "tonygiststv@tonygistsmail.name.ng",
-        role: "super_admin",
-        status: "active"
-      };
-    }
-
-    // 1h. Direct user ID match in D1
-    if (env.DB) {
-      try {
-        const uRowDirect = await env.DB.prepare("SELECT * FROM users WHERE LOWER(email) = ? OR id = ? LIMIT 1")
-          .bind(token.toLowerCase(), token)
-          .first();
-        if (uRowDirect) return uRowDirect;
-      } catch (e) {}
-    }
+  // 1. Evaluate all candidate tokens (Bearer, tg_session cookie, x-session-token)
+  for (const token of candidateTokens) {
+    const resolved = await resolveUserFromToken(token, env);
+    if (resolved) return resolved;
   }
 
   // 2. Fallback to x-user-email ONLY if it resolves to an actual registered user or mailbox (never accept query params)
@@ -1663,9 +1671,29 @@ export function isUserAuthorizedForMailbox(user: any, targetMailbox: string): bo
   const mb = inMemoryEdgeDb.mailboxes[cleanTarget];
   if (mb) {
     const owner = (mb.ownerId || mb.owner_id || "").trim().toLowerCase();
-    if (owner === cleanUserEmail || owner === user.id) return true;
+    if (owner === cleanUserEmail || owner === String(user.id || "").trim().toLowerCase()) return true;
   }
 
+  return false;
+}
+
+async function verifyMailboxAccess(user: any, targetMailbox: string, env: Env): Promise<boolean> {
+  if (isUserAuthorizedForMailbox(user, targetMailbox)) return true;
+  if (!user || !targetMailbox || !env.DB) return false;
+  const cleanTarget = targetMailbox.trim().toLowerCase();
+  const cleanUserEmail = (user.email || "").trim().toLowerCase();
+  const cleanUserId = String(user.id || "").trim().toLowerCase();
+  try {
+    const mbRow: any = await env.DB.prepare("SELECT owner_id FROM mailboxes WHERE LOWER(id) = ? LIMIT 1")
+      .bind(cleanTarget)
+      .first();
+    if (mbRow) {
+      const owner = String(mbRow.owner_id || "").trim().toLowerCase();
+      if (owner && (owner === cleanUserEmail || (cleanUserId && owner === cleanUserId))) {
+        return true;
+      }
+    }
+  } catch (e) {}
   return false;
 }
 
@@ -3224,6 +3252,19 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
         }
       } catch (e) {}
     }
+    if (existing && env.DB) {
+      try {
+        await ensureD1EmailUserStatesTable(env);
+        const canonicalId = String(existing.id || cleanTid).trim();
+        const stRow = await env.DB.prepare("SELECT * FROM email_user_states WHERE LOWER(id) = ? LIMIT 1")
+          .bind(canonicalId.toLowerCase())
+          .first();
+        if (stRow) {
+          const overlayMap = new Map<string, any>([[canonicalId.toLowerCase(), stRow]]);
+          existing = applyUserStateOverlayToEmail(existing, overlayMap);
+        }
+      } catch (e) {}
+    }
     const mailbox = existing ? String(existing.mailboxId || existing.ownerId || "").trim().toLowerCase() : "";
     return { existing, mailbox };
   };
@@ -3621,6 +3662,10 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
   // POST /api/mail/restore: Restores email from trash to original previousFolder or specified folder (single or bulk)
   if (path === "/api/mail/restore") {
     try {
+      if (env.DB) {
+        await ensureD1TablesReady(env);
+        await ensureD1SeededFromDbJson(env);
+      }
       const user = await getAuthenticatedUser(request, env);
       if (!user) {
         return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
@@ -3629,6 +3674,13 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
       const body: any = method === "GET" ? Object.fromEntries(url.searchParams) : await request.json().catch(() => ({}));
       const rawTargetFolder = body.targetFolder || url.searchParams.get("targetFolder") || "";
       const explicitFolder = rawTargetFolder ? String(rawTargetFolder).trim().toLowerCase() : "";
+      const requestedMailbox = String(
+        body.mailboxId ||
+        body.userEmail ||
+        url.searchParams.get("mailboxId") ||
+        url.searchParams.get("userEmail") ||
+        ""
+      ).trim().toLowerCase();
 
       const targetIds: string[] = Array.isArray(body.ids) && body.ids.length > 0
         ? body.ids.map((id: any) => String(id).trim()).filter(Boolean)
@@ -3644,18 +3696,23 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
       const now = Date.now();
 
       for (const targetId of targetIds) {
-        const { existing, mailbox: emailMailbox } = await resolveEdgeEmail(targetId);
+        let resolved = await resolveEdgeEmail(targetId, requestedMailbox || undefined);
+        if (!resolved.existing && requestedMailbox) {
+          resolved = await resolveEdgeEmail(targetId);
+        }
+        const { existing, mailbox: emailMailbox } = resolved;
         if (!existing) {
           failedIds.push({ id: targetId, reason: "Email not found", status: 404 });
           continue;
         }
-        if (!emailMailbox || !isUserAuthorizedForMailbox(user, emailMailbox)) {
+        if (!emailMailbox || !(await verifyMailboxAccess(user, emailMailbox, env))) {
           failedIds.push({ id: targetId, reason: "Forbidden: You do not own this email", status: 403 });
           continue;
         }
 
-        const prevFolder = existing.previousFolder && String(existing.previousFolder).trim().toLowerCase() !== "trash"
-          ? String(existing.previousFolder).trim().toLowerCase()
+        const rawPrev = existing.previousFolder || existing.previous_folder || "";
+        const prevFolder = rawPrev && String(rawPrev).trim().toLowerCase() !== "trash"
+          ? String(rawPrev).trim().toLowerCase()
           : "inbox";
         const restoreDest = (explicitFolder && explicitFolder !== "auto" && explicitFolder !== "trash")
           ? explicitFolder
@@ -3669,7 +3726,11 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
           updatedAt: now
         });
 
+        const canonicalId = String(existing.id || targetId).trim();
         delete inMemoryEdgeDb.deleted_emails[targetId];
+        delete inMemoryEdgeDb.deleted_emails[canonicalId];
+        if (existing.messageId) delete inMemoryEdgeDb.deleted_emails[String(existing.messageId).trim()];
+        if (existing.resendMessageId) delete inMemoryEdgeDb.deleted_emails[String(existing.resendMessageId).trim()];
         restoredIds.push(targetId);
         restoredItems.push({ id: targetId, folder: restoreDest });
 
@@ -3683,9 +3744,17 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
 
         if (env.DB) {
           try {
-            await env.DB.prepare("DELETE FROM deleted_emails WHERE id = ? OR message_id = ? OR resend_message_id = ?")
-              .bind(targetId, targetId, targetId)
-              .run();
+            const idsToUnmark = Array.from(new Set([
+              targetId,
+              canonicalId,
+              String(existing.messageId || "").trim(),
+              String(existing.resendMessageId || "").trim()
+            ].filter(Boolean)));
+            for (const tid of idsToUnmark) {
+              await env.DB.prepare("DELETE FROM deleted_emails WHERE id = ? OR message_id = ? OR resend_message_id = ?")
+                .bind(tid, tid, tid)
+                .run();
+            }
           } catch (e) {}
         }
       }

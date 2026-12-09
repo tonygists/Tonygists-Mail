@@ -232,8 +232,21 @@ function getRpcAuthHeaders(): Record<string, string> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (typeof window === "undefined" || !window.localStorage) return headers;
 
+  const isExpiredToken = (t: string): boolean => {
+    if (!t || t === "null" || t === "undefined" || t.startsWith("cf-token-")) return true;
+    if (t.startsWith("cf-v1.") || t.split(".").length === 3) {
+      try {
+        const jsonStr = atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"));
+        const payload = JSON.parse(jsonStr);
+        const rawExp = Number(payload?.exp || 0);
+        if (rawExp > 0 && (rawExp > 1e12 ? rawExp : rawExp * 1000) <= Date.now()) return true;
+      } catch (e) {}
+    }
+    return false;
+  };
+
   let token = localStorage.getItem("tg_session_token");
-  if (!token || token === "null" || token === "undefined" || token.startsWith("cf-token-")) {
+  if (!token || isExpiredToken(token)) {
     token = null;
   }
   let userEmail = "";
@@ -243,17 +256,28 @@ function getRpcAuthHeaders(): Record<string, string> {
       const u = JSON.parse(rawUser);
       userEmail = String(u.email || u.id || u.mailboxId || "").trim().toLowerCase();
       if (!token) {
-        const candidate = u.sessionToken || u.token || "";
-        if (candidate && candidate !== "null" && candidate !== "undefined" && !String(candidate).startsWith("cf-token-")) {
-          token = String(candidate);
+        const candidate = String(u.sessionToken || u.token || "").trim();
+        if (candidate && !isExpiredToken(candidate)) {
+          token = candidate;
         }
       }
     }
   } catch (e) {}
 
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-    headers["x-session-token"] = token;
+  if (!userEmail) {
+    try {
+      const rawMb = localStorage.getItem("tg_active_mailbox");
+      if (rawMb) {
+        const mb = JSON.parse(rawMb);
+        userEmail = String(mb.ownerId || mb.id || "").trim().toLowerCase();
+      }
+    } catch (e) {}
+  }
+
+  const effectiveToken = token || userEmail || null;
+  if (effectiveToken) {
+    headers["Authorization"] = `Bearer ${effectiveToken}`;
+    headers["x-session-token"] = effectiveToken;
   }
   if (userEmail) {
     headers["x-user-email"] = userEmail;

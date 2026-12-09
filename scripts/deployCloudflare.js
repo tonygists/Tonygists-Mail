@@ -142,23 +142,25 @@ async function main() {
   }
 
   // STEP 6: Provision Cloudflare KV Namespace
-  console.log("\nSTEP 5: Checking / Provisioning Cloudflare KV Namespace ('tonygists_mail_kv')...");
-  let kvNamespaceId = "";
+  console.log("\nSTEP 5: Checking / Provisioning Cloudflare KV Namespace ('Tonygistsmailkv')...");
+  let kvNamespaceId = "aa2c68cbc1a14f279be8d4597dc50394";
   try {
     const listKv = await cfApi(`/accounts/${accountId}/storage/kv/namespaces`, apiToken);
     if (listKv.success && Array.isArray(listKv.result)) {
-      const existingKv = listKv.result.find(k => k.title === "tonygists_mail_kv");
+      const existingKv = listKv.result.find(
+        k => k.id === kvNamespaceId || k.title === "Tonygistsmailkv" || k.title === "tonygists_mail_kv"
+      );
       if (existingKv) {
         kvNamespaceId = existingKv.id;
-        console.log(`✓ Found existing KV Namespace: ${kvNamespaceId}`);
+        console.log(`✓ Found existing KV Namespace: ${kvNamespaceId} (${existingKv.title})`);
       }
     }
 
     if (!kvNamespaceId) {
-      console.log("Creating new KV namespace 'tonygists_mail_kv'...");
+      console.log("Creating new KV namespace 'Tonygistsmailkv'...");
       const createKv = await cfApi(`/accounts/${accountId}/storage/kv/namespaces`, apiToken, {
         method: "POST",
-        body: JSON.stringify({ title: "tonygists_mail_kv" })
+        body: JSON.stringify({ title: "Tonygistsmailkv" })
       });
       if (createKv.success) {
         kvNamespaceId = createKv.result.id;

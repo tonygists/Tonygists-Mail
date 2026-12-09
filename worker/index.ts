@@ -100,7 +100,8 @@ export function resolveR2Binding(rawEnv: any): any {
       val &&
       typeof val === "object" &&
       typeof (val as any).put === "function" &&
-      typeof (val as any).get === "function"
+      typeof (val as any).get === "function" &&
+      typeof (val as any).head === "function"
     ) {
       return val;
     }
@@ -122,7 +123,12 @@ export function resolveKVBinding(rawEnv: any): any {
   if (direct && (typeof direct.getWithMetadata === "function" || typeof direct.put === "function")) return direct;
 
   for (const [, val] of Object.entries(rawEnv)) {
-    if (val && typeof val === "object" && typeof (val as any).getWithMetadata === "function") {
+    if (
+      val &&
+      typeof val === "object" &&
+      typeof (val as any).getWithMetadata === "function" &&
+      typeof (val as any).head !== "function"
+    ) {
       return val;
     }
   }
@@ -2804,7 +2810,8 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
         r2: Boolean(env.ATTACHMENTS_BUCKET),
         kv: Boolean(env.MAIL_KV),
         d1Binding: env.Tonygistsmail ? "Tonygistsmail" : (env.DB ? "DB" : null),
-        r2Binding: env.Tonygistsmailr2 ? "Tonygistsmailr2" : (env.ATTACHMENTS_BUCKET ? "ATTACHMENTS_BUCKET" : null)
+        r2Binding: env.Tonygistsmailr2 ? "Tonygistsmailr2" : (env.ATTACHMENTS_BUCKET ? "ATTACHMENTS_BUCKET" : null),
+        kvBinding: env.Tonygistsmailkv ? "Tonygistsmailkv" : (env.MAIL_KV ? "MAIL_KV" : null)
       },
       appUrl: env.APP_URL || `https://${url.host}`,
       customDomain: env.CUSTOM_DOMAIN || "tonygistsmail.name.ng"

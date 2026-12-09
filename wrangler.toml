@@ -36,7 +36,11 @@ bucket_name = "tonygists-mail"
 # Cloudflare KV binding for session tokens
 [[kv_namespaces]]
 binding = "MAIL_KV"
-id = "tonygists-mail-kv"
+id = "aa2c68cbc1a14f279be8d4597dc50394"
+
+[[kv_namespaces]]
+binding = "Tonygistsmailkv"
+id = "aa2c68cbc1a14f279be8d4597dc50394"
 
 [observability]
 enabled = true

@@ -371,13 +371,6 @@ app.use(express.json({
 }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 
-// Prevent caching of all dynamic API responses
-app.use("/api", (req, res, next) => {
-  res.set("Cache-Control", "private, no-cache, no-store, must-revalidate");
-  res.set("Pragma", "no-cache");
-  next();
-});
-
 // Auth Gate REST API Routes
 app.get("/api/auth/me", getMeHandler);
 app.post("/api/auth/login", loginUserHandler);

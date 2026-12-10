@@ -162,16 +162,6 @@ export default function App() {
     } catch (err) {
       console.error("Sign out failed:", err);
     }
-    try {
-      const keysToRemove: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && (k.startsWith("tg_mail_") || k.startsWith("tg_store_") || k.startsWith("tg_session_"))) {
-          keysToRemove.push(k);
-        }
-      }
-      keysToRemove.forEach(k => localStorage.removeItem(k));
-    } catch (e) {}
     localStorage.removeItem("tg_session_token");
     localStorage.removeItem("tg_mail_user");
     localStorage.removeItem("tg_active_mailbox");
@@ -446,9 +436,9 @@ export default function App() {
     };
   }, [activeMailbox?.id, currentFolder, emailLimit]);
 
-  // --- Automatic Resend Receiving sync when viewing Inbox (on open/switch + every 30s) ---
+  // --- Automatic Resend Receiving sync when viewing Inbox (on open/switch + every 45s) ---
   useEffect(() => {
-    if (!activeMailbox?.id || currentFolder !== "inbox") return;
+    if (!currentUser || !activeMailbox?.id || currentFolder !== "inbox") return;
     let cancelled = false;
 
     const runAutoInboundSync = async () => {
@@ -478,12 +468,12 @@ export default function App() {
     };
 
     void runAutoInboundSync();
-    const intervalId = window.setInterval(runAutoInboundSync, 30000);
+    const intervalId = window.setInterval(runAutoInboundSync, 45000);
     return () => {
       cancelled = true;
       window.clearInterval(intervalId);
     };
-  }, [activeMailbox?.id, currentFolder]);
+  }, [currentUser?.email, activeMailbox?.id, currentFolder]);
 
   // Sync recipient simulation address with currently active Mailbox to make it convenient
   useEffect(() => {

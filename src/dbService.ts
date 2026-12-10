@@ -2664,9 +2664,11 @@ export const dbService = {
       }
     };
 
-    // Never render stale cached emails on initial mount or mailbox switch;
-    // wait for the authoritative server API response to arrive to eliminate old inbox flashing
-    onUpdate([]);
+    if (initialCachedEmails.length > 0) {
+      notifyMerged();
+    } else {
+      onUpdate([]);
+    }
 
     const handleFirestoreUpdate = (firestoreItems: Email[]) => {
       if (isUnsubscribed) return;

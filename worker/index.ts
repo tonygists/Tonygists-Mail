@@ -327,6 +327,8 @@ export function jsonResponse(data: any, status = 200, headers: Record<string, st
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization, x-session-token, x-user-email, svix-id, svix-timestamp, svix-signature",
+      "Cache-Control": "private, no-cache, no-store, must-revalidate",
+      "Pragma": "no-cache",
       ...headers
     }
   });
@@ -1303,7 +1305,11 @@ const KNOWN_SUPER_ADMINS = new Set([
   "tonygiststv@gmail.com",
   "tonygists@gmail.com",
   "tonygists2@gmail.com",
-  "tonygiststv@tonygistsmail.name.ng"
+  "tonygiststv@tonygistsmail.name.ng",
+  "tony@tonygists.name.ng",
+  "tony@tonygistsmail.name.ng",
+  "tonygists@tonygists.name.ng",
+  "tonygists@tonygistsmail.name.ng"
 ]);
 
 function isValidTokenString(t: string | null | undefined): t is string {
@@ -3948,20 +3954,16 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
       }
 
       if (folderName === "inbox") {
-        if (lastInboundSyncTimestamp === 0) {
+        const hasResendKeys = Boolean(env.RESEND_API_KEY || env.RESEND_API_KEY_TONYGISTSMAIL || env.RESEND_API_KEY_TONYGISTS);
+        if (hasResendKeys && (lastInboundSyncTimestamp === 0 || Date.now() - lastInboundSyncTimestamp > 10000)) {
+          // Synchronously fetch and store fresh incoming emails before querying DB
+          // Ceiling of 2500ms guarantees user never hangs while catching all new messages immediately
           await Promise.race([
-            syncInboundReceivingEmails(env, 1).catch(err => {
-              console.warn("[WORKER COLD INBOUND SYNC WARN]:", err?.message || err);
+            syncInboundReceivingEmails(env, 2).catch(err => {
+              console.warn("[WORKER INBOUND SYNC WARN]:", err?.message || err);
             }),
-            new Promise(resolve => setTimeout(resolve, 4000))
+            new Promise(resolve => setTimeout(resolve, 2500))
           ]);
-        } else if (Date.now() - lastInboundSyncTimestamp > 15000) {
-          const bgSync = syncInboundReceivingEmails(env, 1).catch(err => {
-            console.warn("[WORKER AUTO INBOUND SYNC WARN]:", err?.message || err);
-          });
-          if (ctx && typeof ctx.waitUntil === "function") {
-            ctx.waitUntil(bgSync);
-          }
         }
       }
 
@@ -4040,7 +4042,22 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
         });
 
       matched.sort((a: any, b: any) => (b.timestamp || 0) - (a.timestamp || 0));
-      return jsonResponse({ success: true, folder: folderName, emails: matched, count: matched.length });
+      return jsonResponse({
+        success: true,
+        folder: folderName,
+        emails: matched,
+        count: matched.length,
+        storage: {
+          d1Configured: Boolean(env.DB),
+          r2Configured: Boolean(env.ATTACHMENTS_BUCKET),
+          kvConfigured: Boolean(env.MAIL_KV)
+        },
+        diagnostic: !env.DB ? "NOTICE: Cloudflare D1 database binding 'Tonygistsmail' is not yet connected to this Worker environment. Serving verified bundled emails. Please ensure Cloudflare Pages/Worker has D1 database 'tonygists-mail' bound under variable 'Tonygistsmail' or 'DB'." : undefined
+      }, 200, {
+        "X-D1-Configured": env.DB ? "true" : "false",
+        "X-R2-Configured": env.ATTACHMENTS_BUCKET ? "true" : "false",
+        "X-KV-Configured": env.MAIL_KV ? "true" : "false"
+      });
     } catch (err: any) {
       return jsonResponse({ success: false, error: err.message }, 500);
     }

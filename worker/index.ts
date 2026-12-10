@@ -853,14 +853,39 @@ async function ensureD1SeededFromDbJson(env: Env): Promise<void> {
       }
     }
 
-    // Only backfill emails if D1 has fewer rows than bundled dbJson
+    // Backfill any bundled emails missing from D1 (while respecting deleted_emails tombstones)
     const emailEntries = Object.values(inMemoryEdgeDb.emails || {});
-    const countRow = await env.DB.prepare("SELECT COUNT(*) as cnt FROM emails").first().catch(() => null);
-    const existingCount = Number(countRow?.cnt || 0);
-    if (existingCount < emailEntries.length && typeof env.DB.batch === "function") {
+    if (emailEntries.length > 0 && typeof env.DB.batch === "function") {
+      const existingIds = new Set<string>();
+      const deletedSet = new Set<string>();
+      try {
+        const exRes = await env.DB.prepare("SELECT id FROM emails").all();
+        if (exRes && Array.isArray(exRes.results)) {
+          for (const row of exRes.results as any[]) {
+            if (row?.id) existingIds.add(String(row.id).trim().toLowerCase());
+          }
+        }
+      } catch (e) {}
+      try {
+        const delRes = await env.DB.prepare("SELECT id, message_id, resend_message_id FROM deleted_emails").all();
+        if (delRes && Array.isArray(delRes.results)) {
+          for (const row of delRes.results as any[]) {
+            if (row?.id) deletedSet.add(String(row.id).trim().toLowerCase());
+            if (row?.message_id) deletedSet.add(String(row.message_id).trim().toLowerCase());
+            if (row?.resend_message_id) deletedSet.add(String(row.resend_message_id).trim().toLowerCase());
+          }
+        }
+      } catch (e) {}
+
       const emailStmts: any[] = [];
       for (const em of emailEntries) {
         if (!em || !em.id) continue;
+        const eid = String(em.id).trim().toLowerCase();
+        const mid = String(em.messageId || "").trim().toLowerCase();
+        const rid = String(em.resendMessageId || "").trim().toLowerCase();
+        if (existingIds.has(eid) || deletedSet.has(eid) || (mid && deletedSet.has(mid)) || (rid && deletedSet.has(rid))) {
+          continue;
+        }
         emailStmts.push(
           env.DB.prepare(
             `INSERT OR IGNORE INTO emails (
@@ -871,7 +896,7 @@ async function ensureD1SeededFromDbJson(env: Env): Promise<void> {
           ).bind(
             String(em.id),
             String(em.from || "unknown"),
-            String(em.fromName || ""),
+            String(em.fromName || em.from_name || ""),
             String(em.to || ""),
             String(em.subject || "(No Subject)"),
             String(em.body || em.html || em.text || ""),

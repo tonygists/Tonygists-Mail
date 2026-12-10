@@ -2553,13 +2553,12 @@ export const dbService = {
       };
 
       const apiKeys = new Set(latestApiEmails.map(getDedupeKey).filter(Boolean));
-      const firestoreKeys = new Set(latestFirestoreEmails.map(getDedupeKey).filter(Boolean));
 
       for (const item of initialCachedEmails) {
         if (!item) continue;
         const key = getDedupeKey(item);
         if (key) {
-          if (hasFetchedApi && !apiKeys.has(key) && !firestoreKeys.has(key)) {
+          if (hasFetchedApi && !apiKeys.has(key)) {
             continue;
           }
           map.set(key, applyProtectedUserMutation(item, 0));
@@ -2689,6 +2688,36 @@ export const dbService = {
         if (data && data.success && Array.isArray(data.emails)) {
           latestApiEmails = data.emails;
           hasFetchedApi = true;
+          try {
+            if (typeof window !== "undefined" && window.localStorage) {
+              const rawStore = localStorage.getItem("tg_store_emails");
+              const store = rawStore ? JSON.parse(rawStore) : {};
+              if (store && typeof store === "object") {
+                const nowMs = Date.now();
+                for (const k of Object.keys(store)) {
+                  const rec = store[k];
+                  if (!rec) continue;
+                  const rMb = String(rec.mailboxId || rec.ownerId || "").trim().toLowerCase();
+                  const rFolder = String(rec.folder || "inbox").trim().toLowerCase();
+                  const isTrashed = rFolder === "trash" || rec.deleted === true || Boolean(rec.trashedAt);
+                  const matchesScope = rMb === cleanMailboxId && (
+                    cleanFolder === "trash" ? isTrashed :
+                    cleanFolder === "starred" ? (!isTrashed && rec.starred === true) :
+                    cleanFolder === "flagged" ? (!isTrashed && rec.flagged === true) :
+                    (!isTrashed && rFolder === cleanFolder)
+                  );
+                  const mutTs = Number(rec._userStatusTimestamp || 0);
+                  if (matchesScope && (!mutTs || nowMs - mutTs > 15000)) {
+                    delete store[k];
+                  }
+                }
+                for (const em of data.emails) {
+                  if (em && em.id) store[em.id] = em;
+                }
+                localStorage.setItem("tg_store_emails", JSON.stringify(store));
+              }
+            }
+          } catch (e) {}
           notifyMerged();
         } else if (cleanFolder === "inbox" || cleanFolder === "sent") {
           const fbRes = await fetchWithAuthRetry(`/api/mail/${cleanFolder === "sent" ? "sent" : "inbox"}?userEmail=${encodeURIComponent(cleanMailboxId)}`, {

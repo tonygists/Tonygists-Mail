@@ -53,8 +53,19 @@ export async function signOut(authInstance?: any) {
     console.warn("Sign out API call error:", e);
   }
   if (typeof window !== "undefined") {
+    try {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k.startsWith("tg_mail_") || k.startsWith("tg_store_") || k.startsWith("tg_session_"))) {
+          keysToRemove.push(k);
+        }
+      }
+      keysToRemove.forEach(k => localStorage.removeItem(k));
+    } catch (e) {}
     localStorage.removeItem("tg_session_token");
     localStorage.removeItem("tg_mail_user");
+    localStorage.removeItem("tg_active_mailbox");
   }
   authListeners.forEach(cb => cb(null));
 }

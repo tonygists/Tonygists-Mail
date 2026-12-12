@@ -2565,20 +2565,25 @@ export const dbService = {
         }
       }
 
-      for (const rawItem of latestFirestoreEmails) {
-        if (!rawItem) continue;
-        const item = applyProtectedUserMutation(rawItem, firestoreFetchStartedAt);
-        const key = getDedupeKey(item);
-        if (key) {
-          if (hasFetchedApi && !apiKeys.has(key)) {
-            continue;
-          }
-          const existing = map.get(key);
-          if (existing) {
-            const merged = preserveRecentUserFields(existing, { ...existing, ...item }, firestoreFetchStartedAt);
-            map.set(key, merged);
-          } else {
-            map.set(key, item);
+      // Only include Firestore emails if API has already fetched (filtered by authoritative server keys),
+      // or if no cached authoritative API data is available yet.
+      // This eliminates stale older Firestore records from briefly flashing on page load.
+      if (hasFetchedApi || initialCachedEmails.length === 0) {
+        for (const rawItem of latestFirestoreEmails) {
+          if (!rawItem) continue;
+          const item = applyProtectedUserMutation(rawItem, firestoreFetchStartedAt);
+          const key = getDedupeKey(item);
+          if (key) {
+            if (hasFetchedApi && !apiKeys.has(key)) {
+              continue;
+            }
+            const existing = map.get(key);
+            if (existing) {
+              const merged = preserveRecentUserFields(existing, { ...existing, ...item }, firestoreFetchStartedAt);
+              map.set(key, merged);
+            } else {
+              map.set(key, item);
+            }
           }
         }
       }
@@ -2664,9 +2669,12 @@ export const dbService = {
       }
     };
 
-    // Never render stale cached emails on initial mount or mailbox switch;
-    // wait for the authoritative server API response to arrive to eliminate old inbox flashing
-    onUpdate([]);
+    // Render cached authoritative emails immediately if available to eliminate blank loading states
+    if (initialCachedEmails.length > 0) {
+      onUpdate(initialCachedEmails);
+    } else {
+      onUpdate([]);
+    }
 
     const handleFirestoreUpdate = (firestoreItems: Email[]) => {
       if (isUnsubscribed) return;
@@ -2678,7 +2686,7 @@ export const dbService = {
       if (typeof window === "undefined" || isUnsubscribed) return;
       apiFetchStartedAt = Date.now();
       try {
-        const res = await fetchWithAuthRetry(`/api/mail/folder/${encodeURIComponent(cleanFolder)}?userEmail=${encodeURIComponent(cleanMailboxId)}`, {
+        const res = await fetchWithAuthRetry(`/api/mail/folder/${encodeURIComponent(cleanFolder)}?userEmail=${encodeURIComponent(cleanMailboxId)}&limit=${limitCount}&summary=1`, {
           cache: "no-store"
         });
         const data = await safeParseJson(res);
@@ -2718,7 +2726,7 @@ export const dbService = {
           } catch (e) {}
           notifyMerged();
         } else if (cleanFolder === "inbox" || cleanFolder === "sent") {
-          const fbRes = await fetchWithAuthRetry(`/api/mail/${cleanFolder === "sent" ? "sent" : "inbox"}?userEmail=${encodeURIComponent(cleanMailboxId)}`, {
+          const fbRes = await fetchWithAuthRetry(`/api/mail/${cleanFolder === "sent" ? "sent" : "inbox"}?userEmail=${encodeURIComponent(cleanMailboxId)}&limit=${limitCount}&summary=1`, {
             cache: "no-store"
           });
           const fbData = await safeParseJson(fbRes);
@@ -2797,28 +2805,24 @@ export const dbService = {
   async getInboxUnreadCount(mailboxId: string): Promise<number> {
     const cleanMailboxId = (mailboxId || "").trim().toLowerCase();
     if (!cleanMailboxId) return 0;
-    const fetchStartedAt = Date.now();
     try {
-      const res = await fetchWithAuthRetry(`/api/mail/folder/inbox?userEmail=${encodeURIComponent(cleanMailboxId)}`, {
+      const res = await fetchWithAuthRetry(`/api/mail/unread-count?userEmail=${encodeURIComponent(cleanMailboxId)}`, {
         cache: "no-store"
       });
       const data = await safeParseJson(res);
-      if (res.ok && data?.success && Array.isArray(data.emails)) {
-        const tombstones = getClientTombstones();
-        const trashedIds = getClientTrashedIds();
-        return data.emails.filter((rawEmail: any) => {
-          if (!rawEmail) return false;
-          const e = applyProtectedUserMutation(rawEmail, fetchStartedAt);
-          const mbId = String(e.mailboxId || "").trim().toLowerCase();
-          const ownerId = String(e.ownerId || "").trim().toLowerCase();
-          const effectiveMb = mbId || ownerId;
-          if (effectiveMb !== cleanMailboxId) return false;
-          const eid = String(e.id || "").trim().toLowerCase();
-          if (tombstones.has(eid) || trashedIds.has(eid)) return false;
-          const f = String(e.folder || "inbox").trim().toLowerCase();
-          const isReadBool = Boolean(e.read === true || e.read === 1 || e.read === "1" || e.read === "true" || e.isRead === true);
-          return f === "inbox" && !e.deleted && !e.trashedAt && !isReadBool;
-        }).length;
+      if (res.ok && data?.success && typeof data.unreadCount === "number") {
+        return data.unreadCount;
+      }
+    } catch (e) {}
+
+    // Fallback: check stored local cache
+    try {
+      const raw = localStorage.getItem(`tg_mail_emails_${cleanMailboxId}_inbox_l20`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((e: any) => e && (e.folder || "inbox").toLowerCase() === "inbox" && !e.deleted && !e.trashedAt && !Boolean(e.read ?? e.isRead)).length;
+        }
       }
     } catch (e) {}
     return 0;
@@ -3981,6 +3985,10 @@ export const dbService = {
     let migratedEmails = 0;
     let deletedDuplicateFolders = 0;
 
+    if (typeof window !== "undefined" && localStorage.getItem("tg_folder_cleanup_v2") === "true") {
+      return { migratedEmails: 0, deletedDuplicateFolders: 0 };
+    }
+
     try {
       console.log("[FOLDER DEDUPE] Starting automatic folder deduplication and email migration...");
       
@@ -4098,6 +4106,10 @@ export const dbService = {
 
       // 4. Clean client local storage caches
       this.cleanLocalStorageFolders();
+
+      if (typeof window !== "undefined") {
+        localStorage.setItem("tg_folder_cleanup_v2", "true");
+      }
 
       console.log(`[FOLDER DEDUPE COMPLETED] Migrated ${migratedEmails} emails, removed ${deletedDuplicateFolders} duplicate folders.`);
     } catch (e) {

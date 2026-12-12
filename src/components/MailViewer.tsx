@@ -1001,6 +1001,21 @@ export default function MailViewer({
     });
   }
 
+  const getAttachmentDownloadUrl = (att: any): string => {
+    if (!att) return "";
+    if (att.url && typeof att.url === "string" && att.url.trim()) {
+      return att.url.trim();
+    }
+    const key = att.r2Key || att.key || att.r2_key;
+    if (key && typeof key === "string" && key.trim()) {
+      return `/api/r2/download?key=${encodeURIComponent(key.trim())}`;
+    }
+    if (att.id && typeof att.id === "string" && att.id.includes("/")) {
+      return `/api/r2/download?key=${encodeURIComponent(att.id.trim())}`;
+    }
+    return "";
+  };
+
   const hydratedFullIdsRef = useRef<Set<string>>(new Set());
 
   // Database retrieval & self-healing effect (also hydrates truncated large bodies & on-demand attachments)
@@ -1687,7 +1702,7 @@ export default function MailViewer({
                               </button>
                             )}
                             <a
-                              href={att.url}
+                              href={getAttachmentDownloadUrl(att) || "#"}
                               target="_blank"
                               rel="noreferrer"
                               download={att.filename}
@@ -1746,7 +1761,7 @@ export default function MailViewer({
                               </button>
                             )}
                             <a
-                              href={att.url}
+                              href={getAttachmentDownloadUrl(att) || "#"}
                               target="_blank"
                               rel="noreferrer"
                               download={att.filename}
@@ -1770,42 +1785,61 @@ export default function MailViewer({
             )}
 
             {/* Attachment Preview Modal */}
-            {previewAttachment && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 p-4 backdrop-blur-xs">
-                <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
-                  <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <FileText className="w-4 h-4 text-blue-500" />
-                      <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 truncate">{previewAttachment.filename}</h3>
+            {previewAttachment && (() => {
+              const previewUrl = getAttachmentDownloadUrl(previewAttachment);
+              const isImage = previewAttachment.contentType?.startsWith("image/") || previewAttachment.filename?.match(/\.(png|jpg|jpeg|gif|webp|svg)$/i);
+              const isPdf = previewAttachment.contentType?.includes("pdf") || previewAttachment.filename?.match(/\.pdf$/i);
+              return (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 p-4 backdrop-blur-xs">
+                  <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+                    <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <FileText className="w-4 h-4 text-blue-500" />
+                        <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 truncate">{previewAttachment.filename}</h3>
+                      </div>
+                      <button
+                        onClick={() => setPreviewAttachment(null)}
+                        className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                      >
+                        <X className="w-5 h-5" />
+                      </button>
                     </div>
-                    <button
-                      onClick={() => setPreviewAttachment(null)}
-                      className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                    >
-                      <X className="w-5 h-5" />
-                    </button>
-                  </div>
-                  <div className="p-4 flex-1 overflow-auto flex items-center justify-center bg-slate-50 dark:bg-slate-950 min-h-[300px]">
-                    {previewAttachment.contentType?.startsWith("image/") || previewAttachment.filename?.match(/\.(png|jpg|jpeg|gif|webp|svg)$/i) ? (
-                      <img src={previewAttachment.url} alt={previewAttachment.filename} className="max-w-full max-h-[60vh] object-contain rounded-lg" />
-                    ) : (
-                      <iframe src={previewAttachment.url} title={previewAttachment.filename} className="w-full h-[60vh] border-0 rounded-lg" />
-                    )}
-                  </div>
-                  <div className="p-3 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2 bg-white dark:bg-slate-900">
-                    <a
-                      href={previewAttachment.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      download={previewAttachment.filename}
-                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-lg flex items-center gap-1.5 transition-colors"
-                    >
-                      <Download className="w-3.5 h-3.5" /> Download
-                    </a>
+                    <div className="p-4 flex-1 overflow-auto flex items-center justify-center bg-slate-50 dark:bg-slate-950 min-h-[300px]">
+                      {previewUrl ? (
+                        isImage ? (
+                          <img src={previewUrl} alt={previewAttachment.filename} className="max-w-full max-h-[60vh] object-contain rounded-lg shadow-sm" />
+                        ) : isPdf ? (
+                          <iframe src={previewUrl} title={previewAttachment.filename} className="w-full h-[60vh] border-0 rounded-lg shadow-sm" />
+                        ) : (
+                          <div className="flex flex-col items-center justify-center text-center p-8 space-y-3">
+                            <FileText className="w-12 h-12 text-blue-500 opacity-80" />
+                            <p className="text-sm font-bold text-slate-800 dark:text-slate-200">{previewAttachment.filename}</p>
+                            <p className="text-xs text-slate-400">File ready for download.</p>
+                          </div>
+                        )
+                      ) : (
+                        <div className="flex flex-col items-center justify-center text-center p-8 space-y-3">
+                          <FileText className="w-12 h-12 text-slate-400" />
+                          <p className="text-sm font-bold text-slate-800 dark:text-slate-200">{previewAttachment.filename}</p>
+                          <p className="text-xs text-slate-400">Preview not available for this attachment.</p>
+                        </div>
+                      )}
+                    </div>
+                    <div className="p-3 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2 bg-white dark:bg-slate-900">
+                      <a
+                        href={previewUrl || "#"}
+                        target="_blank"
+                        rel="noreferrer"
+                        download={previewAttachment.filename}
+                        className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" /> Download
+                      </a>
+                    </div>
                   </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* 3. HEADERS & LOGS TAB (Requirement 10 - Admin Developer Console) */}
             {activeTab === "headers" && developerMode && (

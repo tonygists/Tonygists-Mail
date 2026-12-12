@@ -329,9 +329,43 @@ export function jsonResponse(data: any, status = 200, headers: Record<string, st
       "Access-Control-Allow-Headers": "Content-Type, Authorization, x-session-token, x-user-email, svix-id, svix-timestamp, svix-signature",
       "Cache-Control": "private, no-cache, no-store, must-revalidate",
       "Pragma": "no-cache",
+      "Expires": "0",
       ...headers
     }
   });
+}
+
+function toSummaryEmail(email: any, maxBodyLen = 4000): any {
+  if (!email) return email;
+  const rawBody = String(email.body || email.html || email.text || "");
+  const cleanText = rawBody.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  const snippet = email.snippet || cleanText.slice(0, 240);
+  if (rawBody.length > maxBodyLen) {
+    const previewBody = cleanText.slice(0, 1200) || rawBody.slice(0, 1200);
+    return {
+      ...email,
+      body: previewBody,
+      snippet,
+      html: undefined,
+      htmlBody: undefined,
+      text: undefined,
+      textBody: undefined,
+      rawMime: undefined,
+      rawSource: undefined,
+      bodyTruncated: true
+    };
+  }
+  return {
+    ...email,
+    snippet,
+    html: undefined,
+    htmlBody: undefined,
+    text: undefined,
+    textBody: undefined,
+    rawMime: undefined,
+    rawSource: undefined,
+    bodyTruncated: false
+  };
 }
 
 export function corsPreflightResponse(): Response {
@@ -668,6 +702,8 @@ const D1_CORE_TABLES_SQL: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_emails_mailbox ON emails(mailbox_id)`,
   `CREATE INDEX IF NOT EXISTS idx_emails_folder ON emails(folder)`,
   `CREATE INDEX IF NOT EXISTS idx_emails_timestamp ON emails(timestamp DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_emails_mb_folder_ts ON emails(mailbox_id, folder, timestamp DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_emails_owner_folder_ts ON emails(owner_id, folder, timestamp DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_emails_msg_id ON emails(message_id)`,
   `CREATE INDEX IF NOT EXISTS idx_emails_resend_id ON emails(resend_message_id)`,
   `CREATE TABLE IF NOT EXISTS deleted_emails (
@@ -768,6 +804,16 @@ const D1_CORE_TABLES_SQL: string[] = [
 export async function ensureD1TablesReady(env: Env): Promise<void> {
   if (!env.DB || d1TablesReady) return;
   try {
+    if (typeof env.DB.batch === "function") {
+      try {
+        await env.DB.batch(D1_CORE_TABLES_SQL.map(sql => env.DB.prepare(sql)));
+        d1TablesReady = true;
+        d1EmailUserStatesReady = true;
+        return;
+      } catch (batchErr) {
+        console.warn("[D1 BATCH INIT FALLBACK]:", batchErr);
+      }
+    }
     for (const sql of D1_CORE_TABLES_SQL) {
       await env.DB.prepare(sql).run().catch((err: any) => {
         console.warn("[D1 TABLE INIT NOTE]:", err?.message || err);
@@ -786,9 +832,7 @@ async function ensureD1EmailUserStatesTable(env: Env): Promise<void> {
   d1EmailUserStatesReady = true;
 }
 
-async function ensureD1SeededFromDbJson(env: Env): Promise<void> {
-  if (!env.DB || d1SeedSyncCompleted) return;
-  d1SeedSyncCompleted = true;
+async function runD1SeedBackfill(env: Env): Promise<void> {
   try {
     await ensureD1EmailUserStatesTable(env);
 
@@ -926,6 +970,26 @@ async function ensureD1SeededFromDbJson(env: Env): Promise<void> {
   } catch (e) {
     console.warn("[D1 SEED SYNC WARN]", e);
   }
+}
+
+async function ensureD1SeededFromDbJson(env: Env, ctx?: any): Promise<void> {
+  if (!env.DB || d1SeedSyncCompleted) return;
+  d1SeedSyncCompleted = true;
+  await ensureD1TablesReady(env);
+
+  // If D1 already has emails seeded, run any JSON backfill asynchronously so folder loads never stall
+  try {
+    const existingSample = await env.DB.prepare("SELECT 1 FROM emails LIMIT 1").first().catch(() => null);
+    if (existingSample) {
+      const bgJob = runD1SeedBackfill(env).catch(() => {});
+      if (ctx && typeof ctx.waitUntil === "function") {
+        ctx.waitUntil(bgJob);
+      }
+      return;
+    }
+  } catch (e) {}
+
+  await runD1SeedBackfill(env);
 }
 
 async function loadD1EmailUserStatesMap(env: Env): Promise<Map<string, any>> {
@@ -1791,8 +1855,18 @@ export function formatD1EmailRow(r: any): any {
     folder: (r.folder || "inbox").toLowerCase(),
     previousFolder: r.previous_folder || r.previousFolder || undefined,
     ownerId: r.owner_id || r.mailbox_id || "",
-    mailboxId: r.mailbox_id || r.owner_id || "",
-    attachments: Array.isArray(attachments) ? attachments : [],
+    attachments: (Array.isArray(attachments) ? attachments : []).map((att: any) => {
+      if (!att) return att;
+      const key = att.r2Key || att.key || att.r2_key;
+      if (!att.url && key) {
+        return {
+          ...att,
+          r2Key: key,
+          url: `/api/r2/download?key=${encodeURIComponent(key)}`
+        };
+      }
+      return att;
+    }),
     labels: Array.isArray(labels) ? labels : [],
     messageId: r.message_id || r.id,
     resendMessageId: r.resend_message_id || "",
@@ -3928,6 +4002,81 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
     }
   }
 
+  // GET /api/mail/unread-count (Fast SQLite/D1 COUNT without fetching message bodies)
+  if (path === "/api/mail/unread-count" && method === "GET") {
+    try {
+      const user = await getAuthenticatedUser(request, env);
+      if (!user) {
+        return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
+      }
+      const defaultMailbox = (user.mailbox_id || user.mailboxId || user.email || "").toLowerCase().trim();
+      const requestedMailbox = (url.searchParams.get("userEmail") || url.searchParams.get("mailboxId") || defaultMailbox).toLowerCase().trim();
+      if (!isUserAuthorizedForMailbox(user, requestedMailbox)) {
+        return jsonResponse({ success: false, error: "Forbidden: You do not have permission to access this mailbox" }, 403);
+      }
+
+      if (env.DB) {
+        await ensureD1TablesReady(env);
+        const statesMap = await loadD1EmailUserStatesMap(env);
+        const rowsRes = await env.DB.prepare(
+          `SELECT id, read, folder, deleted, trashed_at FROM emails
+           WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?))
+             AND (deleted IS NULL OR deleted = 0)`
+        ).bind(requestedMailbox, requestedMailbox).all().catch(() => null);
+
+        if (rowsRes && Array.isArray(rowsRes.results)) {
+          let unreadCount = 0;
+          const seenIds = new Set<string>();
+          for (const r of rowsRes.results as any[]) {
+            if (!r || !r.id) continue;
+            const eid = String(r.id).trim().toLowerCase();
+            seenIds.add(eid);
+            const st = statesMap.get(eid);
+            const effFolder = String(st?.folder || r.folder || "inbox").trim().toLowerCase();
+            const effDeleted = st?.deleted !== undefined ? Boolean(st.deleted) : Boolean(r.deleted);
+            const effTrashedAt = st?.trashedAt !== undefined ? st.trashedAt : r.trashed_at;
+            const effRead = st?.read !== undefined ? Boolean(st.read) : Boolean(r.read === 1 || r.read === true);
+            if (!effDeleted && !effTrashedAt && effFolder === "inbox" && !effRead) {
+              unreadCount++;
+            }
+          }
+          for (const mem of Object.values(inMemoryEdgeDb.emails)) {
+            if (!mem || !mem.id) continue;
+            const eid = String(mem.id).trim().toLowerCase();
+            if (seenIds.has(eid) || inMemoryEdgeDb.deleted_emails?.[eid]) continue;
+            const mb = String(mem.mailboxId || mem.ownerId || "").trim().toLowerCase();
+            if (mb !== requestedMailbox) continue;
+            const st = statesMap.get(eid);
+            const effFolder = String(st?.folder || mem.folder || "inbox").trim().toLowerCase();
+            const effDeleted = st?.deleted !== undefined ? Boolean(st.deleted) : Boolean(mem.deleted);
+            const effTrashedAt = st?.trashedAt !== undefined ? st.trashedAt : mem.trashedAt;
+            const effRead = st?.read !== undefined ? Boolean(st.read) : Boolean(mem.read === true || mem.read === 1);
+            if (!effDeleted && !effTrashedAt && effFolder === "inbox" && !effRead) {
+              unreadCount++;
+            }
+          }
+          return jsonResponse({ success: true, unreadCount });
+        }
+      }
+
+      let memUnread = 0;
+      for (const mem of Object.values(inMemoryEdgeDb.emails)) {
+        if (!mem || !mem.id) continue;
+        const eid = String(mem.id).trim().toLowerCase();
+        if (inMemoryEdgeDb.deleted_emails?.[eid]) continue;
+        const mb = String(mem.mailboxId || mem.ownerId || "").trim().toLowerCase();
+        if (mb !== requestedMailbox) continue;
+        const folder = String(mem.folder || "inbox").trim().toLowerCase();
+        if (!mem.deleted && !mem.trashedAt && folder === "inbox" && !mem.read) {
+          memUnread++;
+        }
+      }
+      return jsonResponse({ success: true, unreadCount: memUnread });
+    } catch (err: any) {
+      return jsonResponse({ success: false, error: err.message }, 500);
+    }
+  }
+
   // GET /api/mail/inbox, /api/mail/sent, /api/mail/folder/:folderName
   if (path.startsWith("/api/mail/folder/") || path === "/api/mail/inbox" || path === "/api/mail/sent") {
     try {
@@ -3949,21 +4098,23 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
         return jsonResponse({ success: false, error: "Forbidden: You do not have permission to access this mailbox" }, 403);
       }
 
+      const requestedLimit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 100, 1), 250);
+      const isSummaryMode = url.searchParams.get("summary") === "1";
+
       if (env.DB) {
-        await ensureD1SeededFromDbJson(env);
+        await ensureD1SeededFromDbJson(env, ctx);
       }
 
+      // Non-blocking background sync on inbox reads so existing D1 emails return instantly
       if (folderName === "inbox") {
         const hasResendKeys = Boolean(env.RESEND_API_KEY || env.RESEND_API_KEY_TONYGISTSMAIL || env.RESEND_API_KEY_TONYGISTS);
-        if (hasResendKeys && (lastInboundSyncTimestamp === 0 || Date.now() - lastInboundSyncTimestamp > 10000)) {
-          // Synchronously fetch and store fresh incoming emails before querying DB
-          // Ceiling of 2500ms guarantees user never hangs while catching all new messages immediately
-          await Promise.race([
-            syncInboundReceivingEmails(env, 2).catch(err => {
-              console.warn("[WORKER INBOUND SYNC WARN]:", err?.message || err);
-            }),
-            new Promise(resolve => setTimeout(resolve, 2500))
-          ]);
+        if (hasResendKeys && (lastInboundSyncTimestamp === 0 || Date.now() - lastInboundSyncTimestamp > 15000)) {
+          const syncPromise = syncInboundReceivingEmails(env, 2).catch(err => {
+            console.warn("[WORKER INBOUND SYNC WARN]:", err?.message || err);
+          });
+          if (ctx && typeof ctx.waitUntil === "function") {
+            ctx.waitUntil(syncPromise);
+          }
         }
       }
 
@@ -3979,20 +4130,20 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
           let sql = "";
           let params: any[] = [];
           if (isTrash) {
-            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted = 1 OR folder = 'trash' OR trashed_at IS NOT NULL) ORDER BY timestamp DESC LIMIT 250`;
-            params = [requestedMailbox, requestedMailbox];
+            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted = 1 OR folder = 'trash' OR trashed_at IS NOT NULL) ORDER BY timestamp DESC LIMIT ?`;
+            params = [requestedMailbox, requestedMailbox, requestedLimit];
           } else if (folderName === "starred") {
-            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND starred = 1 ORDER BY timestamp DESC LIMIT 250`;
-            params = [requestedMailbox, requestedMailbox];
+            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND starred = 1 ORDER BY timestamp DESC LIMIT ?`;
+            params = [requestedMailbox, requestedMailbox, requestedLimit];
           } else if (folderName === "flagged") {
-            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND flagged = 1 ORDER BY timestamp DESC LIMIT 250`;
-            params = [requestedMailbox, requestedMailbox];
+            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND flagged = 1 ORDER BY timestamp DESC LIMIT ?`;
+            params = [requestedMailbox, requestedMailbox, requestedLimit];
           } else if (folderName === "all") {
-            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) ORDER BY timestamp DESC LIMIT 250`;
-            params = [requestedMailbox, requestedMailbox];
+            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) ORDER BY timestamp DESC LIMIT ?`;
+            params = [requestedMailbox, requestedMailbox, requestedLimit];
           } else {
-            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND LOWER(folder) = ? ORDER BY timestamp DESC LIMIT 250`;
-            params = [requestedMailbox, requestedMailbox, folderName];
+            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND LOWER(folder) = ? ORDER BY timestamp DESC LIMIT ?`;
+            params = [requestedMailbox, requestedMailbox, folderName, requestedLimit];
           }
 
           const dbResult = await env.DB.prepare(sql).bind(...params).all();
@@ -4038,15 +4189,21 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
         .filter(matchesFolderFilter)
         .map((email: any) => {
           const readBool = Boolean(email.read === true || email.read === 1 || email.read === "1" || email.read === "true");
-          return { ...email, read: readBool, isRead: readBool };
+          const normalized = { ...email, read: readBool, isRead: readBool };
+          return isSummaryMode ? toSummaryEmail(normalized) : normalized;
         });
 
       matched.sort((a: any, b: any) => (b.timestamp || 0) - (a.timestamp || 0));
+      if (matched.length > requestedLimit) {
+        matched = matched.slice(0, requestedLimit);
+      }
+
       return jsonResponse({
         success: true,
         folder: folderName,
         emails: matched,
         count: matched.length,
+        summary: isSummaryMode,
         storage: {
           d1Configured: Boolean(env.DB),
           r2Configured: Boolean(env.ATTACHMENTS_BUCKET),
@@ -4904,6 +5061,9 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
     if (!key) {
       return jsonResponse({ success: false, error: "Missing required parameter 'key'" }, 400);
     }
+    if (key.includes("..") || key.startsWith("/") || key.includes("\\")) {
+      return jsonResponse({ success: false, error: "Invalid attachment key" }, 400);
+    }
 
     if (env.ATTACHMENTS_BUCKET) {
       try {
@@ -4914,6 +5074,7 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
         const headers = new Headers();
         object.writeHttpMetadata(headers);
         headers.set("etag", object.httpEtag);
+        headers.set("Cache-Control", "private, max-age=3600");
         const filename = key.split("/").pop() || "download";
         headers.set("Content-Disposition", `inline; filename="${encodeURIComponent(filename)}"`);
         return new Response(object.body, { headers });
@@ -5455,9 +5616,20 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
   if (env.ASSETS) {
     const assetRes = await env.ASSETS.fetch(request);
     const contentType = assetRes.headers.get("Content-Type") || "";
-    if (contentType.includes("text/html")) {
+    if (contentType.includes("text/html") || path === "/" || path === "/index.html") {
       const headers = new Headers(assetRes.headers);
       headers.set("Cache-Control", "no-cache, no-store, must-revalidate");
+      headers.set("Pragma", "no-cache");
+      headers.set("Expires", "0");
+      return new Response(assetRes.body, {
+        status: assetRes.status,
+        statusText: assetRes.statusText,
+        headers
+      });
+    }
+    if (path.startsWith("/assets/")) {
+      const headers = new Headers(assetRes.headers);
+      headers.set("Cache-Control", "public, max-age=31536000, immutable");
       return new Response(assetRes.body, {
         status: assetRes.status,
         statusText: assetRes.statusText,

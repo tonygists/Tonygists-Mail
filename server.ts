@@ -100,6 +100,7 @@ import {
   updateEmailFolder,
   deleteEmail,
   getEmailsByFolder,
+  getUnreadInboxCount,
   markEmailDeletedSqlite,
   isEmailDeletedSqlite,
   unmarkEmailDeletedSqlite,
@@ -375,8 +376,42 @@ app.use(express.urlencoded({ limit: "50mb", extended: true }));
 app.use("/api", (req, res, next) => {
   res.set("Cache-Control", "private, no-cache, no-store, must-revalidate");
   res.set("Pragma", "no-cache");
+  res.set("Expires", "0");
   next();
 });
+
+function toSummaryEmail(email: any, maxBodyLen = 4000): any {
+  if (!email) return email;
+  const rawBody = String(email.body || email.html || email.text || "");
+  const cleanText = rawBody.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  const snippet = email.snippet || cleanText.slice(0, 240);
+  if (rawBody.length > maxBodyLen) {
+    const previewBody = cleanText.slice(0, 1200) || rawBody.slice(0, 1200);
+    return {
+      ...email,
+      body: previewBody,
+      snippet,
+      html: undefined,
+      htmlBody: undefined,
+      text: undefined,
+      textBody: undefined,
+      rawMime: undefined,
+      rawSource: undefined,
+      bodyTruncated: true
+    };
+  }
+  return {
+    ...email,
+    snippet,
+    html: undefined,
+    htmlBody: undefined,
+    text: undefined,
+    textBody: undefined,
+    rawMime: undefined,
+    rawSource: undefined,
+    bodyTruncated: false
+  };
+}
 
 // Auth Gate REST API Routes
 app.get("/api/auth/me", getMeHandler);
@@ -6176,6 +6211,101 @@ function deduplicateAndMergeEmails(entries: Array<{ email: any; sourcePriority: 
   return Array.from(byKey.values()).map(v => v.email);
 }
 
+// GET /api/mail/unread-count
+app.get("/api/mail/unread-count", async (req, res) => {
+  try {
+    const user = getAuthenticatedUser(req);
+    const userEmail = getAuthenticatedUserEmail(req);
+    if (!user || !userEmail) {
+      return res.status(401).json({ success: false, error: "UNAUTHORIZED" });
+    }
+    const targetMailbox = String(req.query.userEmail || req.query.mailboxId || req.query.mailbox || userEmail).trim().toLowerCase();
+    if (!isUserAuthorizedForMailbox(user, targetMailbox)) {
+      return res.status(403).json({ success: false, error: "FORBIDDEN" });
+    }
+    const activeExists = await verifyActiveMailboxExists(targetMailbox);
+    if (!activeExists) {
+      return res.status(404).json({ success: false, error: "MAILBOX_NOT_FOUND" });
+    }
+
+    const sqliteRows = getEmailsByFolder("inbox", targetMailbox, 500);
+    const candidates: Array<{ email: any; sourcePriority: number }> = [];
+
+    for (const sqlEmail of sqliteRows) {
+      const sqlId = sqlEmail.id;
+      const sqlMsgId = sqlEmail.messageId || "";
+      const sqlResendId = sqlEmail.resendMessageId || "";
+      if (
+        !sqlEmail.deleted &&
+        !sqlEmail.trashedAt &&
+        sqlEmail.folder === "inbox" &&
+        !isEmailDeletedTombstone(sqlId, targetMailbox) &&
+        !isEmailDeletedSqlite(sqlId, targetMailbox) &&
+        (!sqlMsgId || (!isEmailDeletedTombstone(sqlMsgId, targetMailbox) && !isEmailDeletedSqlite(sqlMsgId, targetMailbox))) &&
+        (!sqlResendId || (!isEmailDeletedTombstone(sqlResendId, targetMailbox) && !isEmailDeletedSqlite(sqlResendId, targetMailbox)))
+      ) {
+        candidates.push({ email: { ...sqlEmail, read: Boolean(sqlEmail.read), folder: "inbox" }, sourcePriority: 2 });
+      }
+    }
+
+    const snapshot = await getDocs(collection(db, "emails"));
+    snapshot.forEach(docSnap => {
+      const data = docSnap.data();
+      const folder = (data.folder || "inbox").toLowerCase();
+      const docId = docSnap.id;
+      const messageId = data.messageId || "";
+      const resendId = data.resendMessageId || "";
+      if (
+        folder === "trash" ||
+        folder !== "inbox" ||
+        data.deleted === true ||
+        data.trashedAt ||
+        isEmailDeletedTombstone(docId, targetMailbox) ||
+        isEmailDeletedSqlite(docId, targetMailbox) ||
+        (messageId && (isEmailDeletedTombstone(messageId, targetMailbox) || isEmailDeletedSqlite(messageId, targetMailbox))) ||
+        (resendId && (isEmailDeletedTombstone(resendId, targetMailbox) || isEmailDeletedSqlite(resendId, targetMailbox)))
+      ) {
+        return;
+      }
+      const mbId = toSafeString(data.mailboxId);
+      const ownerId = toSafeString(data.ownerId);
+      if (mbId ? (mbId === targetMailbox) : (ownerId === targetMailbox)) {
+        candidates.push({ email: { id: docSnap.id, ...data, read: Boolean(data.read === true || data.read === 1 || data.read === "1" || data.read === "true"), folder: "inbox" }, sourcePriority: 0 });
+      }
+    });
+
+    for (const inMem of [...inboundQueue, ...persistentEmailsStore]) {
+      const folder = (inMem.folder || "inbox").toLowerCase();
+      const memId = inMem.id || inMem.messageId || "";
+      const memResendId = inMem.resendMessageId || "";
+      if (
+        folder === "inbox" &&
+        !inMem.deleted &&
+        !inMem.trashedAt &&
+        !isEmailDeletedTombstone(memId, targetMailbox) &&
+        !isEmailDeletedSqlite(memId, targetMailbox) &&
+        (!inMem.messageId || (!isEmailDeletedTombstone(inMem.messageId, targetMailbox) && !isEmailDeletedSqlite(inMem.messageId, targetMailbox))) &&
+        (!memResendId || (!isEmailDeletedTombstone(memResendId, targetMailbox) && !isEmailDeletedSqlite(memResendId, targetMailbox)))
+      ) {
+        const mbId = toSafeString(inMem.mailboxId);
+        const ownerId = toSafeString(inMem.ownerId);
+        if (mbId ? (mbId === targetMailbox) : (ownerId === targetMailbox)) {
+          candidates.push({ email: { id: memId, ...inMem, read: Boolean(inMem.read === true || inMem.read === 1 || inMem.read === "1" || inMem.read === "true"), folder: "inbox" }, sourcePriority: 1 });
+        }
+      }
+    }
+
+    const merged = deduplicateAndMergeEmails(candidates);
+    const unreadCount = merged.filter(em => !em.read && !em.deleted && !em.trashedAt && (em.folder || "inbox").toLowerCase() === "inbox").length;
+    if (merged.length === 0) {
+      return res.json({ success: true, unreadCount: getUnreadInboxCount(targetMailbox) });
+    }
+    return res.json({ success: true, unreadCount });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message || "Failed to fetch unread count" });
+  }
+});
+
 // GET /api/mail/inbox
 app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
   try {
@@ -6318,12 +6448,16 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
       }
     }
 
+    const requestedLimit = Math.min(Math.max(Number(req.query.limit) || 250, 1), 500);
+    const isSummaryMode = req.query.summary === "1";
+
     const uniqueEmails = deduplicateAndMergeEmails(emails);
     uniqueEmails.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    const limited = uniqueEmails.slice(0, requestedLimit).map(em => isSummaryMode ? toSummaryEmail(em) : em);
 
-    console.log("inbox query result count", uniqueEmails.length);
-    console.log(`[INBOUND LOG] Successfully retrieved ${uniqueEmails.length} inbox messages for user ${cleanUserEmail}`);
-    return res.json({ success: true, count: uniqueEmails.length, emails: uniqueEmails });
+    console.log("inbox query result count", limited.length);
+    console.log(`[INBOUND LOG] Successfully retrieved ${limited.length} inbox messages for user ${cleanUserEmail}`);
+    return res.json({ success: true, count: limited.length, summary: isSummaryMode, emails: limited });
   } catch (err: any) {
     console.error("[API ERROR] Error in GET /api/mail/inbox:", err);
     return res.status(500).json({ success: false, error: err.message || "Failed to fetch inbox emails" });
@@ -6460,10 +6594,14 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
       }
     }
 
-    uniqueEmails.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    const requestedLimit = Math.min(Math.max(Number(req.query.limit) || 250, 1), 500);
+    const isSummaryMode = req.query.summary === "1";
 
-    console.log(`[OUTBOUND LOG] Successfully retrieved ${uniqueEmails.length} sent messages for user ${cleanUserEmail}`);
-    return res.json({ success: true, count: uniqueEmails.length, emails: uniqueEmails });
+    uniqueEmails.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    const limited = uniqueEmails.slice(0, requestedLimit).map(em => isSummaryMode ? toSummaryEmail(em) : em);
+
+    console.log(`[OUTBOUND LOG] Successfully retrieved ${limited.length} sent messages for user ${cleanUserEmail}`);
+    return res.json({ success: true, count: limited.length, summary: isSummaryMode, emails: limited });
   } catch (err: any) {
     console.error("[API ERROR] Error in GET /api/mail/sent:", err);
     return res.status(500).json({ success: false, error: err.message || "Failed to fetch sent emails" });
@@ -6628,10 +6766,14 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
       }
     }
 
+    const requestedLimit = Math.min(Math.max(Number(req.query.limit) || 250, 1), 500);
+    const isSummaryMode = req.query.summary === "1";
+
     const uniqueEmails = deduplicateAndMergeEmails(emails);
     uniqueEmails.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-    console.log("folder query result count", uniqueEmails.length);
-    return res.json({ success: true, count: uniqueEmails.length, emails: uniqueEmails });
+    const limited = uniqueEmails.slice(0, requestedLimit).map(em => isSummaryMode ? toSummaryEmail(em) : em);
+    console.log("folder query result count", limited.length);
+    return res.json({ success: true, count: limited.length, summary: isSummaryMode, emails: limited });
   } catch (err: any) {
     console.error("[API ERROR] Error in GET /api/mail/folder:", err);
     return res.status(500).json({ success: false, error: err.message || "Failed to fetch folder emails" });
@@ -7674,11 +7816,17 @@ app.get(["/api/mail/message/:id", "/api/mail/message/:id/"], async (req, res) =>
     });
 
     // Auto-heal missing or placeholder email bodies on access
-    const hasEmptyOrFallbackHtml = !emailData.html || emailData.html.includes("(No message body content provided") || emailData.html.includes("No message body content provided in initial payload");
+    const htmlCandidate = emailData.html || emailData.htmlBody || "";
+    const hasEmptyOrFallbackHtml = !htmlCandidate || htmlCandidate.includes("(No message body content provided") || htmlCandidate.includes("No message body content provided in initial payload");
     const textToCheck = emailData.text || emailData.textBody || "";
     const hasEmptyOrFallbackText = !textToCheck || textToCheck.includes("(No message body text was provided") || textToCheck.includes("No text body provided.");
-    const isNameMissing = !emailData.senderName || emailData.senderName === "Unknown" || emailData.senderName === "unknown";
-    const isContentMissing = (hasEmptyOrFallbackHtml && hasEmptyOrFallbackText) || (!emailData.body || emailData.body.includes("(No content)")) || isNameMissing;
+    const bodyStr = emailData.body || "";
+    const hasValidBody = bodyStr && !bodyStr.includes("(No content)") && !bodyStr.includes("(No message body");
+    const hasContent = (htmlCandidate && !hasEmptyOrFallbackHtml) || (textToCheck && !hasEmptyOrFallbackText) || hasValidBody;
+    const isContentMissing = !hasContent;
+    if (!emailData.senderName) {
+      emailData.senderName = emailData.fromName || emailData.from || "Sender";
+    }
     if (isContentMissing) {
       console.log(`[REALTIME REPAIR] Email ${targetDocId} is missing body content or name. Attempting real-time repair...`);
       let repaired = false;
@@ -7793,13 +7941,51 @@ app.get(["/api/mail/message/:id", "/api/mail/message/:id/"], async (req, res) =>
         if (parsed.senderEmail) emailData.senderEmail = parsed.senderEmail;
         
         if (parsed.attachments && parsed.attachments.length > 0) {
-          emailData.attachments = parsed.attachments;
+          const prevAtts = Array.isArray(emailData.attachments) ? emailData.attachments : [];
+          emailData.attachments = parsed.attachments.map((pAtt: any, idx: number) => {
+            const matchingPrev = prevAtts.find((pa: any) => pa.filename === pAtt.filename || pa.id === pAtt.id) || prevAtts[idx];
+            return {
+              ...pAtt,
+              r2Key: pAtt.r2Key || matchingPrev?.r2Key || matchingPrev?.key,
+              url: pAtt.url || matchingPrev?.url || ""
+            };
+          });
         }
       }
-      
+
+      if (Array.isArray(emailData.attachments)) {
+        emailData.attachments = emailData.attachments.map((att: any) => {
+          if (!att) return att;
+          const key = att.r2Key || att.key || att.r2_key;
+          if (!att.url && key) {
+            return {
+              ...att,
+              r2Key: key,
+              url: `/api/r2/download?key=${encodeURIComponent(key)}`
+            };
+          }
+          return att;
+        });
+      }
+
       return res.json({ success: true, email: emailData });
     }
-    
+
+    if (Array.isArray(emailData.attachments)) {
+      emailData.attachments = emailData.attachments.map((att: any) => {
+        if (!att) return att;
+        const key = att.r2Key || att.key || att.r2_key;
+        if (!att.url && key) {
+          return {
+            ...att,
+            r2Key: key,
+            url: `/api/r2/download?key=${encodeURIComponent(key)}`
+          };
+        }
+        return att;
+      });
+    }
+
     return res.json({ success: true, email: emailData });
   } catch (error: any) {
     console.error("[API ERROR] Error fetching email by ID:", error);
@@ -8049,6 +8235,9 @@ app.get("/api/r2/download", async (req, res) => {
     if (!key) {
       return res.status(400).json({ success: false, error: "Missing required query parameter 'key'." });
     }
+    if (key.includes("..") || key.startsWith("/") || key.includes("\\")) {
+      return res.status(400).json({ success: false, error: "Invalid attachment key." });
+    }
 
     if (!isR2Configured()) {
       return res.status(503).json({
@@ -8065,6 +8254,7 @@ app.get("/api/r2/download", async (req, res) => {
     const filename = key.split("/").pop() || "download";
     res.setHeader("Content-Type", obj.contentType);
     res.setHeader("Content-Length", obj.contentLength);
+    res.setHeader("Cache-Control", "private, max-age=3600");
     res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(filename)}"`);
     return res.send(obj.body);
   } catch (err: any) {
@@ -10039,11 +10229,26 @@ async function startServer() {
     console.log("Vite development middleware integrated with HTTP server HMR.");
   } else {
     const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
+    app.use(express.static(distPath, {
+      index: false,
+      setHeaders: (res, filePath) => {
+        if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+          res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+        } else if (filePath.endsWith(".html")) {
+          res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+          res.setHeader("Pragma", "no-cache");
+          res.setHeader("Expires", "0");
+        }
+      }
+    }));
     app.get("*", (req, res) => {
       if (req.path.startsWith("/api/")) {
         return res.status(404).json({ error: "NOT_FOUND" });
       }
+
+      res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+      res.setHeader("Pragma", "no-cache");
+      res.setHeader("Expires", "0");
 
       const indexPath = path.join(distPath, "index.html");
       if (fs.existsSync(indexPath)) {
@@ -10613,12 +10818,15 @@ async function extractAndParseInboundEmail(emailData: any, reqBody: any, applyFa
             const base64Content = att.content ? att.content.toString("base64") : "";
             const dataUrl = att.contentType ? `data:${att.contentType};base64,${base64Content}` : "";
             const cid = att.cid;
+            const existingMatch = Array.isArray(emailData?.attachments) ? emailData.attachments.find((ea: any) => ea.filename === att.filename) : null;
+            const r2Key = existingMatch?.r2Key || existingMatch?.key || (att as any).r2Key;
             attachments.push({
-              id: cid || `att-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+              id: cid || existingMatch?.id || `att-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
               filename: att.filename || "attachment",
               contentType: att.contentType || "application/octet-stream",
-              url: dataUrl,
-              size: att.size
+              url: dataUrl || (r2Key ? `/api/r2/download?key=${encodeURIComponent(r2Key)}` : ""),
+              size: att.size || existingMatch?.size,
+              ...(r2Key ? { r2Key } : {})
             });
             if (cid && typeof extractedHtml === "string" && dataUrl) {
               const cidRegex = new RegExp(`cid:${cid}`, "gi");

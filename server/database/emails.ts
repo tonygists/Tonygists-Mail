@@ -45,7 +45,23 @@ export function formatEmail(row: DbEmail | undefined) {
 
   let parsedAttachments: any[] = [];
   try {
-    if (row.attachments) parsedAttachments = JSON.parse(row.attachments);
+    if (row.attachments) {
+      const raw = JSON.parse(row.attachments);
+      if (Array.isArray(raw)) {
+        parsedAttachments = raw.map((att: any) => {
+          if (!att) return att;
+          const key = att.r2Key || att.key || att.r2_key;
+          if (!att.url && key) {
+            return {
+              ...att,
+              r2Key: key,
+              url: `/api/r2/download?key=${encodeURIComponent(key)}`
+            };
+          }
+          return att;
+        });
+      }
+    }
   } catch (e) {}
 
   let parsedReferences: string[] | undefined = undefined;
@@ -271,6 +287,21 @@ export function getEmailsByFolder(folder: string, mailboxId?: string, limit: num
   params.push(limit, offset);
 
   return sqlite.prepare(query).all(...params).map(row => formatEmail(row as unknown as DbEmail)).filter(Boolean);
+}
+
+export function getUnreadInboxCount(mailboxId: string): number {
+  if (!mailboxId || !mailboxId.trim()) return 0;
+  const cleanMb = mailboxId.trim().toLowerCase();
+  const row = sqlite.prepare(`
+    SELECT COUNT(*) AS cnt
+    FROM emails
+    WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?))
+      AND LOWER(TRIM(COALESCE(folder, 'inbox'))) = 'inbox'
+      AND (deleted IS NULL OR deleted = 0)
+      AND trashed_at IS NULL
+      AND (read IS NULL OR read = 0)
+  `).get(cleanMb, cleanMb) as { cnt?: number } | undefined;
+  return Number(row?.cnt || 0);
 }
 
 export function updateEmailFolder(

@@ -100,6 +100,8 @@ sqlite.exec(`
   CREATE INDEX IF NOT EXISTS idx_emails_mailbox ON emails(mailbox_id);
   CREATE INDEX IF NOT EXISTS idx_emails_folder ON emails(folder);
   CREATE INDEX IF NOT EXISTS idx_emails_timestamp ON emails(timestamp DESC);
+  CREATE INDEX IF NOT EXISTS idx_emails_mb_folder_ts ON emails(mailbox_id, folder, timestamp DESC);
+  CREATE INDEX IF NOT EXISTS idx_emails_owner_folder_ts ON emails(owner_id, folder, timestamp DESC);
 
   CREATE TABLE IF NOT EXISTS deleted_emails (
     id TEXT PRIMARY KEY,

@@ -86,12 +86,14 @@ export default function App() {
       
       // Ensure auth is actually ready
       if (!auth.currentUser) {
+        const hasSession = typeof window !== "undefined" && Boolean(localStorage.getItem("tg_session_token"));
+        if (hasSession) {
+          return;
+        }
         if (retries > 0) {
-          console.log("[DEBUG] Auth not ready yet, retrying...");
           await new Promise(resolve => setTimeout(resolve, 500));
           return await checkProfileExists(retries - 1);
         }
-        console.warn("Auth not ready after retries, skipping profile check");
         return;
       }
 

@@ -75,12 +75,6 @@ interface MailListProps {
   isLoading?: boolean;
   error?: string | null;
   onRetry?: () => void;
-  filterType?: "all" | "unread" | "starred" | "flagged";
-  onFilterChange?: (filter: "all" | "unread" | "starred" | "flagged") => void;
-  searchQuery?: string;
-  onSearchChange?: (query: string) => void;
-  sortOrder?: "desc" | "asc";
-  onSortOrderChange?: (sort: "desc" | "asc") => void;
 }
 
 export default function MailList({
@@ -114,44 +108,11 @@ export default function MailList({
   restoringIds = [],
   isLoading = false,
   error = null,
-  onRetry,
-  filterType: controlledFilterType,
-  onFilterChange,
-  searchQuery: controlledSearchQuery,
-  onSearchChange,
-  sortOrder: controlledSortOrder,
-  onSortOrderChange
+  onRetry
 }: MailListProps) {
-  const [internalSearchQuery, setInternalSearchQuery] = useState("");
-  const [internalFilterType, setInternalFilterType] = useState<"all" | "unread" | "starred" | "flagged">("all");
-  const [internalSortOrder, setInternalSortOrder] = useState<"desc" | "asc">("desc");
-
-  const searchQuery = controlledSearchQuery !== undefined ? controlledSearchQuery : internalSearchQuery;
-  const setSearchQuery = (nextQuery: string) => {
-    if (onSearchChange) {
-      onSearchChange(nextQuery);
-    } else {
-      setInternalSearchQuery(nextQuery);
-    }
-  };
-
-  const filterType = controlledFilterType !== undefined ? controlledFilterType : internalFilterType;
-  const setFilterType = (nextFilter: "all" | "unread" | "starred" | "flagged") => {
-    if (onFilterChange) {
-      onFilterChange(nextFilter);
-    } else {
-      setInternalFilterType(nextFilter);
-    }
-  };
-
-  const sortOrder = controlledSortOrder !== undefined ? controlledSortOrder : internalSortOrder;
-  const setSortOrder = (nextSort: "desc" | "asc") => {
-    if (onSortOrderChange) {
-      onSortOrderChange(nextSort);
-    } else {
-      setInternalSortOrder(nextSort);
-    }
-  };
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterType, setFilterType] = useState<"all" | "unread" | "starred" | "flagged">("all");
+  const [sortOrder, setSortOrder] = useState<"desc" | "asc">("desc");
 
   // Selection state & in-flight lock
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -175,9 +136,6 @@ export default function MailList({
         // 2. Search query
         if (searchQuery.trim()) {
           const q = searchQuery.trim().toLowerCase();
-          if ((email as any)._matchedQuery && String((email as any)._matchedQuery).toLowerCase() === q) {
-            return true;
-          }
           const subjectMatch = (email.subject || "").toLowerCase().includes(q);
           const htmlMatch = ((email as any).html || "").toLowerCase().includes(q);
           const htmlBodyMatch = ((email as any).htmlBody || "").toLowerCase().includes(q);
@@ -465,7 +423,7 @@ export default function MailList({
             <button
               onClick={() => setSortOrder(sortOrder === "desc" ? "asc" : "desc")}
               className="p-1 hover:bg-gray-100 rounded text-gray-600 transition-colors"
-              title={sortOrder === "desc" ? "Sorted: Newest First (click for Oldest First)" : "Sorted: Oldest First (click for Newest First)"}
+              title="Sort Date"
             >
               <ArrowUpDown className="w-3.5 h-3.5" />
             </button>
@@ -922,10 +880,9 @@ export default function MailList({
         <div className="p-3 bg-gray-50 border-t border-gray-100 flex justify-center flex-shrink-0 select-none">
           <button
             onClick={onNextPage}
-            disabled={isLoading}
-            className="w-full py-2 bg-blue-50 hover:bg-blue-100 disabled:opacity-60 text-blue-700 font-bold text-xs rounded border border-blue-100 transition-colors text-center cursor-pointer flex items-center justify-center gap-1.5 uppercase tracking-wider"
+            className="w-full py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-xs rounded border border-blue-100 transition-colors text-center cursor-pointer flex items-center justify-center gap-1.5 uppercase tracking-wider"
           >
-            <span>{isLoading ? "Loading more messages..." : "Load more messages"}</span>
+            <span>Load more messages</span>
           </button>
         </div>
       )}

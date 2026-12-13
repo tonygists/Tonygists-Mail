@@ -261,28 +261,13 @@ export function getSqliteEmailStatesMap(): Map<string, {
   return map;
 }
 
-export interface FolderQueryOptions {
-  filter?: "all" | "unread" | "starred" | "flagged";
-  search?: string;
-  sort?: "desc" | "asc";
-}
-
-export function getEmailsByFolder(
-  folder: string,
-  mailboxId?: string,
-  limit: number = 50,
-  offset: number = 0,
-  options?: FolderQueryOptions
-) {
+export function getEmailsByFolder(folder: string, mailboxId?: string, limit: number = 50, offset: number = 0) {
   if (!mailboxId || !mailboxId.trim()) {
     return [];
   }
   const cleanFolder = folder.trim().toLowerCase();
   const cleanMb = mailboxId.trim().toLowerCase();
   const isTrash = cleanFolder === "trash";
-  const filterType = (options?.filter || "all").trim().toLowerCase();
-  const searchQuery = (options?.search || "").trim().toLowerCase();
-  const sortDir = options?.sort === "asc" ? "ASC" : "DESC";
 
   let query = "SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?))";
   const params: any[] = [cleanMb, cleanMb];
@@ -293,29 +278,12 @@ export function getEmailsByFolder(
     query += " AND starred = 1 AND LOWER(TRIM(COALESCE(folder, 'inbox'))) != 'trash' AND (deleted IS NULL OR deleted = 0) AND trashed_at IS NULL";
   } else if (cleanFolder === "flagged") {
     query += " AND flagged = 1 AND LOWER(TRIM(COALESCE(folder, 'inbox'))) != 'trash' AND (deleted IS NULL OR deleted = 0) AND trashed_at IS NULL";
-  } else if (cleanFolder === "all") {
-    query += " AND LOWER(TRIM(COALESCE(folder, 'inbox'))) != 'trash' AND (deleted IS NULL OR deleted = 0) AND trashed_at IS NULL";
   } else {
     query += " AND LOWER(TRIM(COALESCE(folder, 'inbox'))) = ? AND (deleted IS NULL OR deleted = 0) AND trashed_at IS NULL";
     params.push(cleanFolder);
   }
 
-  if (filterType === "unread") {
-    query += " AND (read IS NULL OR read = 0)";
-  } else if (filterType === "starred") {
-    query += " AND starred = 1";
-  } else if (filterType === "flagged") {
-    query += " AND flagged = 1";
-  }
-
-  if (searchQuery) {
-    const escaped = searchQuery.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
-    const likePattern = `%${escaped}%`;
-    query += " AND (LOWER(COALESCE(subject, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(from_addr, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(from_name, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(to_addr, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(body, '')) LIKE ? ESCAPE '\\')";
-    params.push(likePattern, likePattern, likePattern, likePattern, likePattern);
-  }
-
-  query += ` ORDER BY timestamp ${sortDir} LIMIT ? OFFSET ?`;
+  query += " ORDER BY timestamp DESC LIMIT ? OFFSET ?";
   params.push(limit, offset);
 
   return sqlite.prepare(query).all(...params).map(row => formatEmail(row as unknown as DbEmail)).filter(Boolean);

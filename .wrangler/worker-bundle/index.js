@@ -16981,6 +16981,60 @@ Disclaimer This e-mail and any attachment(s) received with it are confidential a
       sentVia: "Resend Inbound",
       deleted: false,
       trashedAt: null
+    },
+    "inbound-tony@tonygists.name.ng-a3a1cbd38174fb9f75ad15b1eda4e491806e0c326f95c841f99a72d5f8ddddf6": {
+      id: "inbound-tony@tonygists.name.ng-a3a1cbd38174fb9f75ad15b1eda4e491806e0c326f95c841f99a72d5f8ddddf6",
+      mailboxId: "tony@tonygists.name.ng",
+      ownerId: "tonygiststv@gmail.com",
+      to: "tony@tonygists.name.ng",
+      replyTo: "",
+      from: "tonygists@gmail.com",
+      fromName: "tonygists",
+      subject: "How",
+      body: '<div dir="auto"><div><br></div><div>F</div><div data-smartmail="gmail_signature"><div dir="ltr"><div><div dir="ltr"><div><br><br>Tony OdijieCEO, Tony Gists : <a href="http://www.tonygist.com" target="_blank">www.tonygis</a><a href="http://ts.name.ng" target="_blank">ts.name.ng</a>\xA0<br><br>Phone: +2347058016223<br><br></div><div><br></div><div>\n<p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">1. Tonygists Bible</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-bible" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-bible</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">2. Tonygists Browser</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-browser" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-browser</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">3. Tonygists Location Tracker</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-location-tracker" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-location-tracker</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">4. Tonygists Mail</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-mail" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-mail</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">5. Tonygists Multicurrency converter</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-multi-currency-converter" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-multi-currency-converter</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">6. Tonygists chess</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tg-chess" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tg-chess</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">7. Tonygists picture reseizer\xA0</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tg-picture-reseizer" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tg-picture-reseizer</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">8. Tonygists Two factor autheticator</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-2-factor-authenticator" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-2-factor-authenticator</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">9. Tonygists Call BLocker</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-call-blocker" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-call-blocker</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">10. Tonygists collage maker</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-collage-maker" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-collage-maker</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">11. Tonygists Hyperdrive</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-hyperdrive" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-hyperdrive</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">12. Tonygists whot</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-whot" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-whot</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">13. Smes</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/smes" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/smes</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">14. Tonygists Bible quiz</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-bible-quiz" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-bible-quiz</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">15. Tonygists multiplication\xA0</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tg-multiplication" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tg-multiplication</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">16. Tonygists app store</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-store" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-store</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">17.\xA0 Tonygists typing sped</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tony-gists-typing-speed" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tony-gists-typing-speed</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">18. Tonygists picture enhancer</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tony-gists-pic-enhancer" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tony-gists-pic-enhancer</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">19. \xA0 Honest Creatives app</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/honest-creatives" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/honest-creatives</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">20. \xA0 Tonygists QR Code Scanner</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-qr-code-scanner" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-qr-code-scanner</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">21. \xA0 Tonygists Puzzle Game</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-puzzle-game" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-puzzle-game</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">22. \xA0 Tony Gists Word PDF</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tony-gists-word-pdf" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tony-gists-word-pdf</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">23. \xA0 Tonygists special</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-special" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-special</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">24. \xA0 Tonygists social</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/?app=tonygists-social" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/?app=tonygists-social</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">25. \xA0 Tonygists Kids ABC Learning</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-kids-abc-learning" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-kids-abc-learning</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">26. \xA0 Tonygists Maths challenge\xA0</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-math-challenge" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-math-challenge</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">27. Tonygists Memory challenge</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-memory" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-memory</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">28. \xA0 Tonygists file Converter</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-converter" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-converter</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">29. \xA0 Tonygists Radio</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-radio" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-radio</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">30. \xA0 Tonygists Video call</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/?app=tonygists-video-call" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:underline;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/?app=tonygists-video-call</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">31. \xA0 </span><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">Tony Gists Church Management Platform</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">\xA0</span><a href="https://appstore.tonygists.name.ng/apps/tony-gists-church-management-platform" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tony-gists-church-management-platform</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">32. \xA0 Tonygists OCR</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tonygists-ocr" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tonygists-ocr</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">33. </span><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">Tonygists Influence &amp; Success Book</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tonygists-influence-success" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tonygists-influence-success</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">34. Tony Gists Calendar</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tg-calendar" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tg-calendar</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">35. Tony Gists MUSIC PLAYER</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tg-music-player" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tg-music-player</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">36. Tonygists Password Manager</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tonygists-password-manager" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tonygists-password-manager</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">37. </span><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">Tonygists Pic Enhancer</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tony-gists-pic-enhancer" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tony-gists-pic-enhancer</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">38.\xA0 Tonygists Flashcard Learning</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tonygists-flashcard-learning" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tonygists-flashcard-learning</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">39. Tonygists Call Recorder</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">\xA0</span><a href="https://appstore.tonygists.name.ng/app/tonygists-call-recorder" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tonygists-call-recorder</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">40. Tonygists Subway Runner</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tonygists-subway-runner" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tonygists-subway-runner</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">41.\xA0 Tonygists E-Learning Platform</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tonygists-e-learning-platform" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tonygists-e-learning-platform</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">42. TG Watermark Tool\xA0</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tg-watermark-tool" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tg-watermark-tool</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">43. Tonygists Screen Recorder</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tonygists-screen-recorder" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tonygists-screen-recorder</span></a></p><br>\n\n<br></div></div></div></div></div></div>\n',
+      html: '<div dir="auto"><div><br></div><div>F</div><div data-smartmail="gmail_signature"><div dir="ltr"><div><div dir="ltr"><div><br><br>Tony OdijieCEO, Tony Gists : <a href="http://www.tonygist.com" target="_blank">www.tonygis</a><a href="http://ts.name.ng" target="_blank">ts.name.ng</a>\xA0<br><br>Phone: +2347058016223<br><br></div><div><br></div><div>\n<p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">1. Tonygists Bible</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-bible" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-bible</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">2. Tonygists Browser</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-browser" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-browser</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">3. Tonygists Location Tracker</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-location-tracker" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-location-tracker</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">4. Tonygists Mail</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-mail" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-mail</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">5. Tonygists Multicurrency converter</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-multi-currency-converter" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-multi-currency-converter</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">6. Tonygists chess</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tg-chess" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tg-chess</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">7. Tonygists picture reseizer\xA0</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tg-picture-reseizer" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tg-picture-reseizer</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">8. Tonygists Two factor autheticator</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-2-factor-authenticator" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-2-factor-authenticator</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">9. Tonygists Call BLocker</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-call-blocker" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-call-blocker</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">10. Tonygists collage maker</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-collage-maker" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-collage-maker</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">11. Tonygists Hyperdrive</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-hyperdrive" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-hyperdrive</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">12. Tonygists whot</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-whot" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-whot</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">13. Smes</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/smes" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/smes</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">14. Tonygists Bible quiz</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-bible-quiz" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-bible-quiz</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">15. Tonygists multiplication\xA0</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tg-multiplication" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tg-multiplication</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">16. Tonygists app store</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-store" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-store</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">17.\xA0 Tonygists typing sped</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tony-gists-typing-speed" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tony-gists-typing-speed</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">18. Tonygists picture enhancer</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tony-gists-pic-enhancer" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tony-gists-pic-enhancer</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">19. \xA0 Honest Creatives app</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/honest-creatives" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/honest-creatives</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">20. \xA0 Tonygists QR Code Scanner</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-qr-code-scanner" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-qr-code-scanner</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">21. \xA0 Tonygists Puzzle Game</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-puzzle-game" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-puzzle-game</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">22. \xA0 Tony Gists Word PDF</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tony-gists-word-pdf" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tony-gists-word-pdf</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">23. \xA0 Tonygists special</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-special" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-special</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">24. \xA0 Tonygists social</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/?app=tonygists-social" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/?app=tonygists-social</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">25. \xA0 Tonygists Kids ABC Learning</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-kids-abc-learning" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-kids-abc-learning</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">26. \xA0 Tonygists Maths challenge\xA0</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-math-challenge" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-math-challenge</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">27. Tonygists Memory challenge</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-memory" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-memory</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">28. \xA0 Tonygists file Converter</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-converter" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-converter</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">29. \xA0 Tonygists Radio</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/apps/tonygists-radio" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tonygists-radio</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">30. \xA0 Tonygists Video call</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/?app=tonygists-video-call" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:underline;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/?app=tonygists-video-call</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">31. \xA0 </span><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">Tony Gists Church Management Platform</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">\xA0</span><a href="https://appstore.tonygists.name.ng/apps/tony-gists-church-management-platform" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/apps/tony-gists-church-management-platform</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">32. \xA0 Tonygists OCR</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tonygists-ocr" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tonygists-ocr</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">33. </span><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">Tonygists Influence &amp; Success Book</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tonygists-influence-success" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tonygists-influence-success</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">34. Tony Gists Calendar</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tg-calendar" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tg-calendar</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">35. Tony Gists MUSIC PLAYER</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tg-music-player" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tg-music-player</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">36. Tonygists Password Manager</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tonygists-password-manager" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tonygists-password-manager</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:400;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">37. </span><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">Tonygists Pic Enhancer</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tony-gists-pic-enhancer" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tony-gists-pic-enhancer</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">38.\xA0 Tonygists Flashcard Learning</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tonygists-flashcard-learning" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tonygists-flashcard-learning</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">39. Tonygists Call Recorder</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">\xA0</span><a href="https://appstore.tonygists.name.ng/app/tonygists-call-recorder" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tonygists-call-recorder</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">40. Tonygists Subway Runner</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tonygists-subway-runner" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tonygists-subway-runner</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">41.\xA0 Tonygists E-Learning Platform</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tonygists-e-learning-platform" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tonygists-e-learning-platform</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">42. TG Watermark Tool\xA0</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tg-watermark-tool" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tg-watermark-tool</span></a></p><br><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">43. Tonygists Screen Recorder</span></p><p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt"><a href="https://appstore.tonygists.name.ng/app/tonygists-screen-recorder" target="_blank"><span style="font-size:11pt;font-family:&quot;Google Sans Text&quot;;color:rgb(0,0,0);background-color:transparent;font-weight:700;font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre-wrap">https://appstore.tonygists.name.ng/app/tonygists-screen-recorder</span></a></p><br>\n\n<br></div></div></div></div></div></div>\n',
+      text: "F\n\n\nTony OdijieCEO, Tony Gists : www.tonygis <http://www.tonygist.com>ts.name.ng\n\n\nPhone: +2347058016223\n\n\n1. Tonygists Bible\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-bible\n\n2. Tonygists Browser\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-browser\n\n3. Tonygists Location Tracker\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-location-tracker\n\n4. Tonygists Mail\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-mail\n\n5. Tonygists Multicurrency converter\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-multi-currency-converter\n\n6. Tonygists chess\n\nhttps://appstore.tonygists.name.ng/apps/tg-chess\n\n7. Tonygists picture reseizer\n\nhttps://appstore.tonygists.name.ng/apps/tg-picture-reseizer\n\n8. Tonygists Two factor autheticator\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-2-factor-authenticator\n\n9. Tonygists Call BLocker\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-call-blocker\n\n10. Tonygists collage maker\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-collage-maker\n\n11. Tonygists Hyperdrive\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-hyperdrive\n\n12. Tonygists whot\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-whot\n\n13. Smes\n\nhttps://appstore.tonygists.name.ng/apps/smes\n\n14. Tonygists Bible quiz\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-bible-quiz\n\n15. Tonygists multiplication\n\nhttps://appstore.tonygists.name.ng/apps/tg-multiplication\n\n16. Tonygists app store\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-store\n\n17.  Tonygists typing sped\n\nhttps://appstore.tonygists.name.ng/apps/tony-gists-typing-speed\n\n18. Tonygists picture enhancer\n\nhttps://appstore.tonygists.name.ng/apps/tony-gists-pic-enhancer\n\n19.   Honest Creatives app\n\nhttps://appstore.tonygists.name.ng/apps/honest-creatives\n\n20.   Tonygists QR Code Scanner\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-qr-code-scanner\n\n21.   Tonygists Puzzle Game\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-puzzle-game\n\n22.   Tony Gists Word PDF\n\nhttps://appstore.tonygists.name.ng/apps/tony-gists-word-pdf\n\n23.   Tonygists special\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-special\n\n24.   Tonygists social\n\nhttps://appstore.tonygists.name.ng/?app=tonygists-social\n\n25.   Tonygists Kids ABC Learning\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-kids-abc-learning\n\n26.   Tonygists Maths challenge\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-math-challenge\n\n27. Tonygists Memory challenge\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-memory\n\n28.   Tonygists file Converter\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-converter\n\n29.   Tonygists Radio\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-radio\n\n30.   Tonygists Video call\n\nhttps://appstore.tonygists.name.ng/?app=tonygists-video-call\n\n31.   Tony Gists Church Management Platform\n\n\nhttps://appstore.tonygists.name.ng/apps/tony-gists-church-management-platform\n\n32.   Tonygists OCR\n\nhttps://appstore.tonygists.name.ng/app/tonygists-ocr\n\n33. Tonygists Influence & Success Book\n\nhttps://appstore.tonygists.name.ng/app/tonygists-influence-success\n\n34. Tony Gists Calendar\n\nhttps://appstore.tonygists.name.ng/app/tg-calendar\n\n35. Tony Gists MUSIC PLAYER\n\nhttps://appstore.tonygists.name.ng/app/tg-music-player\n\n36. Tonygists Password Manager\n\nhttps://appstore.tonygists.name.ng/app/tonygists-password-manager\n\n37. Tonygists Pic Enhancer\n\nhttps://appstore.tonygists.name.ng/app/tony-gists-pic-enhancer\n\n38.  Tonygists Flashcard Learning\n\nhttps://appstore.tonygists.name.ng/app/tonygists-flashcard-learning\n\n39. Tonygists Call Recorder\n\n https://appstore.tonygists.name.ng/app/tonygists-call-recorder\n\n40. Tonygists Subway Runner\n\nhttps://appstore.tonygists.name.ng/app/tonygists-subway-runner\n\n41.  Tonygists E-Learning Platform\n\nhttps://appstore.tonygists.name.ng/app/tonygists-e-learning-platform\n\n42. TG Watermark Tool\n\nhttps://appstore.tonygists.name.ng/app/tg-watermark-tool\n\n43. Tonygists Screen Recorder\n\nhttps://appstore.tonygists.name.ng/app/tonygists-screen-recorder\n",
+      textBody: "F\n\n\nTony OdijieCEO, Tony Gists : www.tonygis <http://www.tonygist.com>ts.name.ng\n\n\nPhone: +2347058016223\n\n\n1. Tonygists Bible\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-bible\n\n2. Tonygists Browser\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-browser\n\n3. Tonygists Location Tracker\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-location-tracker\n\n4. Tonygists Mail\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-mail\n\n5. Tonygists Multicurrency converter\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-multi-currency-converter\n\n6. Tonygists chess\n\nhttps://appstore.tonygists.name.ng/apps/tg-chess\n\n7. Tonygists picture reseizer\n\nhttps://appstore.tonygists.name.ng/apps/tg-picture-reseizer\n\n8. Tonygists Two factor autheticator\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-2-factor-authenticator\n\n9. Tonygists Call BLocker\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-call-blocker\n\n10. Tonygists collage maker\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-collage-maker\n\n11. Tonygists Hyperdrive\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-hyperdrive\n\n12. Tonygists whot\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-whot\n\n13. Smes\n\nhttps://appstore.tonygists.name.ng/apps/smes\n\n14. Tonygists Bible quiz\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-bible-quiz\n\n15. Tonygists multiplication\n\nhttps://appstore.tonygists.name.ng/apps/tg-multiplication\n\n16. Tonygists app store\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-store\n\n17.  Tonygists typing sped\n\nhttps://appstore.tonygists.name.ng/apps/tony-gists-typing-speed\n\n18. Tonygists picture enhancer\n\nhttps://appstore.tonygists.name.ng/apps/tony-gists-pic-enhancer\n\n19.   Honest Creatives app\n\nhttps://appstore.tonygists.name.ng/apps/honest-creatives\n\n20.   Tonygists QR Code Scanner\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-qr-code-scanner\n\n21.   Tonygists Puzzle Game\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-puzzle-game\n\n22.   Tony Gists Word PDF\n\nhttps://appstore.tonygists.name.ng/apps/tony-gists-word-pdf\n\n23.   Tonygists special\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-special\n\n24.   Tonygists social\n\nhttps://appstore.tonygists.name.ng/?app=tonygists-social\n\n25.   Tonygists Kids ABC Learning\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-kids-abc-learning\n\n26.   Tonygists Maths challenge\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-math-challenge\n\n27. Tonygists Memory challenge\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-memory\n\n28.   Tonygists file Converter\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-converter\n\n29.   Tonygists Radio\n\nhttps://appstore.tonygists.name.ng/apps/tonygists-radio\n\n30.   Tonygists Video call\n\nhttps://appstore.tonygists.name.ng/?app=tonygists-video-call\n\n31.   Tony Gists Church Management Platform\n\n\nhttps://appstore.tonygists.name.ng/apps/tony-gists-church-management-platform\n\n32.   Tonygists OCR\n\nhttps://appstore.tonygists.name.ng/app/tonygists-ocr\n\n33. Tonygists Influence & Success Book\n\nhttps://appstore.tonygists.name.ng/app/tonygists-influence-success\n\n34. Tony Gists Calendar\n\nhttps://appstore.tonygists.name.ng/app/tg-calendar\n\n35. Tony Gists MUSIC PLAYER\n\nhttps://appstore.tonygists.name.ng/app/tg-music-player\n\n36. Tonygists Password Manager\n\nhttps://appstore.tonygists.name.ng/app/tonygists-password-manager\n\n37. Tonygists Pic Enhancer\n\nhttps://appstore.tonygists.name.ng/app/tony-gists-pic-enhancer\n\n38.  Tonygists Flashcard Learning\n\nhttps://appstore.tonygists.name.ng/app/tonygists-flashcard-learning\n\n39. Tonygists Call Recorder\n\n https://appstore.tonygists.name.ng/app/tonygists-call-recorder\n\n40. Tonygists Subway Runner\n\nhttps://appstore.tonygists.name.ng/app/tonygists-subway-runner\n\n41.  Tonygists E-Learning Platform\n\nhttps://appstore.tonygists.name.ng/app/tonygists-e-learning-platform\n\n42. TG Watermark Tool\n\nhttps://appstore.tonygists.name.ng/app/tg-watermark-tool\n\n43. Tonygists Screen Recorder\n\nhttps://appstore.tonygists.name.ng/app/tonygists-screen-recorder\n",
+      folder: "inbox",
+      read: false,
+      isRead: false,
+      starred: false,
+      flagged: false,
+      timestamp: 1797069701513,
+      date: "2026-12-12T10:01:41.513Z",
+      receivedTimestamp: 1797149087094,
+      messageId: "<CANBUK+4yQtjk5u+iuP+6npUT1HVkAP6ccn2eiK5i5=6+FTjY+w@mail.gmail.com>",
+      resendMessageId: "a81d4081-8865-4f04-8384-b1fd26488a6b",
+      resendEmailId: "a81d4081-8865-4f04-8384-b1fd26488a6b",
+      threadId: "<CANBUK+4yQtjk5u+iuP+6npUT1HVkAP6ccn2eiK5i5=6+FTjY+w@mail.gmail.com>",
+      attachments: [],
+      labels: [],
+      status: "received",
+      sentVia: "Resend Inbound"
+    }
+  },
+  deleted_emails: {},
+  delivery_logs: {
+    "in-inbound-tony@tonygists.name.ng-a3a1cbd38174fb9f75ad15b1eda4e491806e0c326f95c841f99a72d5f8ddddf6": {
+      id: "in-inbound-tony@tonygists.name.ng-a3a1cbd38174fb9f75ad15b1eda4e491806e0c326f95c841f99a72d5f8ddddf6",
+      messageId: "<CANBUK+4yQtjk5u+iuP+6npUT1HVkAP6ccn2eiK5i5=6+FTjY+w@mail.gmail.com>",
+      resendMessageId: "a81d4081-8865-4f04-8384-b1fd26488a6b",
+      direction: "inbound",
+      provider: "Resend Inbound",
+      sender: "tonygists@gmail.com",
+      recipient: "tony@tonygists.name.ng",
+      subject: "How",
+      status: "received",
+      submissionTime: 1797069701513,
+      lastEventTime: 1797149087406,
+      providerResponse: "Saved to inbox tony@tonygists.name.ng",
+      failureReason: "",
+      errorCode: "",
+      retryCount: 0,
+      nextRetryAt: null,
+      savedToInbox: true,
+      r2References: [],
+      updatedAt: 1797149087407
     }
   }
 };
@@ -17195,11 +17249,47 @@ function jsonResponse(data, status = 200, headers = {}) {
       "Access-Control-Allow-Headers": "Content-Type, Authorization, x-session-token, x-user-email, svix-id, svix-timestamp, svix-signature",
       "Cache-Control": "private, no-cache, no-store, must-revalidate",
       "Pragma": "no-cache",
+      "Expires": "0",
       ...headers
     }
   });
 }
 __name(jsonResponse, "jsonResponse");
+function toSummaryEmail(email, maxBodyLen = 4e3) {
+  if (!email) return email;
+  const rawBody = String(email.body || email.html || email.text || "");
+  const cleanText = rawBody.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  const snippet = email.snippet || cleanText.slice(0, 240);
+  const fullLen = Number(email._fullBodyLen || rawBody.length);
+  const { _fullBodyLen, ...restEmail } = email;
+  if (fullLen > maxBodyLen) {
+    const previewBody = cleanText.slice(0, 1200) || rawBody.slice(0, 1200);
+    return {
+      ...restEmail,
+      body: previewBody,
+      snippet,
+      html: void 0,
+      htmlBody: void 0,
+      text: void 0,
+      textBody: void 0,
+      rawMime: void 0,
+      rawSource: void 0,
+      bodyTruncated: true
+    };
+  }
+  return {
+    ...restEmail,
+    snippet,
+    html: void 0,
+    htmlBody: void 0,
+    text: void 0,
+    textBody: void 0,
+    rawMime: void 0,
+    rawSource: void 0,
+    bodyTruncated: false
+  };
+}
+__name(toSummaryEmail, "toSummaryEmail");
 function corsPreflightResponse() {
   return new Response(null, {
     status: 204,
@@ -17525,6 +17615,8 @@ var D1_CORE_TABLES_SQL = [
   `CREATE INDEX IF NOT EXISTS idx_emails_mailbox ON emails(mailbox_id)`,
   `CREATE INDEX IF NOT EXISTS idx_emails_folder ON emails(folder)`,
   `CREATE INDEX IF NOT EXISTS idx_emails_timestamp ON emails(timestamp DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_emails_mb_folder_ts ON emails(mailbox_id, folder, timestamp DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_emails_owner_folder_ts ON emails(owner_id, folder, timestamp DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_emails_msg_id ON emails(message_id)`,
   `CREATE INDEX IF NOT EXISTS idx_emails_resend_id ON emails(resend_message_id)`,
   `CREATE TABLE IF NOT EXISTS deleted_emails (
@@ -17624,6 +17716,16 @@ var D1_CORE_TABLES_SQL = [
 async function ensureD1TablesReady(env2) {
   if (!env2.DB || d1TablesReady) return;
   try {
+    if (typeof env2.DB.batch === "function") {
+      try {
+        await env2.DB.batch(D1_CORE_TABLES_SQL.map((sql) => env2.DB.prepare(sql)));
+        d1TablesReady = true;
+        d1EmailUserStatesReady = true;
+        return;
+      } catch (batchErr) {
+        console.warn("[D1 BATCH INIT FALLBACK]:", batchErr);
+      }
+    }
     for (const sql of D1_CORE_TABLES_SQL) {
       await env2.DB.prepare(sql).run().catch((err) => {
         console.warn("[D1 TABLE INIT NOTE]:", err?.message || err);
@@ -17642,9 +17744,7 @@ async function ensureD1EmailUserStatesTable(env2) {
   d1EmailUserStatesReady = true;
 }
 __name(ensureD1EmailUserStatesTable, "ensureD1EmailUserStatesTable");
-async function ensureD1SeededFromDbJson(env2) {
-  if (!env2.DB || d1SeedSyncCompleted) return;
-  d1SeedSyncCompleted = true;
+async function runD1SeedBackfill(env2) {
   try {
     await ensureD1EmailUserStatesTable(env2);
     const userStmts = [];
@@ -17782,25 +17882,66 @@ async function ensureD1SeededFromDbJson(env2) {
     console.warn("[D1 SEED SYNC WARN]", e);
   }
 }
+__name(runD1SeedBackfill, "runD1SeedBackfill");
+async function ensureD1SeededFromDbJson(env2, ctx) {
+  if (!env2.DB || d1SeedSyncCompleted) return;
+  d1SeedSyncCompleted = true;
+  await ensureD1TablesReady(env2);
+  try {
+    if (env2.MAIL_KV) {
+      const seededFlag = await env2.MAIL_KV.get("d1_seed_backfill_v1").catch(() => null);
+      if (seededFlag === "1") return;
+    }
+    const existingSample = await env2.DB.prepare("SELECT 1 FROM emails LIMIT 1").first().catch(() => null);
+    if (existingSample) {
+      const bgJob = runD1SeedBackfill(env2).then(async () => {
+        if (env2.MAIL_KV) {
+          await env2.MAIL_KV.put("d1_seed_backfill_v1", "1", { expirationTtl: 86400 * 30 }).catch(() => {
+          });
+        }
+      }).catch(() => {
+      });
+      if (ctx && typeof ctx.waitUntil === "function") {
+        ctx.waitUntil(bgJob);
+      }
+      return;
+    }
+  } catch (e) {
+  }
+  await runD1SeedBackfill(env2);
+  if (env2.MAIL_KV) {
+    await env2.MAIL_KV.put("d1_seed_backfill_v1", "1", { expirationTtl: 86400 * 30 }).catch(() => {
+    });
+  }
+}
 __name(ensureD1SeededFromDbJson, "ensureD1SeededFromDbJson");
-async function loadD1EmailUserStatesMap(env2) {
+async function loadD1EmailUserStatesForIds(env2, ids) {
   const map = /* @__PURE__ */ new Map();
-  if (!env2.DB) return map;
+  if (!env2.DB || !Array.isArray(ids) || ids.length === 0) return map;
+  const uniqueIds = Array.from(new Set(ids.map((id) => String(id || "").trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) return map;
   try {
     await ensureD1EmailUserStatesTable(env2);
-    const res = await env2.DB.prepare(`SELECT * FROM email_user_states`).all();
-    if (res && Array.isArray(res.results)) {
-      for (const row of res.results) {
-        if (!row || !row.id) continue;
-        map.set(String(row.id).trim().toLowerCase(), row);
+    const chunkSize = 80;
+    for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+      const chunk = uniqueIds.slice(i, i + chunkSize);
+      const placeholders = chunk.map(() => "?").join(", ");
+      const res = await env2.DB.prepare(
+        `SELECT * FROM email_user_states WHERE id IN (${placeholders})`
+      ).bind(...chunk).all();
+      if (res && Array.isArray(res.results)) {
+        for (const row of res.results) {
+          if (!row || !row.id) continue;
+          map.set(String(row.id).trim().toLowerCase(), row);
+        }
       }
     }
   } catch (e) {
-    console.warn("[D1 EMAIL_USER_STATES LOAD WARN]", e);
+    console.warn("[D1 EMAIL_USER_STATES SCOPED LOAD WARN]", e);
   }
   return map;
 }
-__name(loadD1EmailUserStatesMap, "loadD1EmailUserStatesMap");
+__name(loadD1EmailUserStatesForIds, "loadD1EmailUserStatesForIds");
 function applyUserStateOverlayToEmail(email, statesMap) {
   if (!email) return email;
   const key = String(email.id || "").trim().toLowerCase();
@@ -18538,6 +18679,7 @@ function formatD1EmailRow(r) {
     ...extraHeaders.bcc ? { bcc: extraHeaders.bcc } : {},
     subject: r.subject || "(No Subject)",
     body: rawBody,
+    ...r.full_body_len !== void 0 && r.full_body_len !== null ? { _fullBodyLen: Number(r.full_body_len) } : {},
     html: extraHeaders.html || rawBody,
     text: extraHeaders.text || rawBody.replace(/<[^>]*>/g, ""),
     textBody: extraHeaders.text || rawBody.replace(/<[^>]*>/g, ""),
@@ -18554,8 +18696,18 @@ function formatD1EmailRow(r) {
     folder: (r.folder || "inbox").toLowerCase(),
     previousFolder: r.previous_folder || r.previousFolder || void 0,
     ownerId: r.owner_id || r.mailbox_id || "",
-    mailboxId: r.mailbox_id || r.owner_id || "",
-    attachments: Array.isArray(attachments) ? attachments : [],
+    attachments: (Array.isArray(attachments) ? attachments : []).map((att) => {
+      if (!att) return att;
+      const key = att.r2Key || att.key || att.r2_key;
+      if (!att.url && key) {
+        return {
+          ...att,
+          r2Key: key,
+          url: `/api/r2/download?key=${encodeURIComponent(key)}`
+        };
+      }
+      return att;
+    }),
     labels: Array.isArray(labels) ? labels : [],
     messageId: r.message_id || r.id,
     resendMessageId: r.resend_message_id || "",
@@ -20349,6 +20501,86 @@ async function handleRequest(request, rawEnv, ctx) {
       return jsonResponse({ success: false, error: err.message }, 500);
     }
   }
+  if (path === "/api/mail/unread-count" && method === "GET") {
+    try {
+      const user = await getAuthenticatedUser(request, env2);
+      if (!user) {
+        return jsonResponse({ success: false, error: "Unauthorized: Please log in" }, 401);
+      }
+      const defaultMailbox = (user.mailbox_id || user.mailboxId || user.email || "").toLowerCase().trim();
+      const requestedMailbox = (url.searchParams.get("userEmail") || url.searchParams.get("mailboxId") || defaultMailbox).toLowerCase().trim();
+      if (!isUserAuthorizedForMailbox(user, requestedMailbox)) {
+        return jsonResponse({ success: false, error: "Forbidden: You do not have permission to access this mailbox" }, 403);
+      }
+      if (env2.DB) {
+        await ensureD1TablesReady(env2);
+        const rowsRes = await env2.DB.prepare(
+          `SELECT e.id, e.read, e.folder, e.deleted, e.trashed_at, e.updated_at AS email_updated_at,
+                  s.read AS st_read, s.folder AS st_folder, s.deleted AS st_deleted, s.trashed_at AS st_trashed_at, s.updated_at AS st_updated_at
+           FROM emails e
+           LEFT JOIN email_user_states s ON s.id = e.id
+           WHERE (LOWER(TRIM(e.mailbox_id)) = ? OR ((e.mailbox_id IS NULL OR TRIM(e.mailbox_id) = '') AND LOWER(TRIM(e.owner_id)) = ?))
+             AND (e.deleted IS NULL OR e.deleted = 0)`
+        ).bind(requestedMailbox, requestedMailbox).all().catch(() => null);
+        if (rowsRes && Array.isArray(rowsRes.results)) {
+          let unreadCount = 0;
+          const seenIds = /* @__PURE__ */ new Set();
+          for (const r of rowsRes.results) {
+            if (!r || !r.id) continue;
+            const eid = String(r.id).trim().toLowerCase();
+            seenIds.add(eid);
+            const useState = r.st_updated_at !== null && r.st_updated_at !== void 0 && Number(r.st_updated_at) >= Number(r.email_updated_at || 0);
+            const effFolder = String(useState && r.st_folder ? r.st_folder : r.folder || "inbox").trim().toLowerCase();
+            const effDeleted = useState && r.st_deleted !== null && r.st_deleted !== void 0 ? Boolean(r.st_deleted) : Boolean(r.deleted);
+            const effTrashedAt = useState && r.st_deleted === 0 ? null : useState && r.st_trashed_at !== null && r.st_trashed_at !== void 0 ? r.st_trashed_at : r.trashed_at;
+            const effRead = useState && r.st_read !== null && r.st_read !== void 0 ? Boolean(r.st_read === 1 || r.st_read === true) : Boolean(r.read === 1 || r.read === true);
+            if (!effDeleted && !effTrashedAt && effFolder === "inbox" && !effRead) {
+              unreadCount++;
+            }
+          }
+          const memCandidates = [];
+          for (const mem of Object.values(inMemoryEdgeDb.emails)) {
+            if (!mem || !mem.id) continue;
+            const eid = String(mem.id).trim().toLowerCase();
+            if (seenIds.has(eid) || inMemoryEdgeDb.deleted_emails?.[eid]) continue;
+            const mb = String(mem.mailboxId || mem.ownerId || "").trim().toLowerCase();
+            if (mb !== requestedMailbox) continue;
+            memCandidates.push(mem);
+          }
+          if (memCandidates.length > 0) {
+            const memStates = await loadD1EmailUserStatesForIds(env2, memCandidates.map((m) => String(m.id)));
+            for (const mem of memCandidates) {
+              const eid = String(mem.id).trim().toLowerCase();
+              const st = memStates.get(eid);
+              const effFolder = String(st?.folder || mem.folder || "inbox").trim().toLowerCase();
+              const effDeleted = st?.deleted !== void 0 ? Boolean(st.deleted) : Boolean(mem.deleted);
+              const effTrashedAt = st?.deleted === 0 ? null : st?.trashed_at !== void 0 ? st.trashed_at : mem.trashedAt;
+              const effRead = st?.read !== void 0 ? Boolean(st.read) : Boolean(mem.read === true || mem.read === 1);
+              if (!effDeleted && !effTrashedAt && effFolder === "inbox" && !effRead) {
+                unreadCount++;
+              }
+            }
+          }
+          return jsonResponse({ success: true, unreadCount });
+        }
+      }
+      let memUnread = 0;
+      for (const mem of Object.values(inMemoryEdgeDb.emails)) {
+        if (!mem || !mem.id) continue;
+        const eid = String(mem.id).trim().toLowerCase();
+        if (inMemoryEdgeDb.deleted_emails?.[eid]) continue;
+        const mb = String(mem.mailboxId || mem.ownerId || "").trim().toLowerCase();
+        if (mb !== requestedMailbox) continue;
+        const folder = String(mem.folder || "inbox").trim().toLowerCase();
+        if (!mem.deleted && !mem.trashedAt && folder === "inbox" && !mem.read) {
+          memUnread++;
+        }
+      }
+      return jsonResponse({ success: true, unreadCount: memUnread });
+    } catch (err) {
+      return jsonResponse({ success: false, error: err.message }, 500);
+    }
+  }
   if (path.startsWith("/api/mail/folder/") || path === "/api/mail/inbox" || path === "/api/mail/sent") {
     try {
       const user = await getAuthenticatedUser(request, env2);
@@ -20365,53 +20597,63 @@ async function handleRequest(request, rawEnv, ctx) {
       if (!isUserAuthorizedForMailbox(user, requestedMailbox)) {
         return jsonResponse({ success: false, error: "Forbidden: You do not have permission to access this mailbox" }, 403);
       }
+      const requestedLimit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 100, 1), 250);
+      const queryLimit = requestedLimit + 1;
+      const isSummaryMode = url.searchParams.get("summary") === "1";
       if (env2.DB) {
-        await ensureD1SeededFromDbJson(env2);
+        await ensureD1SeededFromDbJson(env2, ctx);
       }
       if (folderName === "inbox") {
         const hasResendKeys = Boolean(env2.RESEND_API_KEY || env2.RESEND_API_KEY_TONYGISTSMAIL || env2.RESEND_API_KEY_TONYGISTS);
-        if (hasResendKeys && (lastInboundSyncTimestamp === 0 || Date.now() - lastInboundSyncTimestamp > 1e4)) {
-          await Promise.race([
-            syncInboundReceivingEmails(env2, 2).catch((err) => {
-              console.warn("[WORKER INBOUND SYNC WARN]:", err?.message || err);
-            }),
-            new Promise((resolve) => setTimeout(resolve, 2500))
-          ]);
+        if (hasResendKeys && (lastInboundSyncTimestamp === 0 || Date.now() - lastInboundSyncTimestamp > 15e3)) {
+          const syncPromise = syncInboundReceivingEmails(env2, 2).catch((err) => {
+            console.warn("[WORKER INBOUND SYNC WARN]:", err?.message || err);
+          });
+          if (ctx && typeof ctx.waitUntil === "function") {
+            ctx.waitUntil(syncPromise);
+          }
         }
       }
       const isTrash = folderName === "trash";
-      let matched = [];
-      const statesMap = await loadD1EmailUserStatesMap(env2);
+      let d1Matched = [];
+      const selectCols = isSummaryMode ? `id, from_addr, from_name, to_addr, subject, SUBSTR(body, 1, 4050) AS body, LENGTH(body) AS full_body_len, timestamp, read, starred, flagged, folder, labels, owner_id, mailbox_id, attachments, message_id, resend_message_id, deleted, trashed_at, updated_at, previous_folder, reply_to, in_reply_to` : `*`;
       if (env2.DB) {
         try {
           let sql = "";
           let params = [];
           if (isTrash) {
-            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted = 1 OR folder = 'trash' OR trashed_at IS NOT NULL) ORDER BY timestamp DESC LIMIT 250`;
-            params = [requestedMailbox, requestedMailbox];
+            sql = `SELECT ${selectCols} FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted = 1 OR folder = 'trash' OR trashed_at IS NOT NULL) ORDER BY timestamp DESC LIMIT ?`;
+            params = [requestedMailbox, requestedMailbox, queryLimit];
           } else if (folderName === "starred") {
-            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND starred = 1 ORDER BY timestamp DESC LIMIT 250`;
-            params = [requestedMailbox, requestedMailbox];
+            sql = `SELECT ${selectCols} FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND starred = 1 ORDER BY timestamp DESC LIMIT ?`;
+            params = [requestedMailbox, requestedMailbox, queryLimit];
           } else if (folderName === "flagged") {
-            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND flagged = 1 ORDER BY timestamp DESC LIMIT 250`;
-            params = [requestedMailbox, requestedMailbox];
+            sql = `SELECT ${selectCols} FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND flagged = 1 ORDER BY timestamp DESC LIMIT ?`;
+            params = [requestedMailbox, requestedMailbox, queryLimit];
           } else if (folderName === "all") {
-            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) ORDER BY timestamp DESC LIMIT 250`;
-            params = [requestedMailbox, requestedMailbox];
+            sql = `SELECT ${selectCols} FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) ORDER BY timestamp DESC LIMIT ?`;
+            params = [requestedMailbox, requestedMailbox, queryLimit];
           } else {
-            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND LOWER(folder) = ? ORDER BY timestamp DESC LIMIT 250`;
-            params = [requestedMailbox, requestedMailbox, folderName];
+            sql = `SELECT ${selectCols} FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND LOWER(folder) = ? ORDER BY timestamp DESC LIMIT ?`;
+            params = [requestedMailbox, requestedMailbox, folderName, queryLimit];
           }
           const dbResult = await env2.DB.prepare(sql).bind(...params).all();
           if (dbResult && Array.isArray(dbResult.results)) {
-            matched = dbResult.results.map((r) => applyUserStateOverlayToEmail(formatD1EmailRow(r), statesMap)).filter(Boolean);
+            d1Matched = dbResult.results.map((r) => formatD1EmailRow(r)).filter(Boolean);
           }
         } catch (dbErr) {
           console.warn("[D1 FOLDER QUERY ERROR]", dbErr);
         }
       }
-      const dbIds = new Set(matched.map((m) => String(m.id || "").trim().toLowerCase()));
-      const memEmails = Object.values(inMemoryEdgeDb.emails).filter((email) => email && !dbIds.has(String(email.id || "").trim().toLowerCase())).map((email) => applyUserStateOverlayToEmail(email, statesMap));
+      const dbIds = new Set(d1Matched.map((m) => String(m.id || "").trim().toLowerCase()));
+      const memEmails = Object.values(inMemoryEdgeDb.emails).filter((email) => {
+        if (!email || dbIds.has(String(email.id || "").trim().toLowerCase())) return false;
+        const mbId = (email.mailboxId || "").toLowerCase().trim();
+        const ownId = (email.ownerId || "").toLowerCase().trim();
+        return (mbId || ownId) === requestedMailbox;
+      });
+      const candidateIds = Array.from(new Set([...d1Matched, ...memEmails].map((e) => String(e?.id || "").trim()).filter(Boolean)));
+      const statesMap = await loadD1EmailUserStatesForIds(env2, candidateIds);
       const matchesFolderFilter = /* @__PURE__ */ __name((email) => {
         if (!email) return false;
         const mbId = (email.mailboxId || "").toLowerCase().trim();
@@ -20431,16 +20673,21 @@ async function handleRequest(request, rawEnv, ctx) {
         if (folderName === "all") return true;
         return (email.folder || "inbox").toLowerCase() === folderName;
       }, "matchesFolderFilter");
-      matched = [...matched, ...memEmails].filter(matchesFolderFilter).map((email) => {
+      const filteredAll = [...d1Matched, ...memEmails].map((email) => applyUserStateOverlayToEmail(email, statesMap)).filter(matchesFolderFilter).map((email) => {
         const readBool = Boolean(email.read === true || email.read === 1 || email.read === "1" || email.read === "true");
-        return { ...email, read: readBool, isRead: readBool };
+        const normalized = { ...email, read: readBool, isRead: readBool };
+        return isSummaryMode ? toSummaryEmail(normalized) : normalized;
       });
-      matched.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+      filteredAll.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+      const hasMore = filteredAll.length > requestedLimit;
+      const matched = hasMore ? filteredAll.slice(0, requestedLimit) : filteredAll;
       return jsonResponse({
         success: true,
         folder: folderName,
         emails: matched,
         count: matched.length,
+        hasMore,
+        summary: isSummaryMode,
         storage: {
           d1Configured: Boolean(env2.DB),
           r2Configured: Boolean(env2.ATTACHMENTS_BUCKET),
@@ -20479,7 +20726,7 @@ async function handleRequest(request, rawEnv, ctx) {
       }
     }
     if (!email) return jsonResponse({ success: false, error: "Email not found" }, 404);
-    const statesMap = await loadD1EmailUserStatesMap(env2);
+    const statesMap = await loadD1EmailUserStatesForIds(env2, [String(email.id || id)]);
     email = applyUserStateOverlayToEmail(email, statesMap);
     const emailMailbox = (email.mailboxId || email.ownerId || "").trim().toLowerCase();
     if (!isUserAuthorizedForMailbox(user, emailMailbox)) {
@@ -20924,7 +21171,7 @@ Return the reply body text. Start directly with the greeting.`;
           }
         }
         if (found && colName === "emails") {
-          const statesMap = await loadD1EmailUserStatesMap(env2);
+          const statesMap = await loadD1EmailUserStatesForIds(env2, [String(found.id || id)]);
           found = applyUserStateOverlayToEmail(found, statesMap);
         }
         return jsonResponse({ exists: Boolean(found), data: found });
@@ -20937,10 +21184,61 @@ Return the reply body text. Start directly with the greeting.`;
           const key = String(norm?.id || k).trim().toLowerCase();
           if (key) mergedMap.set(key, norm);
         }
+        const constraintList = Array.isArray(constraints) ? constraints : [];
         if (env2.DB && d1Table) {
           try {
-            const sql = colName === "emails" ? `SELECT * FROM ${d1Table} ORDER BY timestamp DESC LIMIT 1000` : `SELECT * FROM ${d1Table} LIMIT 1000`;
-            const rows = await env2.DB.prepare(sql).all();
+            const FIELD_COL_MAP = {
+              emails: {
+                id: "id",
+                mailboxId: "mailbox_id",
+                ownerId: "owner_id",
+                folder: "folder",
+                starred: "starred",
+                flagged: "flagged",
+                read: "read",
+                deleted: "deleted",
+                timestamp: "timestamp"
+              },
+              users: { id: "id", email: "email", mailboxId: "mailbox_id" },
+              mailboxes: { id: "id", ownerId: "owner_id", domain: "domain" },
+              domains: { id: "id" },
+              folders: { id: "id", ownerId: "owner_id", mailboxId: "mailbox_id" },
+              labels: { id: "id", ownerId: "owner_id" },
+              aliases: { id: "id", targetMailboxId: "target_mailbox_id" },
+              activities: { id: "id", userEmail: "user_email", timestamp: "timestamp" }
+            };
+            const colMap = FIELD_COL_MAP[colName] || {};
+            const whereClauses = [];
+            const bindParams = [];
+            let orderClause = colName === "emails" ? " ORDER BY timestamp DESC" : "";
+            let limitVal = 1e3;
+            for (const c of constraintList) {
+              if (!c) continue;
+              if (c.type === "where" && c.field && colMap[c.field]) {
+                const sqlCol = colMap[c.field];
+                const rawVal = c.val;
+                const sqlVal = typeof rawVal === "boolean" ? rawVal ? 1 : 0 : typeof rawVal === "string" ? rawVal.trim().toLowerCase() : rawVal;
+                if (c.op === "==" && rawVal !== void 0) {
+                  whereClauses.push(typeof rawVal === "string" ? `LOWER(TRIM(${sqlCol})) = ?` : `${sqlCol} = ?`);
+                  bindParams.push(sqlVal);
+                } else if (c.op === "in" && Array.isArray(rawVal) && rawVal.length > 0 && rawVal.length <= 20) {
+                  const normList = rawVal.map((v) => typeof v === "boolean" ? v ? 1 : 0 : typeof v === "string" ? v.trim().toLowerCase() : v);
+                  const ph = normList.map(() => "?").join(", ");
+                  whereClauses.push(typeof rawVal[0] === "string" ? `LOWER(TRIM(${sqlCol})) IN (${ph})` : `${sqlCol} IN (${ph})`);
+                  bindParams.push(...normList);
+                }
+              } else if (c.type === "orderBy" && c.field && colMap[c.field]) {
+                orderClause = ` ORDER BY ${colMap[c.field]} ${String(c.dir || "asc").toUpperCase() === "DESC" ? "DESC" : "ASC"}`;
+              } else if (c.type === "limit" && Number(c.limitValue) > 0) {
+                limitVal = Math.min(Number(c.limitValue), 1e3);
+              }
+            }
+            if (colName === "emails" && !whereClauses.some((w) => w.includes("deleted"))) {
+              whereClauses.push("(deleted IS NULL OR deleted = 0)");
+            }
+            const whereSql = whereClauses.length > 0 ? ` WHERE ${whereClauses.join(" AND ")}` : "";
+            const sql = `SELECT * FROM ${d1Table}${whereSql}${orderClause} LIMIT ?`;
+            const rows = await env2.DB.prepare(sql).bind(...bindParams, limitVal).all();
             if (rows.results && rows.results.length > 0) {
               for (const row of rows.results) {
                 const norm = normalizeLocalDbRecord(colName, row);
@@ -20956,13 +21254,15 @@ Return the reply body text. Start directly with the greeting.`;
         }
         let items = Array.from(mergedMap.values());
         if (colName === "emails") {
-          const statesMap = await loadD1EmailUserStatesMap(env2);
-          items = items.map((it) => applyUserStateOverlayToEmail(it, statesMap)).filter((it) => {
+          const preFiltered = applyLocalDbConstraints(items, constraintList.filter((c) => c?.type === "where" && (c.field === "mailboxId" || c.field === "ownerId")));
+          const targetIds = preFiltered.map((it) => String(it?.id || "").trim()).filter(Boolean);
+          const statesMap = await loadD1EmailUserStatesForIds(env2, targetIds);
+          items = preFiltered.map((it) => applyUserStateOverlayToEmail(it, statesMap)).filter((it) => {
             const eid = String(it?.id || "").trim().toLowerCase();
             return !inMemoryEdgeDb.deleted_emails?.[eid];
           });
         }
-        items = applyLocalDbConstraints(items, Array.isArray(constraints) ? constraints : []);
+        items = applyLocalDbConstraints(items, constraintList);
         return jsonResponse({ docs: items });
       }
       if (action === "setDoc") {
@@ -21233,6 +21533,9 @@ Return the reply body text. Start directly with the greeting.`;
     if (!key) {
       return jsonResponse({ success: false, error: "Missing required parameter 'key'" }, 400);
     }
+    if (key.includes("..") || key.startsWith("/") || key.includes("\\")) {
+      return jsonResponse({ success: false, error: "Invalid attachment key" }, 400);
+    }
     if (env2.ATTACHMENTS_BUCKET) {
       try {
         const object = await env2.ATTACHMENTS_BUCKET.get(key);
@@ -21242,6 +21545,7 @@ Return the reply body text. Start directly with the greeting.`;
         const headers = new Headers();
         object.writeHttpMetadata(headers);
         headers.set("etag", object.httpEtag);
+        headers.set("Cache-Control", "private, max-age=3600");
         const filename = key.split("/").pop() || "download";
         headers.set("Content-Disposition", `inline; filename="${encodeURIComponent(filename)}"`);
         return new Response(object.body, { headers });
@@ -21700,9 +22004,20 @@ Recipient: ${toEmail}`;
   if (env2.ASSETS) {
     const assetRes = await env2.ASSETS.fetch(request);
     const contentType = assetRes.headers.get("Content-Type") || "";
-    if (contentType.includes("text/html")) {
+    if (contentType.includes("text/html") || path === "/" || path === "/index.html") {
       const headers = new Headers(assetRes.headers);
       headers.set("Cache-Control", "no-cache, no-store, must-revalidate");
+      headers.set("Pragma", "no-cache");
+      headers.set("Expires", "0");
+      return new Response(assetRes.body, {
+        status: assetRes.status,
+        statusText: assetRes.statusText,
+        headers
+      });
+    }
+    if (path.startsWith("/assets/")) {
+      const headers = new Headers(assetRes.headers);
+      headers.set("Cache-Control", "public, max-age=31536000, immutable");
       return new Response(assetRes.body, {
         status: assetRes.status,
         statusText: assetRes.statusText,

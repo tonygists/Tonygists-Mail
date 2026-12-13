@@ -380,6 +380,14 @@ app.use("/api", (req, res, next) => {
   next();
 });
 
+app.get(["/api/health", "/api/healthcheck"], (_req, res) => {
+  res.json({
+    status: "ok",
+    platform: "Node/Express",
+    timestamp: Date.now(),
+  });
+});
+
 function toSummaryEmail(email: any, maxBodyLen = 4000): any {
   if (!email) return email;
   const rawBody = String(email.body || email.html || email.text || "");
@@ -6248,8 +6256,14 @@ app.get("/api/mail/unread-count", async (req, res) => {
       }
     }
 
-    const snapshot = await getDocs(collection(db, "emails"));
-    snapshot.forEach(docSnap => {
+    const [snapMb, snapOwn] = await Promise.all([
+      getDocs(query(collection(db, "emails"), where("mailboxId", "==", targetMailbox), where("folder", "==", "inbox"))),
+      getDocs(query(collection(db, "emails"), where("ownerId", "==", targetMailbox), where("folder", "==", "inbox")))
+    ]);
+    const seenJsonIds = new Set<string>();
+    const addJsonDoc = (docSnap: any) => {
+      if (seenJsonIds.has(docSnap.id)) return;
+      seenJsonIds.add(docSnap.id);
       const data = docSnap.data();
       const folder = (data.folder || "inbox").toLowerCase();
       const docId = docSnap.id;
@@ -6272,7 +6286,9 @@ app.get("/api/mail/unread-count", async (req, res) => {
       if (mbId ? (mbId === targetMailbox) : (ownerId === targetMailbox)) {
         candidates.push({ email: { id: docSnap.id, ...data, read: Boolean(data.read === true || data.read === 1 || data.read === "1" || data.read === "true"), folder: "inbox" }, sourcePriority: 0 });
       }
-    });
+    };
+    snapMb.forEach(addJsonDoc);
+    snapOwn.forEach(addJsonDoc);
 
     for (const inMem of [...inboundQueue, ...persistentEmailsStore]) {
       const folder = (inMem.folder || "inbox").toLowerCase();
@@ -6346,11 +6362,20 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
     // Trigger non-blocking throttled Resend Receiving check so newly arrived inbound emails are always pulled
     void maybeTriggerBackgroundInboundSync(15000);
 
+    const requestedLimit = Math.min(Math.max(Number(req.query.limit) || 250, 1), 500);
+    const isSummaryMode = req.query.summary === "1";
+
     const emailsRef = collection(db, "emails");
-    const snapshot = await getDocs(emailsRef);
-    
+    const [snapMb, snapOwn] = await Promise.all([
+      getDocs(query(emailsRef, where("mailboxId", "==", cleanUserEmail), where("folder", "==", "inbox"))),
+      getDocs(query(emailsRef, where("ownerId", "==", cleanUserEmail), where("folder", "==", "inbox")))
+    ]);
+
     let emails: Array<{ email: any; sourcePriority: number }> = [];
-    snapshot.forEach(docSnap => {
+    const seenJsonIds = new Set<string>();
+    const addJsonDoc = (docSnap: any) => {
+      if (seenJsonIds.has(docSnap.id)) return;
+      seenJsonIds.add(docSnap.id);
       const data = docSnap.data();
       const folder = (data.folder || "inbox").toLowerCase();
       const docId = docSnap.id;
@@ -6386,10 +6411,12 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
           sourcePriority: 0
         });
       }
-    });
+    };
+    snapMb.forEach(addJsonDoc);
+    snapOwn.forEach(addJsonDoc);
 
     try {
-      const sqliteInbox = getEmailsByFolder("inbox", cleanUserEmail, 500);
+      const sqliteInbox = getEmailsByFolder("inbox", cleanUserEmail, requestedLimit + 1);
       for (const sqlEmail of sqliteInbox) {
         const sqlId = sqlEmail.id;
         const sqlMsgId = sqlEmail.messageId || "";
@@ -6448,16 +6475,14 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
       }
     }
 
-    const requestedLimit = Math.min(Math.max(Number(req.query.limit) || 250, 1), 500);
-    const isSummaryMode = req.query.summary === "1";
-
     const uniqueEmails = deduplicateAndMergeEmails(emails);
     uniqueEmails.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    const hasMore = uniqueEmails.length > requestedLimit;
     const limited = uniqueEmails.slice(0, requestedLimit).map(em => isSummaryMode ? toSummaryEmail(em) : em);
 
     console.log("inbox query result count", limited.length);
     console.log(`[INBOUND LOG] Successfully retrieved ${limited.length} inbox messages for user ${cleanUserEmail}`);
-    return res.json({ success: true, count: limited.length, summary: isSummaryMode, emails: limited });
+    return res.json({ success: true, count: limited.length, hasMore, summary: isSummaryMode, emails: limited });
   } catch (err: any) {
     console.error("[API ERROR] Error in GET /api/mail/inbox:", err);
     return res.status(500).json({ success: false, error: err.message || "Failed to fetch inbox emails" });
@@ -6501,11 +6526,20 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
       });
     }
 
+    const requestedLimit = Math.min(Math.max(Number(req.query.limit) || 250, 1), 500);
+    const isSummaryMode = req.query.summary === "1";
+
     const emailsRef = collection(db, "emails");
-    const snapshot = await getDocs(emailsRef);
-    
+    const [snapMb, snapOwn] = await Promise.all([
+      getDocs(query(emailsRef, where("mailboxId", "==", cleanUserEmail), where("folder", "==", "sent"))),
+      getDocs(query(emailsRef, where("ownerId", "==", cleanUserEmail), where("folder", "==", "sent")))
+    ]);
+
     let emails: any[] = [];
-    snapshot.forEach(docSnap => {
+    const seenJsonIds = new Set<string>();
+    const addJsonDoc = (docSnap: any) => {
+      if (seenJsonIds.has(docSnap.id)) return;
+      seenJsonIds.add(docSnap.id);
       const data = docSnap.data();
       const folder = (data.folder || "").toLowerCase();
       const docId = docSnap.id;
@@ -6533,10 +6567,12 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
           folder: "sent"
         });
       }
-    });
+    };
+    snapMb.forEach(addJsonDoc);
+    snapOwn.forEach(addJsonDoc);
 
     try {
-      const sqliteSent = getEmailsByFolder("sent", cleanUserEmail, 500);
+      const sqliteSent = getEmailsByFolder("sent", cleanUserEmail, requestedLimit + 1);
       for (const sqlEmail of sqliteSent) {
         const sqlId = sqlEmail.id;
         const sqlMsgId = sqlEmail.messageId || "";
@@ -6594,14 +6630,12 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
       }
     }
 
-    const requestedLimit = Math.min(Math.max(Number(req.query.limit) || 250, 1), 500);
-    const isSummaryMode = req.query.summary === "1";
-
     uniqueEmails.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    const hasMore = uniqueEmails.length > requestedLimit;
     const limited = uniqueEmails.slice(0, requestedLimit).map(em => isSummaryMode ? toSummaryEmail(em) : em);
 
     console.log(`[OUTBOUND LOG] Successfully retrieved ${limited.length} sent messages for user ${cleanUserEmail}`);
-    return res.json({ success: true, count: limited.length, summary: isSummaryMode, emails: limited });
+    return res.json({ success: true, count: limited.length, hasMore, summary: isSummaryMode, emails: limited });
   } catch (err: any) {
     console.error("[API ERROR] Error in GET /api/mail/sent:", err);
     return res.status(500).json({ success: false, error: err.message || "Failed to fetch sent emails" });
@@ -6643,11 +6677,24 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
       });
     }
 
-    const emailsRef = collection(db, "emails");
-    const snapshot = await getDocs(emailsRef);
-    let emails: Array<{ email: any; sourcePriority: number }> = [];
+    const requestedLimit = Math.min(Math.max(Number(req.query.limit) || 250, 1), 500);
+    const isSummaryMode = req.query.summary === "1";
 
-    snapshot.forEach(docSnap => {
+    if (targetFolder === "inbox") {
+      void maybeTriggerBackgroundInboundSync(15000);
+    }
+
+    const emailsRef = collection(db, "emails");
+    const [snapMb, snapOwn] = await Promise.all([
+      getDocs(query(emailsRef, where("mailboxId", "==", cleanUserEmail))),
+      getDocs(query(emailsRef, where("ownerId", "==", cleanUserEmail)))
+    ]);
+    let emails: Array<{ email: any; sourcePriority: number }> = [];
+    const seenJsonIds = new Set<string>();
+
+    const addJsonDoc = (docSnap: any) => {
+      if (seenJsonIds.has(docSnap.id)) return;
+      seenJsonIds.add(docSnap.id);
       const data = docSnap.data();
       const f = (data.folder || "inbox").trim().toLowerCase();
       const docId = docSnap.id;
@@ -6691,10 +6738,12 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
           sourcePriority: 0
         });
       }
-    });
+    };
+    snapMb.forEach(addJsonDoc);
+    snapOwn.forEach(addJsonDoc);
 
     try {
-      const sqliteFolderEmails = getEmailsByFolder(targetFolder, cleanUserEmail, 500);
+      const sqliteFolderEmails = getEmailsByFolder(targetFolder, cleanUserEmail, requestedLimit + 1);
       for (const sqlEmail of sqliteFolderEmails) {
         const sqlId = sqlEmail.id;
         const sqlMsgId = sqlEmail.messageId || "";
@@ -6766,14 +6815,12 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
       }
     }
 
-    const requestedLimit = Math.min(Math.max(Number(req.query.limit) || 250, 1), 500);
-    const isSummaryMode = req.query.summary === "1";
-
     const uniqueEmails = deduplicateAndMergeEmails(emails);
     uniqueEmails.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    const hasMore = uniqueEmails.length > requestedLimit;
     const limited = uniqueEmails.slice(0, requestedLimit).map(em => isSummaryMode ? toSummaryEmail(em) : em);
     console.log("folder query result count", limited.length);
-    return res.json({ success: true, count: limited.length, summary: isSummaryMode, emails: limited });
+    return res.json({ success: true, count: limited.length, hasMore, summary: isSummaryMode, emails: limited });
   } catch (err: any) {
     console.error("[API ERROR] Error in GET /api/mail/folder:", err);
     return res.status(500).json({ success: false, error: err.message || "Failed to fetch folder emails" });
@@ -10216,6 +10263,11 @@ function backfillMissingJsonEmailsToSqlite() {
 
 async function startServer() {
   const httpServer = http.createServer(app);
+
+  // Never let unmatched /api/* requests fall through to Vite SPA HTML
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "NOT_FOUND" });
+  });
 
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({

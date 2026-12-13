@@ -669,6 +669,7 @@ export async function triggerManualRefresh() {
     try {
       if (sub.refreshApiFn) {
         await sub.refreshApiFn();
+        return;
       }
       let snapshot;
       try {
@@ -690,13 +691,11 @@ export async function triggerManualRefresh() {
       if (sub.sortFn) {
         items.sort(sub.sortFn);
       }
-      if (!sub.refreshApiFn) {
-        if (typeof window !== "undefined" && window.localStorage) {
-          localStorage.setItem(sub.cacheKey, JSON.stringify(items));
-        }
-        setCached(`${sub.context}_${sub.cacheKey}`, items, 3600000);
-        sub.onUpdate(items);
+      if (typeof window !== "undefined" && window.localStorage) {
+        localStorage.setItem(sub.cacheKey, JSON.stringify(items));
       }
+      setCached(`${sub.context}_${sub.cacheKey}`, items, 3600000);
+      sub.onUpdate(items);
     } catch (error: any) {
       console.warn(`[Refresh Error in ${sub.context}]:`, error);
       if (error?.code === "resource-exhausted" || error?.message?.includes("RESOURCE_EXHAUSTED") || error?.message?.includes("quota")) {
@@ -1180,96 +1179,11 @@ export const dbService = {
           };
           localStorage.setItem("tg_mail_mailingLists", JSON.stringify([defaultMailingList]));
 
-          const welcomeEmails: Email[] = [
-            {
-              id: "welcome-1",
-              from: "support@tonygists.name.ng",
-              fromName: "Tonygists Mail Support",
-              to: "tony@tonygists.name.ng",
-              subject: "Welcome to your new Tonygists Mail Workspace!",
-              body: `<div style="background-color: #f8fafc; padding: 32px 16px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; min-height: 100%;">
-                <div style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.05), 0 8px 10px -6px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; border-top: 5px solid #f59e0b;">
-                  <div style="padding: 24px 32px; background-color: #0f172a; text-align: left; border-bottom: 1px solid #e2e8f0;">
-                    <table style="border-collapse: collapse; border: none; width: 100%;">
-                      <tr>
-                        <td style="width: 48px; padding: 0; vertical-align: middle;">
-                          <img src="${getLogoUrl()}" style="width: 44px; height: 44px; border-radius: 10px; object-fit: cover; display: block; border: 1.5px solid rgba(255, 255, 255, 0.15);" alt="TonyGists Logo" />
-                        </td>
-                        <td style="padding: 0 0 0 12px; vertical-align: middle;">
-                          <div style="font-size: 16px; font-weight: 800; color: #ffffff; letter-spacing: -0.3px; line-height: 1.2;">TonyGists Mail</div>
-                          <div style="font-size: 10px; font-weight: 700; color: #f59e0b; text-transform: uppercase; letter-spacing: 1px; margin-top: 1px;">Support Center</div>
-                        </td>
-                      </tr>
-                    </table>
-                  </div>
-                  <div style="padding: 32px;">
-                    <h2 style="margin-top: 0; margin-bottom: 12px; font-size: 18px; font-weight: 800; color: #0f172a; letter-spacing: -0.4px;">Hello Tony,</h2>
-                    <p style="margin-top: 0; margin-bottom: 20px; font-size: 14px; color: #475569; line-height: 1.6;">Welcome to <strong>Tonygists Mail</strong>—your ultimate, personalized, secure custom email workplace application. We are excited to help you get started.</p>
-                    <div style="background-color: #f8fafc; border-radius: 12px; padding: 20px; border: 1px solid #f1f5f9; margin-bottom: 24px;">
-                      <ol style="list-style-type: decimal; padding-left: 18px; margin: 0; font-size: 13px; color: #334155; line-height: 1.8;">
-                        <li style="margin-bottom: 10px;"><strong>Create Custom Domains:</strong> Register new domains or verify configuration records like MX, SPF, and DKIM.</li>
-                        <li style="margin-bottom: 10px;"><strong>Provision Custom Mailboxes:</strong> Create custom professional addresses instantly.</li>
-                        <li style="margin-bottom: 10px;"><strong>Set Up Aliases & Groups:</strong> Group mailing lists for easy team collaboration!</li>
-                        <li style="margin-bottom: 0;"><strong>Tonygists AI Integration:</strong> Write professional content instantly with our advanced Tonygists AI Assistant.</li>
-                      </ol>
-                    </div>
-                    <p style="margin-bottom: 24px; font-size: 14px; color: #475569; line-height: 1.6;">Enjoy managing your mail with professional elegance.</p>
-                  </div>
-                </div>
-              </div>`,
-              timestamp: Date.now() - 3600000 * 2,
-              read: false,
-              starred: true,
-              flagged: false,
-              folder: "inbox",
-              labels: ["Urgent"],
-              ownerId: defaultMailbox.id,
-              mailboxId: defaultMailbox.id
-            },
-            {
-              id: "welcome-2",
-              from: "admin@tonygists.name.ng",
-              fromName: "Tonygists Mail Administrator",
-              to: "tony@tonygists.name.ng",
-              subject: "Custom Domain & Workspace Active",
-              body: `<div style="background-color: #f8fafc; padding: 32px 16px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; min-height: 100%;">
-                <div style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.05), 0 8px 10px -6px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; border-top: 5px solid #3b82f6;">
-                  <div style="padding: 24px 32px; background-color: #0f172a; text-align: left; border-bottom: 1px solid #e2e8f0;">
-                    <table style="border-collapse: collapse; border: none; width: 100%;">
-                      <tr>
-                        <td style="width: 48px; padding: 0; vertical-align: middle;">
-                          <img src="${getLogoUrl()}" style="width: 44px; height: 44px; border-radius: 10px; object-fit: cover; display: block; border: 1.5px solid rgba(255, 255, 255, 0.15);" alt="TonyGists Logo" />
-                        </td>
-                        <td style="padding: 0 0 0 12px; vertical-align: middle;">
-                          <div style="font-size: 16px; font-weight: 800; color: #ffffff; letter-spacing: -0.3px; line-height: 1.2;">TonyGists Mail</div>
-                          <div style="font-size: 10px; font-weight: 700; color: #3b82f6; text-transform: uppercase; letter-spacing: 1px; margin-top: 1px;">Admin Center</div>
-                        </td>
-                      </tr>
-                    </table>
-                  </div>
-                  <div style="padding: 32px;">
-                    <h2 style="margin-top: 0; margin-bottom: 12px; font-size: 18px; font-weight: 800; color: #0f172a; letter-spacing: -0.4px;">Hi Tony,</h2>
-                    <p style="margin-top: 0; margin-bottom: 20px; font-size: 14px; color: #475569; line-height: 1.6;">Your custom email workspace is active and domain records verified.</p>
-                  </div>
-                </div>
-              </div>`,
-              timestamp: Date.now() - 3600000,
-              read: false,
-              starred: false,
-              flagged: true,
-              folder: "inbox",
-              labels: ["Important"],
-              ownerId: defaultMailbox.id,
-              mailboxId: defaultMailbox.id
-            }
-          ];
-          localStorage.setItem("tg_mail_emails", JSON.stringify(welcomeEmails));
-
           const initialActivity: Activity = {
             id: "init-act",
             userEmail: "system@tonygists.name.ng",
             action: "Workspace Initialized",
-            details: "Database seeded with default domains, custom mailbox, and folders.",
+            details: "Workspace metadata initialized.",
             timestamp: Date.now()
           };
           localStorage.setItem("tg_mail_activities", JSON.stringify([initialActivity]));
@@ -1422,44 +1336,6 @@ export const dbService = {
           createdAt: Date.now()
         };
         await setDoc(doc(db, MAILING_LISTS_COL, defaultMailingList.id), defaultMailingList);
-
-        // 5. Seed Welcome Emails
-        const welcomeEmails: Omit<Email, "id">[] = [
-          {
-            from: "support@tonygists.name.ng",
-            fromName: "Tonygists Mail Support",
-            to: "tonygists@tonygists.name.ng",
-            subject: "Welcome to your new Tonygists Mail Workspace!",
-            body: `<p>Hello Tony, Welcome to Tonygists Mail Workspace!</p>`,
-            timestamp: Date.now() - 3600000 * 2,
-            read: false,
-            starred: true,
-            flagged: false,
-            folder: "inbox",
-            labels: ["Urgent"],
-            ownerId: defaultMailboxes[0].id,
-            mailboxId: defaultMailboxes[0].id
-          },
-          {
-            from: "admin@tonygists.name.ng",
-            fromName: "Tonygists Mail Administrator",
-            to: "tonygists@tonygists.name.ng",
-            subject: "Custom Domain & Workspace Active",
-            body: `<p>Hi Tony, your custom domain setup is active.</p>`,
-            timestamp: Date.now() - 3600000,
-            read: false,
-            starred: false,
-            flagged: true,
-            folder: "inbox",
-            labels: ["Important"],
-            ownerId: defaultMailboxes[0].id,
-            mailboxId: defaultMailboxes[0].id
-          }
-        ];
-
-        for (const email of welcomeEmails) {
-          await addDoc(collection(db, EMAILS_COL), email);
-        }
 
         await this.addActivity("system@tonygists.name.ng", "Workspace Initialized", "Database seeded with default domains, custom mailbox, and folders.");
       }
@@ -2422,7 +2298,18 @@ export const dbService = {
   },
 
   // --- Emails Service ---
-  subscribeEmails(mailboxId: string, onUpdate: (emails: Email[]) => void, folderName: string = "inbox", limitCount: number = 20, realtime: boolean = false) {
+  subscribeEmails(
+    mailboxId: string,
+    onUpdate: (emails: Email[]) => void,
+    folderName: string = "inbox",
+    limitCount: number = 20,
+    realtime: boolean = false,
+    callbacks?: {
+      onLoadingChange?: (loading: boolean) => void;
+      onError?: (error: string | null) => void;
+      onHasMore?: (hasMore: boolean) => void;
+    }
+  ) {
     let isUnsubscribed = false;
     const cleanMailboxId = mailboxId.trim().toLowerCase();
     const cleanFolder = folderName.trim().toLowerCase();
@@ -2493,7 +2380,7 @@ export const dbService = {
             const trashedIds = getClientTrashedIds();
             initialCachedEmails = parsed.filter((item: any) => {
               if (!item) return false;
-              if (item.id === "welcome-email-tg") return false;
+              if (item.id === "welcome-email-tg" || item.id === "welcome-1" || item.id === "welcome-2") return false;
               const mbId = String(item.mailboxId || "").trim().toLowerCase();
               const ownerId = String(item.ownerId || "").trim().toLowerCase();
               const effectiveMb = mbId || ownerId;
@@ -2537,6 +2424,19 @@ export const dbService = {
       return merged;
     };
 
+    const subId = `subscribeEmails_${cleanFolder}_${cacheKey}_${Math.random().toString(36).slice(2, 9)}`;
+    const registeredSub: RegisteredSubscription = {
+      id: subId,
+      query: q,
+      fallbackQuery: fallbackQ,
+      cacheKey,
+      transformDoc: (doc: any) => ({ id: doc.id, ...doc.data() } as Email),
+      onUpdate: onUpdate as (data: any[]) => void,
+      context: `subscribeEmails_${cleanFolder}`,
+      realtime
+    };
+    activeSubscriptions.push(registeredSub);
+
     const notifyMerged = () => {
       const map = new Map<string, Email>();
 
@@ -2565,18 +2465,13 @@ export const dbService = {
         }
       }
 
-      // Only include Firestore emails if API has already fetched (filtered by authoritative server keys),
-      // or if no cached authoritative API data is available yet.
-      // This eliminates stale older Firestore records from briefly flashing on page load.
-      if (hasFetchedApi || initialCachedEmails.length === 0) {
+      // Offline fallback entries only merged when REST API is unavailable
+      if (!hasFetchedApi && latestFirestoreEmails.length > 0) {
         for (const rawItem of latestFirestoreEmails) {
           if (!rawItem) continue;
           const item = applyProtectedUserMutation(rawItem, firestoreFetchStartedAt);
           const key = getDedupeKey(item);
           if (key) {
-            if (hasFetchedApi && !apiKeys.has(key)) {
-              continue;
-            }
             const existing = map.get(key);
             if (existing) {
               const merged = preserveRecentUserFields(existing, { ...existing, ...item }, firestoreFetchStartedAt);
@@ -2588,7 +2483,7 @@ export const dbService = {
         }
       }
 
-      // Authoritative server API emails always win over cached/Firestore copies
+      // Authoritative server API emails always win
       for (const rawItem of latestApiEmails) {
         if (!rawItem) continue;
         const item = applyProtectedUserMutation(rawItem, apiFetchStartedAt);
@@ -2628,7 +2523,6 @@ export const dbService = {
         const mid = String(e.messageId || "").trim().toLowerCase();
         const rid = String(e.resendMessageId || "").trim().toLowerCase();
 
-        // Permanently deleted emails never appear anywhere
         if (tombstones.has(eid) || (mid && tombstones.has(mid)) || (rid && tombstones.has(rid))) {
           return false;
         }
@@ -2641,7 +2535,6 @@ export const dbService = {
           return isTrashedOrDeleted;
         }
         
-        // Non-trash views must strictly exclude trashed or deleted emails
         if (isTrashedOrDeleted) {
           return false;
         }
@@ -2652,11 +2545,7 @@ export const dbService = {
       });
 
       filtered.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-
-      const registeredSub = activeSubscriptions.find(s => s.cacheKey === cacheKey && s.context === `subscribeEmails_${cleanFolder}`);
-      if (registeredSub) {
-        registeredSub.currentData = filtered;
-      }
+      registeredSub.currentData = filtered;
 
       if (typeof window !== "undefined" && window.localStorage) {
         try {
@@ -2669,31 +2558,76 @@ export const dbService = {
       }
     };
 
-    // Render cached authoritative emails immediately if available to eliminate blank loading states
+    // Instant paint from authoritative per-folder cache when available, or show skeleton loader on cold start
+    callbacks?.onError?.(null);
     if (initialCachedEmails.length > 0) {
+      registeredSub.currentData = initialCachedEmails;
       onUpdate(initialCachedEmails);
+      callbacks?.onHasMore?.(initialCachedEmails.length >= limitCount);
+      callbacks?.onLoadingChange?.(false);
     } else {
       onUpdate([]);
+      callbacks?.onHasMore?.(false);
+      callbacks?.onLoadingChange?.(true);
     }
 
-    const handleFirestoreUpdate = (firestoreItems: Email[]) => {
+    const fetchOfflineFallback = async (reasonMsg: string) => {
       if (isUnsubscribed) return;
-      latestFirestoreEmails = firestoreItems || [];
-      notifyMerged();
+      firestoreFetchStartedAt = Date.now();
+      try {
+        let snapshot;
+        try {
+          snapshot = await getDocs(q);
+        } catch (err: any) {
+          if (fallbackQ) {
+            snapshot = await getDocs(fallbackQ);
+          } else {
+            throw err;
+          }
+        }
+        if (isUnsubscribed) return;
+        const docs: Email[] = [];
+        snapshot.forEach((d: any) => docs.push({ id: d.id, ...d.data() } as Email));
+        if (docs.length > 0) {
+          latestFirestoreEmails = docs;
+          notifyMerged();
+        }
+        callbacks?.onError?.(initialCachedEmails.length > 0 || docs.length > 0 ? "Showing cached messages — tap Retry to sync." : reasonMsg);
+      } catch {
+        if (!isUnsubscribed) {
+          callbacks?.onError?.(initialCachedEmails.length > 0 ? "Offline — showing cached messages." : reasonMsg);
+        }
+      } finally {
+        if (!isUnsubscribed) {
+          callbacks?.onLoadingChange?.(false);
+        }
+      }
     };
 
     const fetchFolderFromApi = async () => {
       if (typeof window === "undefined" || isUnsubscribed) return;
       apiFetchStartedAt = Date.now();
+      callbacks?.onError?.(null);
+      if (!hasFetchedApi && initialCachedEmails.length === 0) {
+        callbacks?.onLoadingChange?.(true);
+      }
+
       try {
-        const res = await fetchWithAuthRetry(`/api/mail/folder/${encodeURIComponent(cleanFolder)}?userEmail=${encodeURIComponent(cleanMailboxId)}&limit=${limitCount}&summary=1`, {
-          cache: "no-store"
-        });
+        const res = await fetchWithAuthRetry(
+          `/api/mail/folder/${encodeURIComponent(cleanFolder)}?userEmail=${encodeURIComponent(cleanMailboxId)}&limit=${limitCount}&summary=1`,
+          { cache: "no-store" }
+        );
         const data = await safeParseJson(res);
         if (isUnsubscribed) return;
-        if (data && data.success && Array.isArray(data.emails)) {
+
+        if (res.ok && data && data.success && Array.isArray(data.emails)) {
           latestApiEmails = data.emails;
           hasFetchedApi = true;
+          const serverHasMore = typeof data.hasMore === "boolean" ? data.hasMore : data.emails.length >= limitCount;
+          callbacks?.onHasMore?.(serverHasMore);
+          callbacks?.onError?.(null);
+          callbacks?.onLoadingChange?.(false);
+
           try {
             if (typeof window !== "undefined" && window.localStorage) {
               const rawStore = localStorage.getItem("tg_store_emails");
@@ -2724,81 +2658,82 @@ export const dbService = {
               }
             }
           } catch (e) {}
+
           notifyMerged();
-        } else if (cleanFolder === "inbox" || cleanFolder === "sent") {
-          const fbRes = await fetchWithAuthRetry(`/api/mail/${cleanFolder === "sent" ? "sent" : "inbox"}?userEmail=${encodeURIComponent(cleanMailboxId)}&limit=${limitCount}&summary=1`, {
-            cache: "no-store"
-          });
+          return;
+        }
+
+        if ((cleanFolder === "inbox" || cleanFolder === "sent") && res.status !== 401 && res.status !== 403 && res.status !== 404) {
+          const fbRes = await fetchWithAuthRetry(
+            `/api/mail/${cleanFolder === "sent" ? "sent" : "inbox"}?userEmail=${encodeURIComponent(cleanMailboxId)}&limit=${limitCount}&summary=1`,
+            { cache: "no-store" }
+          );
           const fbData = await safeParseJson(fbRes);
           if (isUnsubscribed) return;
-          if (fbData && fbData.success && Array.isArray(fbData.emails)) {
+          if (fbRes.ok && fbData && fbData.success && Array.isArray(fbData.emails)) {
             latestApiEmails = fbData.emails;
             hasFetchedApi = true;
+            callbacks?.onHasMore?.(typeof fbData.hasMore === "boolean" ? fbData.hasMore : fbData.emails.length >= limitCount);
+            callbacks?.onError?.(null);
+            callbacks?.onLoadingChange?.(false);
             notifyMerged();
+            return;
           }
         }
-      } catch (err) {
+
+        const errMessage = data?.message || data?.error || `Failed to load ${cleanFolder} (${res.status})`;
+        if (res.status === 401 || res.status === 403 || res.status === 404) {
+          callbacks?.onError?.(errMessage);
+          callbacks?.onLoadingChange?.(false);
+          return;
+        }
+        await fetchOfflineFallback(errMessage);
+      } catch (err: any) {
         console.warn(`[SYNC ERROR] REST API sync failed for ${cleanFolder}:`, err);
+        await fetchOfflineFallback(err?.message || "Unable to connect to mail server.");
       }
+    };
+
+    registeredSub.refreshApiFn = async () => {
+      await fetchFolderFromApi();
+    };
+    registeredSub.mutateInnerCached = (deletedIds: string[], updatesMap?: Record<string, any>, addedItems?: any[]) => {
+      const delSet = new Set(deletedIds.map(d => String(d).trim().toLowerCase()));
+      const isTargetMatch = (e: any) => {
+        if (!e) return false;
+        const eid = String(e.id || "").trim().toLowerCase();
+        const mid = String(e.messageId || "").trim().toLowerCase();
+        const rid = String(e.resendMessageId || "").trim().toLowerCase();
+        return delSet.has(eid) || (mid && delSet.has(mid)) || (rid && delSet.has(rid));
+      };
+
+      if (deletedIds.length > 0) {
+        initialCachedEmails = initialCachedEmails.filter(e => !isTargetMatch(e));
+        latestApiEmails = latestApiEmails.filter(e => !isTargetMatch(e));
+        latestFirestoreEmails = latestFirestoreEmails.filter(e => !isTargetMatch(e));
+      }
+      if (updatesMap) {
+        const applyUpdates = (e: any) => {
+          if (!e) return e;
+          const match = findUpdateMatch(updatesMap, e, cleanMailboxId);
+          return match ? { ...e, ...match } : e;
+        };
+        initialCachedEmails = initialCachedEmails.map(applyUpdates);
+        latestApiEmails = latestApiEmails.map(applyUpdates);
+        latestFirestoreEmails = latestFirestoreEmails.map(applyUpdates);
+      }
+      if (addedItems && addedItems.length > 0) {
+        initialCachedEmails = [...addedItems, ...initialCachedEmails];
+        latestApiEmails = [...addedItems, ...latestApiEmails];
+      }
+      notifyMerged();
     };
 
     fetchFolderFromApi();
 
-    firestoreFetchStartedAt = Date.now();
-    const unsub = safeSubscribe(
-      q,
-      cacheKey,
-      (doc) => ({ id: doc.id, ...doc.data() } as Email),
-      handleFirestoreUpdate,
-      `subscribeEmails_${cleanFolder}`,
-      undefined,
-      undefined,
-      fallbackQ,
-      realtime
-    );
-
-    const registeredSub = activeSubscriptions.find(s => s.cacheKey === cacheKey && s.context === `subscribeEmails_${cleanFolder}`);
-    if (registeredSub) {
-      registeredSub.refreshApiFn = async () => {
-        firestoreFetchStartedAt = Date.now();
-        await fetchFolderFromApi();
-      };
-      registeredSub.mutateInnerCached = (deletedIds: string[], updatesMap?: Record<string, any>, addedItems?: any[]) => {
-        const delSet = new Set(deletedIds.map(d => String(d).trim().toLowerCase()));
-        const isTargetMatch = (e: any) => {
-          if (!e) return false;
-          const eid = String(e.id || "").trim().toLowerCase();
-          const mid = String(e.messageId || "").trim().toLowerCase();
-          const rid = String(e.resendMessageId || "").trim().toLowerCase();
-          return delSet.has(eid) || (mid && delSet.has(mid)) || (rid && delSet.has(rid));
-        };
-
-        if (deletedIds.length > 0) {
-          initialCachedEmails = initialCachedEmails.filter(e => !isTargetMatch(e));
-          latestApiEmails = latestApiEmails.filter(e => !isTargetMatch(e));
-          latestFirestoreEmails = latestFirestoreEmails.filter(e => !isTargetMatch(e));
-        }
-        if (updatesMap) {
-          const applyUpdates = (e: any) => {
-            if (!e) return e;
-            const match = findUpdateMatch(updatesMap, e, cleanMailboxId);
-            return match ? { ...e, ...match } : e;
-          };
-          initialCachedEmails = initialCachedEmails.map(applyUpdates);
-          latestApiEmails = latestApiEmails.map(applyUpdates);
-          latestFirestoreEmails = latestFirestoreEmails.map(applyUpdates);
-        }
-        if (addedItems && addedItems.length > 0) {
-          initialCachedEmails = [...addedItems, ...initialCachedEmails];
-          latestApiEmails = [...addedItems, ...latestApiEmails];
-        }
-        notifyMerged();
-      };
-    }
-
     return () => {
       isUnsubscribed = true;
-      unsub();
+      activeSubscriptions = activeSubscriptions.filter(s => s.id !== subId);
     };
   },
 
@@ -3981,142 +3916,14 @@ export const dbService = {
     updateLocalCollection("tg_mail_folders", folderId, null);
   },
 
-  async cleanupDuplicateFoldersAndMigrateEmails(activeMailboxId?: string): Promise<{ migratedEmails: number; deletedDuplicateFolders: number }> {
-    let migratedEmails = 0;
-    let deletedDuplicateFolders = 0;
-
-    if (typeof window !== "undefined" && localStorage.getItem("tg_folder_cleanup_v2") === "true") {
-      return { migratedEmails: 0, deletedDuplicateFolders: 0 };
-    }
-
-    try {
-      console.log("[FOLDER DEDUPE] Starting automatic folder deduplication and email migration...");
-      
-      // 1. Fetch all folders from Firestore
-      let folderDocs: any[] = [];
+  async cleanupDuplicateFoldersAndMigrateEmails(_activeMailboxId?: string): Promise<{ migratedEmails: number; deletedDuplicateFolders: number }> {
+    this.cleanLocalStorageFolders();
+    if (typeof window !== "undefined") {
       try {
-        const snap = await getDocs(collection(db, FOLDERS_COL));
-        folderDocs = snap.docs;
-      } catch (err) {
-        console.warn("[FOLDER DEDUPE] Firestore read warning for folders:", err);
-      }
-
-      const systemFolderDocIds = new Set<string>();
-      const customFolderMap = new Map<string, { canonicalId: string; duplicateIds: string[] }>();
-
-      folderDocs.forEach(d => {
-        const data = d.data() as Folder;
-        const docId = d.id;
-        const ownerId = (data.ownerId || "").trim().toLowerCase();
-        const folderName = (data.name || "").trim();
-        const normName = folderName.toLowerCase();
-
-        if (isSystemFolder(normName) || isSystemFolder(docId)) {
-          // Redundant system folder document in the custom folders collection
-          systemFolderDocIds.add(docId);
-        } else if (normName && ownerId) {
-          const groupKey = `${ownerId}:::${normName}`;
-          if (!customFolderMap.has(groupKey)) {
-            customFolderMap.set(groupKey, { canonicalId: docId, duplicateIds: [] });
-          } else {
-            customFolderMap.get(groupKey)!.duplicateIds.push(docId);
-          }
-        }
-      });
-
-      // 2. Fetch emails to migrate any pointing to legacy/duplicate folder IDs or non-canonical names
-      let emailDocs: any[] = [];
-      try {
-        const snap = await getDocs(collection(db, EMAILS_COL));
-        emailDocs = snap.docs;
-      } catch (err) {
-        console.warn("[FOLDER DEDUPE] Firestore read warning for emails:", err);
-      }
-
-      const emailUpdates: { id: string; newFolder: string }[] = [];
-
-      emailDocs.forEach(d => {
-        const data = d.data() as Email;
-        const emailId = d.id;
-        const currentF = data.folder || "inbox";
-        const ownerId = (data.ownerId || data.mailboxId || "").trim().toLowerCase();
-
-        if (isSystemFolder(currentF)) {
-          const canonicalF = getCanonicalFolderId(currentF);
-          if (currentF !== canonicalF) {
-            emailUpdates.push({ id: emailId, newFolder: canonicalF });
-          }
-        } else if (systemFolderDocIds.has(currentF)) {
-          const matchedDoc = folderDocs.find(fd => fd.id === currentF);
-          const fName = matchedDoc?.data()?.name || "inbox";
-          const canonicalF = getCanonicalFolderId(fName);
-          emailUpdates.push({ id: emailId, newFolder: canonicalF });
-        } else {
-          for (const [groupKey, info] of customFolderMap.entries()) {
-            if (info.duplicateIds.includes(currentF)) {
-              emailUpdates.push({ id: emailId, newFolder: info.canonicalId });
-              break;
-            }
-          }
-        }
-      });
-
-      // Apply email updates in batches
-      if (emailUpdates.length > 0) {
-        console.log(`[FOLDER DEDUPE] Migrating ${emailUpdates.length} emails to canonical folder references...`);
-        const batchSize = 400;
-        for (let i = 0; i < emailUpdates.length; i += batchSize) {
-          const chunk = emailUpdates.slice(i, i + batchSize);
-          const batch = writeBatch(db);
-          chunk.forEach(u => {
-            batch.update(doc(db, EMAILS_COL, u.id), { folder: u.newFolder });
-          });
-          try {
-            await batch.commit();
-            migratedEmails += chunk.length;
-          } catch (bErr) {
-            console.warn("[FOLDER DEDUPE] Batch email update error:", bErr);
-          }
-        }
-      }
-
-      // 3. Delete redundant system folder documents and duplicate custom folder documents
-      const docsToDelete: string[] = [
-        ...Array.from(systemFolderDocIds),
-        ...Array.from(customFolderMap.values()).flatMap(v => v.duplicateIds)
-      ];
-
-      if (docsToDelete.length > 0) {
-        console.log(`[FOLDER DEDUPE] Deleting ${docsToDelete.length} duplicate folder records...`);
-        const batchSize = 400;
-        for (let i = 0; i < docsToDelete.length; i += batchSize) {
-          const chunk = docsToDelete.slice(i, i + batchSize);
-          const batch = writeBatch(db);
-          chunk.forEach(fId => {
-            batch.delete(doc(db, FOLDERS_COL, fId));
-          });
-          try {
-            await batch.commit();
-            deletedDuplicateFolders += chunk.length;
-          } catch (bErr) {
-            console.warn("[FOLDER DEDUPE] Batch folder delete error:", bErr);
-          }
-        }
-      }
-
-      // 4. Clean client local storage caches
-      this.cleanLocalStorageFolders();
-
-      if (typeof window !== "undefined") {
         localStorage.setItem("tg_folder_cleanup_v2", "true");
-      }
-
-      console.log(`[FOLDER DEDUPE COMPLETED] Migrated ${migratedEmails} emails, removed ${deletedDuplicateFolders} duplicate folders.`);
-    } catch (e) {
-      console.error("[FOLDER DEDUPE ERROR]", e);
+      } catch (e) {}
     }
-
-    return { migratedEmails, deletedDuplicateFolders };
+    return { migratedEmails: 0, deletedDuplicateFolders: 0 };
   },
 
   cleanLocalStorageFolders() {

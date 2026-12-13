@@ -1,15 +1,16 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, Suspense, lazy } from "react";
 import { Domain, Mailbox, Email, Folder, Label, MailTab, UserAccount } from "./types";
 import { dbService, triggerManualRefresh, onQuotaError, getAuthHeaders, ensureFreshServerSession } from "./dbService";
 import Sidebar from "./components/Sidebar";
 import MailList from "./components/MailList";
 import MailViewer from "./components/MailViewer";
-import Composer from "./components/Composer";
-import AdminConsole from "./components/AdminConsole";
 import AuthGate from "./components/AuthGate";
-import UpgradeModal from "./components/UpgradeModal";
-import SettingsPanel from "./components/SettingsPanel";
-import CustomDomainPortal from "./components/CustomDomainPortal";
+
+const Composer = lazy(() => import("./components/Composer"));
+const AdminConsole = lazy(() => import("./components/AdminConsole"));
+const UpgradeModal = lazy(() => import("./components/UpgradeModal"));
+const SettingsPanel = lazy(() => import("./components/SettingsPanel"));
+const CustomDomainPortal = lazy(() => import("./components/CustomDomainPortal"));
 import { 
   Mail, 
   Settings, 
@@ -120,7 +121,7 @@ export default function App() {
     checkProfileExists();
   }, [rawCurrentUser, isAuthReady]);
 
-  // Check server session on initial load
+  // Check server session on initial load without churn when cached user already matches
   useEffect(() => {
     const checkSession = async () => {
       try {
@@ -132,15 +133,22 @@ export default function App() {
         if (res.ok) {
           const data = await res.json();
           if (data.authenticated && data.user) {
-            setRawCurrentUser(data.user);
-            localStorage.setItem("tg_mail_user", JSON.stringify(data.user));
+            const nextSerialized = JSON.stringify(data.user);
+            const prevSerialized = localStorage.getItem("tg_mail_user");
+            if (prevSerialized !== nextSerialized) {
+              localStorage.setItem("tg_mail_user", nextSerialized);
+              setRawCurrentUser(data.user);
+            }
           }
         } else if (res.status === 401) {
           const refreshed = await ensureFreshServerSession();
           if (refreshed) {
             try {
               const saved = localStorage.getItem("tg_mail_user");
-              if (saved) setRawCurrentUser(JSON.parse(saved));
+              if (saved) {
+                const parsed = JSON.parse(saved);
+                setRawCurrentUser(prev => (JSON.stringify(prev) === JSON.stringify(parsed) ? prev : parsed));
+              }
             } catch (e) {}
           }
         }
@@ -187,35 +195,32 @@ export default function App() {
   const [mailboxes, setMailboxes] = useState<Mailbox[]>([]);
   const [activeMailbox, setActiveMailbox] = useState<Mailbox | null>(() => {
     try {
+      const userSaved = localStorage.getItem("tg_mail_user");
+      if (!userSaved) return null;
       const saved = localStorage.getItem("tg_active_mailbox");
       if (saved) return JSON.parse(saved);
-      const userSaved = localStorage.getItem("tg_mail_user");
-      if (userSaved) {
-        const u = JSON.parse(userSaved);
-        const mbId = (u.mailboxId || u.email || "tonygiststv@tonygistsmail.name.ng").trim().toLowerCase();
-        return {
-          id: mbId,
-          name: u.name || mbId.split("@")[0],
-          domain: mbId.split("@")[1] || "tonygistsmail.name.ng",
-          ownerId: u.email || mbId,
-          avatarColor: "#007eff",
-          createdAt: Date.now()
-        };
-      }
+      const u = JSON.parse(userSaved);
+      const mbId = (u.mailboxId || u.email || "").trim().toLowerCase();
+      if (!mbId) return null;
+      return {
+        id: mbId,
+        name: u.name || mbId.split("@")[0],
+        domain: mbId.split("@")[1] || "tonygistsmail.name.ng",
+        ownerId: u.email || mbId,
+        avatarColor: "#007eff",
+        createdAt: Date.now()
+      };
     } catch (e) {}
-    return {
-      id: "tonygiststv@tonygistsmail.name.ng",
-      name: "Tony Gists Mail",
-      domain: "tonygistsmail.name.ng",
-      ownerId: "tonygiststv@gmail.com",
-      avatarColor: "#007eff",
-      createdAt: Date.now()
-    };
+    return null;
   });
   const [emails, setEmails] = useState<Email[]>([]);
+  const [emailsLoading, setEmailsLoading] = useState<boolean>(false);
+  const [emailsError, setEmailsError] = useState<string | null>(null);
+  const [emailsHasMore, setEmailsHasMore] = useState<boolean>(false);
   const [customFolders, setCustomFolders] = useState<Folder[]>([]);
   const [customLabels, setCustomLabels] = useState<Label[]>([]);
   const [inboxUnreadCount, setInboxUnreadCount] = useState<number>(0);
+  const [serverUnreadCount, setServerUnreadCount] = useState<number | null>(null);
 
   // Keep activeMailbox persisted to localStorage
   useEffect(() => {
@@ -278,26 +283,25 @@ export default function App() {
 
   // --- Initialize & Subscription listeners ---
   useEffect(() => {
-    if (!currentUser) return;
+    if (!currentUser?.email) return;
 
-    const isSuperAdmin = currentUser.email.trim().toLowerCase() === "tonygiststv@gmail.com" || (currentUser.mailboxId && currentUser.mailboxId.trim().toLowerCase() === "tonygiststv@tonygistsmail.name.ng");
-    const userDomain = currentUser.mailboxId ? currentUser.mailboxId.split("@")[1] : undefined;
+    const cleanEmail = currentUser.email.trim().toLowerCase();
+    const cleanMailboxId = currentUser.mailboxId?.trim().toLowerCase();
+    const isSuperAdmin = cleanEmail === "tonygiststv@gmail.com" || cleanMailboxId === "tonygiststv@tonygistsmail.name.ng";
+    const userDomain = cleanMailboxId ? cleanMailboxId.split("@")[1] : undefined;
 
     const initializeApp = async () => {
       try {
-        // 1. Clean local caches & seed initial data idempotently if empty
         dbService.cleanLocalStorageFolders();
-        await dbService.seedInitialDataIfEmpty(currentUser.email);
-        // 2. Perform safe background migration & deduplication of legacy folders
-        await dbService.cleanupDuplicateFoldersAndMigrateEmails(currentUser.mailboxId || currentUser.email);
+        await dbService.seedInitialDataIfEmpty(cleanEmail);
       } catch (err) {
         console.error("Failed to seed initial data:", err);
       }
     };
 
-    initializeApp();
+    void initializeApp();
 
-    // 2. Subscribe to general collections (optimized to restrict scope based on permissions)
+    // Subscribe to general collections in parallel
     const unsubDomains = dbService.subscribeDomains(
       (data) => {
         setDomains(data);
@@ -310,7 +314,7 @@ export default function App() {
       (data) => {
         setMailboxes(data);
       },
-      currentUser.email,
+      cleanEmail,
       isSuperAdmin
     );
 
@@ -318,7 +322,7 @@ export default function App() {
       unsubDomains();
       unsubMailboxes();
     };
-  }, [currentUser]);
+  }, [currentUser?.email, currentUser?.mailboxId]);
 
   // --- Active Mailbox selection relative to current logged in user ---
   useEffect(() => {
@@ -374,11 +378,12 @@ export default function App() {
     const target = mbId || activeMailbox?.id;
     if (!target) return;
     const count = await dbService.getInboxUnreadCount(target);
+    setServerUnreadCount(count);
     setInboxUnreadCount(count);
   };
 
   useEffect(() => {
-    if (!currentUser || !activeMailbox?.id) return;
+    if (!currentUser?.email || !activeMailbox?.id) return;
     refreshInboxUnreadCount(activeMailbox.id);
   }, [currentUser?.email, activeMailbox?.id]);
 
@@ -397,6 +402,9 @@ export default function App() {
     if (!activeMailbox) return;
 
     setEmails([]);
+    setEmailsError(null);
+    setEmailsHasMore(false);
+    setServerUnreadCount(null);
     setCurrentFolder("inbox");
     setEmailLimit(20);
     setActiveLabels([]);
@@ -440,7 +448,13 @@ export default function App() {
         setEmails(data);
       },
       currentFolder,
-      emailLimit
+      emailLimit,
+      false,
+      {
+        onLoadingChange: setEmailsLoading,
+        onError: setEmailsError,
+        onHasMore: setEmailsHasMore
+      }
     );
 
     return () => {
@@ -1154,16 +1168,12 @@ export default function App() {
     return true;
   });
 
-  useEffect(() => {
-    if (currentFolder === "inbox") {
-      const count = emails.filter(e => e && (e.folder || "inbox").trim().toLowerCase() === "inbox" && !Boolean(e.read ?? (e as any).isRead)).length;
-      setInboxUnreadCount(count);
-    }
-  }, [emails, currentFolder]);
+  const localInboxUnread = useMemo(() => {
+    if (currentFolder !== "inbox") return inboxUnreadCount;
+    return emails.filter(e => e && (e.folder || "inbox").trim().toLowerCase() === "inbox" && !Boolean(e.read ?? (e as any).isRead)).length;
+  }, [emails, currentFolder, inboxUnreadCount]);
 
-  const unreadCount = currentFolder === "inbox" 
-    ? emails.filter(e => e && (e.folder || "inbox").trim().toLowerCase() === "inbox" && !Boolean(e.read ?? (e as any).isRead)).length
-    : inboxUnreadCount;
+  const unreadCount = serverUnreadCount !== null ? serverUnreadCount : localInboxUnread;
 
   // --- Render Profile Deleted Error Screen ---
   if (isProfileDeleted) {
@@ -1548,9 +1558,12 @@ export default function App() {
                 onEmptyTrash={handleEmptyTrash}
                 currentFolderName={globalSearchQuery ? `SEARCH: "${globalSearchQuery}"` : currentFolder.toUpperCase()}
                 onNextPage={() => setEmailLimit(prev => prev + 20)}
-                hasMore={emails.length === emailLimit}
+                hasMore={emailsHasMore || emails.length >= emailLimit}
                 onManualRefresh={handleManualRefresh}
                 isRefreshing={isRefreshing}
+                isLoading={emailsLoading}
+                error={emailsError}
+                onRetry={handleManualRefresh}
                 restoringIds={restoringIds}
               />
             </div>
@@ -1612,25 +1625,27 @@ export default function App() {
 
         {/* Render Compose View inside Compose tab */}
         {tabs.map((tab) => {
-          if (tab.id !== "mail" && tab.id !== "admin" && activeTabId === tab.id) {
+          if (tab.id !== "mail" && tab.id !== "admin" && tab.id !== "settings" && activeTabId === tab.id) {
             return (
               <div key={tab.id} className="flex-1 flex overflow-hidden bg-white z-20">
-                <Composer
-                  mailboxes={mailboxes}
-                  activeMailbox={activeMailbox}
-                  draftData={tab.draftData}
-                  onClose={() => {
-                    const updated = tabs.filter(t => t.id !== tab.id);
-                    setTabs(updated);
-                    setActiveTabId("mail");
-                  }}
-                  onMailSent={() => {
-                    setCurrentFolder("sent");
-                    const updated = tabs.filter(t => t.id !== tab.id);
-                    setTabs(updated);
-                    setActiveTabId("mail");
-                  }}
-                />
+                <Suspense fallback={<div className="flex-1 flex items-center justify-center text-xs text-gray-400">Loading composer...</div>}>
+                  <Composer
+                    mailboxes={mailboxes}
+                    activeMailbox={activeMailbox}
+                    draftData={tab.draftData}
+                    onClose={() => {
+                      const updated = tabs.filter(t => t.id !== tab.id);
+                      setTabs(updated);
+                      setActiveTabId("mail");
+                    }}
+                    onMailSent={() => {
+                      setCurrentFolder("sent");
+                      const updated = tabs.filter(t => t.id !== tab.id);
+                      setTabs(updated);
+                      setActiveTabId("mail");
+                    }}
+                  />
+                </Suspense>
               </div>
             );
           }
@@ -1639,18 +1654,20 @@ export default function App() {
 
         {/* Render Control Panel Admin Console inside Admin tab */}
         {activeTabId === "settings" && (
-          <div className="flex-1 bg-white z-20 overflow-hidden">
-            <SettingsPanel
-              activeMailbox={activeMailbox}
-              customFolders={customFolders}
-              customLabels={customLabels}
-              currentUserEmail={currentUser?.email}
-              onClose={() => {
-                const updated = tabs.filter(t => t.id !== "settings");
-                setTabs(updated);
-                setActiveTabId("mail");
-              }}
-            />
+          <div className="flex-1 bg-white z-20 overflow-hidden flex">
+            <Suspense fallback={<div className="flex-1 flex items-center justify-center text-xs text-gray-400">Loading mailbox settings...</div>}>
+              <SettingsPanel
+                activeMailbox={activeMailbox}
+                customFolders={customFolders}
+                customLabels={customLabels}
+                currentUserEmail={currentUser?.email}
+                onClose={() => {
+                  const updated = tabs.filter(t => t.id !== "settings");
+                  setTabs(updated);
+                  setActiveTabId("mail");
+                }}
+              />
+            </Suspense>
           </div>
         )}
 
@@ -1667,18 +1684,20 @@ export default function App() {
               superAdminEmails.includes(currentUser?.mailboxId?.trim().toLowerCase());
 
             return isSuperAdmin ? (
-              <div className="flex-1 bg-white z-20 overflow-hidden">
-                <AdminConsole
-                  domains={domains}
-                  mailboxes={mailboxes}
-                  activeMailbox={activeMailbox}
-                  currentUserEmail={currentUser.email}
-                  onClose={() => {
-                    const updated = tabs.filter(t => t.id !== "admin");
-                    setTabs(updated);
-                    setActiveTabId("mail");
-                  }}
-                />
+              <div className="flex-1 bg-white z-20 overflow-hidden flex">
+                <Suspense fallback={<div className="flex-1 flex items-center justify-center text-xs text-gray-400">Loading Admin Console...</div>}>
+                  <AdminConsole
+                    domains={domains}
+                    mailboxes={mailboxes}
+                    activeMailbox={activeMailbox}
+                    currentUserEmail={currentUser.email}
+                    onClose={() => {
+                      const updated = tabs.filter(t => t.id !== "admin");
+                      setTabs(updated);
+                      setActiveTabId("mail");
+                    }}
+                  />
+                </Suspense>
               </div>
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center bg-gray-50 text-center p-6 z-20">
@@ -1788,22 +1807,26 @@ export default function App() {
 
       {/* --- SECURE PLAN UPGRADE PAYSTACK MODAL --- */}
       {showUpgradeModal && currentUser && (
-        <UpgradeModal
-          user={currentUser}
-          onClose={() => setShowUpgradeModal(false)}
-          onUpgradeSuccess={(updatedUser) => {
-            setRawCurrentUser(updatedUser);
-            // Refresh storage indicators
-          }}
-        />
+        <Suspense fallback={null}>
+          <UpgradeModal
+            user={currentUser}
+            onClose={() => setShowUpgradeModal(false)}
+            onUpgradeSuccess={(updatedUser) => {
+              setRawCurrentUser(updatedUser);
+              // Refresh storage indicators
+            }}
+          />
+        </Suspense>
       )}
 
       {/* --- STANDALONE CUSTOM DOMAIN REQUEST PORTAL --- */}
       {showCustomDomainPortal && currentUser && (
-        <CustomDomainPortal
-          currentUserEmail={currentUser.email}
-          onClose={() => setShowCustomDomainPortal(false)}
-        />
+        <Suspense fallback={null}>
+          <CustomDomainPortal
+            currentUserEmail={currentUser.email}
+            onClose={() => setShowCustomDomainPortal(false)}
+          />
+        </Suspense>
       )}
 
       {/* --- IN-APP CONFIRMATION DIALOG MODAL --- */}

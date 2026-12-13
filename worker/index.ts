@@ -340,10 +340,12 @@ function toSummaryEmail(email: any, maxBodyLen = 4000): any {
   const rawBody = String(email.body || email.html || email.text || "");
   const cleanText = rawBody.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
   const snippet = email.snippet || cleanText.slice(0, 240);
-  if (rawBody.length > maxBodyLen) {
+  const fullLen = Number((email as any)._fullBodyLen || rawBody.length);
+  const { _fullBodyLen, ...restEmail } = email;
+  if (fullLen > maxBodyLen) {
     const previewBody = cleanText.slice(0, 1200) || rawBody.slice(0, 1200);
     return {
-      ...email,
+      ...restEmail,
       body: previewBody,
       snippet,
       html: undefined,
@@ -356,7 +358,7 @@ function toSummaryEmail(email: any, maxBodyLen = 4000): any {
     };
   }
   return {
-    ...email,
+    ...restEmail,
     snippet,
     html: undefined,
     htmlBody: undefined,
@@ -977,11 +979,21 @@ async function ensureD1SeededFromDbJson(env: Env, ctx?: any): Promise<void> {
   d1SeedSyncCompleted = true;
   await ensureD1TablesReady(env);
 
-  // If D1 already has emails seeded, run any JSON backfill asynchronously so folder loads never stall
   try {
+    if (env.MAIL_KV) {
+      const seededFlag = await env.MAIL_KV.get("d1_seed_backfill_v1").catch(() => null);
+      if (seededFlag === "1") return;
+    }
+
     const existingSample = await env.DB.prepare("SELECT 1 FROM emails LIMIT 1").first().catch(() => null);
     if (existingSample) {
-      const bgJob = runD1SeedBackfill(env).catch(() => {});
+      const bgJob = runD1SeedBackfill(env)
+        .then(async () => {
+          if (env.MAIL_KV) {
+            await env.MAIL_KV.put("d1_seed_backfill_v1", "1", { expirationTtl: 86400 * 30 }).catch(() => {});
+          }
+        })
+        .catch(() => {});
       if (ctx && typeof ctx.waitUntil === "function") {
         ctx.waitUntil(bgJob);
       }
@@ -990,6 +1002,37 @@ async function ensureD1SeededFromDbJson(env: Env, ctx?: any): Promise<void> {
   } catch (e) {}
 
   await runD1SeedBackfill(env);
+  if (env.MAIL_KV) {
+    await env.MAIL_KV.put("d1_seed_backfill_v1", "1", { expirationTtl: 86400 * 30 }).catch(() => {});
+  }
+}
+
+async function loadD1EmailUserStatesForIds(env: Env, ids: string[]): Promise<Map<string, any>> {
+  const map = new Map<string, any>();
+  if (!env.DB || !Array.isArray(ids) || ids.length === 0) return map;
+  const uniqueIds = Array.from(new Set(ids.map(id => String(id || "").trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) return map;
+
+  try {
+    await ensureD1EmailUserStatesTable(env);
+    const chunkSize = 80;
+    for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+      const chunk = uniqueIds.slice(i, i + chunkSize);
+      const placeholders = chunk.map(() => "?").join(", ");
+      const res = await env.DB.prepare(
+        `SELECT * FROM email_user_states WHERE id IN (${placeholders})`
+      ).bind(...chunk).all();
+      if (res && Array.isArray(res.results)) {
+        for (const row of res.results as any[]) {
+          if (!row || !row.id) continue;
+          map.set(String(row.id).trim().toLowerCase(), row);
+        }
+      }
+    }
+  } catch (e) {
+    console.warn("[D1 EMAIL_USER_STATES SCOPED LOAD WARN]", e);
+  }
+  return map;
 }
 
 async function loadD1EmailUserStatesMap(env: Env): Promise<Map<string, any>> {
@@ -997,7 +1040,7 @@ async function loadD1EmailUserStatesMap(env: Env): Promise<Map<string, any>> {
   if (!env.DB) return map;
   try {
     await ensureD1EmailUserStatesTable(env);
-    const res = await env.DB.prepare(`SELECT * FROM email_user_states`).all();
+    const res = await env.DB.prepare(`SELECT * FROM email_user_states ORDER BY updated_at DESC LIMIT 500`).all();
     if (res && Array.isArray(res.results)) {
       for (const row of res.results as any[]) {
         if (!row || !row.id) continue;
@@ -1839,6 +1882,7 @@ export function formatD1EmailRow(r: any): any {
     ...(extraHeaders.bcc ? { bcc: extraHeaders.bcc } : {}),
     subject: r.subject || "(No Subject)",
     body: rawBody,
+    ...(r.full_body_len !== undefined && r.full_body_len !== null ? { _fullBodyLen: Number(r.full_body_len) } : {}),
     html: extraHeaders.html || rawBody,
     text: extraHeaders.text || rawBody.replace(/<[^>]*>/g, ""),
     textBody: extraHeaders.text || rawBody.replace(/<[^>]*>/g, ""),
@@ -4017,11 +4061,13 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
 
       if (env.DB) {
         await ensureD1TablesReady(env);
-        const statesMap = await loadD1EmailUserStatesMap(env);
         const rowsRes = await env.DB.prepare(
-          `SELECT id, read, folder, deleted, trashed_at FROM emails
-           WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?))
-             AND (deleted IS NULL OR deleted = 0)`
+          `SELECT e.id, e.read, e.folder, e.deleted, e.trashed_at, e.updated_at AS email_updated_at,
+                  s.read AS st_read, s.folder AS st_folder, s.deleted AS st_deleted, s.trashed_at AS st_trashed_at, s.updated_at AS st_updated_at
+           FROM emails e
+           LEFT JOIN email_user_states s ON s.id = e.id
+           WHERE (LOWER(TRIM(e.mailbox_id)) = ? OR ((e.mailbox_id IS NULL OR TRIM(e.mailbox_id) = '') AND LOWER(TRIM(e.owner_id)) = ?))
+             AND (e.deleted IS NULL OR e.deleted = 0)`
         ).bind(requestedMailbox, requestedMailbox).all().catch(() => null);
 
         if (rowsRes && Array.isArray(rowsRes.results)) {
@@ -4031,28 +4077,36 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
             if (!r || !r.id) continue;
             const eid = String(r.id).trim().toLowerCase();
             seenIds.add(eid);
-            const st = statesMap.get(eid);
-            const effFolder = String(st?.folder || r.folder || "inbox").trim().toLowerCase();
-            const effDeleted = st?.deleted !== undefined ? Boolean(st.deleted) : Boolean(r.deleted);
-            const effTrashedAt = st?.trashedAt !== undefined ? st.trashedAt : r.trashed_at;
-            const effRead = st?.read !== undefined ? Boolean(st.read) : Boolean(r.read === 1 || r.read === true);
+            const useState = r.st_updated_at !== null && r.st_updated_at !== undefined && Number(r.st_updated_at) >= Number(r.email_updated_at || 0);
+            const effFolder = String((useState && r.st_folder) ? r.st_folder : (r.folder || "inbox")).trim().toLowerCase();
+            const effDeleted = (useState && r.st_deleted !== null && r.st_deleted !== undefined) ? Boolean(r.st_deleted) : Boolean(r.deleted);
+            const effTrashedAt = (useState && r.st_deleted === 0) ? null : ((useState && r.st_trashed_at !== null && r.st_trashed_at !== undefined) ? r.st_trashed_at : r.trashed_at);
+            const effRead = (useState && r.st_read !== null && r.st_read !== undefined) ? Boolean(r.st_read === 1 || r.st_read === true) : Boolean(r.read === 1 || r.read === true);
             if (!effDeleted && !effTrashedAt && effFolder === "inbox" && !effRead) {
               unreadCount++;
             }
           }
+          const memCandidates: any[] = [];
           for (const mem of Object.values(inMemoryEdgeDb.emails)) {
             if (!mem || !mem.id) continue;
             const eid = String(mem.id).trim().toLowerCase();
             if (seenIds.has(eid) || inMemoryEdgeDb.deleted_emails?.[eid]) continue;
             const mb = String(mem.mailboxId || mem.ownerId || "").trim().toLowerCase();
             if (mb !== requestedMailbox) continue;
-            const st = statesMap.get(eid);
-            const effFolder = String(st?.folder || mem.folder || "inbox").trim().toLowerCase();
-            const effDeleted = st?.deleted !== undefined ? Boolean(st.deleted) : Boolean(mem.deleted);
-            const effTrashedAt = st?.trashedAt !== undefined ? st.trashedAt : mem.trashedAt;
-            const effRead = st?.read !== undefined ? Boolean(st.read) : Boolean(mem.read === true || mem.read === 1);
-            if (!effDeleted && !effTrashedAt && effFolder === "inbox" && !effRead) {
-              unreadCount++;
+            memCandidates.push(mem);
+          }
+          if (memCandidates.length > 0) {
+            const memStates = await loadD1EmailUserStatesForIds(env, memCandidates.map(m => String(m.id)));
+            for (const mem of memCandidates) {
+              const eid = String(mem.id).trim().toLowerCase();
+              const st = memStates.get(eid);
+              const effFolder = String(st?.folder || mem.folder || "inbox").trim().toLowerCase();
+              const effDeleted = st?.deleted !== undefined ? Boolean(st.deleted) : Boolean(mem.deleted);
+              const effTrashedAt = st?.deleted === 0 ? null : (st?.trashed_at !== undefined ? st.trashed_at : mem.trashedAt);
+              const effRead = st?.read !== undefined ? Boolean(st.read) : Boolean(mem.read === true || mem.read === 1);
+              if (!effDeleted && !effTrashedAt && effFolder === "inbox" && !effRead) {
+                unreadCount++;
+              }
             }
           }
           return jsonResponse({ success: true, unreadCount });
@@ -4099,6 +4153,7 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
       }
 
       const requestedLimit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 100, 1), 250);
+      const queryLimit = requestedLimit + 1;
       const isSummaryMode = url.searchParams.get("summary") === "1";
 
       if (env.DB) {
@@ -4119,49 +4174,54 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
       }
 
       const isTrash = folderName === "trash";
-      let matched: any[] = [];
+      let d1Matched: any[] = [];
 
-      // Strict mailbox account isolation: display only emails belonging to the requestedMailbox
-      const statesMap = await loadD1EmailUserStatesMap(env);
+      // 1. Authoritative scoped query from Cloudflare D1
+      const selectCols = isSummaryMode
+        ? `id, from_addr, from_name, to_addr, subject, SUBSTR(body, 1, 4050) AS body, LENGTH(body) AS full_body_len, timestamp, read, starred, flagged, folder, labels, owner_id, mailbox_id, attachments, message_id, resend_message_id, deleted, trashed_at, updated_at, previous_folder, reply_to, in_reply_to`
+        : `*`;
 
-      // 1. Authoritative query from Cloudflare D1
       if (env.DB) {
         try {
           let sql = "";
           let params: any[] = [];
           if (isTrash) {
-            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted = 1 OR folder = 'trash' OR trashed_at IS NOT NULL) ORDER BY timestamp DESC LIMIT ?`;
-            params = [requestedMailbox, requestedMailbox, requestedLimit];
+            sql = `SELECT ${selectCols} FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted = 1 OR folder = 'trash' OR trashed_at IS NOT NULL) ORDER BY timestamp DESC LIMIT ?`;
+            params = [requestedMailbox, requestedMailbox, queryLimit];
           } else if (folderName === "starred") {
-            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND starred = 1 ORDER BY timestamp DESC LIMIT ?`;
-            params = [requestedMailbox, requestedMailbox, requestedLimit];
+            sql = `SELECT ${selectCols} FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND starred = 1 ORDER BY timestamp DESC LIMIT ?`;
+            params = [requestedMailbox, requestedMailbox, queryLimit];
           } else if (folderName === "flagged") {
-            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND flagged = 1 ORDER BY timestamp DESC LIMIT ?`;
-            params = [requestedMailbox, requestedMailbox, requestedLimit];
+            sql = `SELECT ${selectCols} FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND flagged = 1 ORDER BY timestamp DESC LIMIT ?`;
+            params = [requestedMailbox, requestedMailbox, queryLimit];
           } else if (folderName === "all") {
-            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) ORDER BY timestamp DESC LIMIT ?`;
-            params = [requestedMailbox, requestedMailbox, requestedLimit];
+            sql = `SELECT ${selectCols} FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) ORDER BY timestamp DESC LIMIT ?`;
+            params = [requestedMailbox, requestedMailbox, queryLimit];
           } else {
-            sql = `SELECT * FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND LOWER(folder) = ? ORDER BY timestamp DESC LIMIT ?`;
-            params = [requestedMailbox, requestedMailbox, folderName, requestedLimit];
+            sql = `SELECT ${selectCols} FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND LOWER(folder) = ? ORDER BY timestamp DESC LIMIT ?`;
+            params = [requestedMailbox, requestedMailbox, folderName, queryLimit];
           }
 
           const dbResult = await env.DB.prepare(sql).bind(...params).all();
           if (dbResult && Array.isArray(dbResult.results)) {
-            matched = dbResult.results
-              .map((r: any) => applyUserStateOverlayToEmail(formatD1EmailRow(r), statesMap))
-              .filter(Boolean);
+            d1Matched = dbResult.results.map((r: any) => formatD1EmailRow(r)).filter(Boolean);
           }
         } catch (dbErr: any) {
           console.warn("[D1 FOLDER QUERY ERROR]", dbErr);
         }
       }
 
-      // 2. Merge any in-memory emails matching criteria not yet present (overlaying D1 email_user_states first)
-      const dbIds = new Set(matched.map(m => String(m.id || "").trim().toLowerCase()));
-      const memEmails = Object.values(inMemoryEdgeDb.emails)
-        .filter((email: any) => email && !dbIds.has(String(email.id || "").trim().toLowerCase()))
-        .map((email: any) => applyUserStateOverlayToEmail(email, statesMap));
+      // 2. Collect in-memory emails matching mailbox not already fetched from D1
+      const dbIds = new Set(d1Matched.map(m => String(m.id || "").trim().toLowerCase()));
+      const memEmails = Object.values(inMemoryEdgeDb.emails).filter((email: any) => {
+        if (!email || dbIds.has(String(email.id || "").trim().toLowerCase())) return false;
+        const mbId = (email.mailboxId || "").toLowerCase().trim();
+        const ownId = (email.ownerId || "").toLowerCase().trim();
+        return (mbId || ownId) === requestedMailbox;
+      });
+
+      const candidateIds = Array.from(new Set([...d1Matched, ...memEmails].map(e => String(e?.id || "").trim()).filter(Boolean)));
+      const statesMap = await loadD1EmailUserStatesForIds(env, candidateIds);
 
       const matchesFolderFilter = (email: any) => {
         if (!email) return false;
@@ -4185,7 +4245,8 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
         return (email.folder || "inbox").toLowerCase() === folderName;
       };
 
-      matched = [...matched, ...memEmails]
+      const filteredAll = [...d1Matched, ...memEmails]
+        .map((email: any) => applyUserStateOverlayToEmail(email, statesMap))
         .filter(matchesFolderFilter)
         .map((email: any) => {
           const readBool = Boolean(email.read === true || email.read === 1 || email.read === "1" || email.read === "true");
@@ -4193,16 +4254,16 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
           return isSummaryMode ? toSummaryEmail(normalized) : normalized;
         });
 
-      matched.sort((a: any, b: any) => (b.timestamp || 0) - (a.timestamp || 0));
-      if (matched.length > requestedLimit) {
-        matched = matched.slice(0, requestedLimit);
-      }
+      filteredAll.sort((a: any, b: any) => (b.timestamp || 0) - (a.timestamp || 0));
+      const hasMore = filteredAll.length > requestedLimit;
+      const matched = hasMore ? filteredAll.slice(0, requestedLimit) : filteredAll;
 
       return jsonResponse({
         success: true,
         folder: folderName,
         emails: matched,
         count: matched.length,
+        hasMore,
         summary: isSummaryMode,
         storage: {
           d1Configured: Boolean(env.DB),
@@ -4249,7 +4310,7 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
     }
     if (!email) return jsonResponse({ success: false, error: "Email not found" }, 404);
 
-    const statesMap = await loadD1EmailUserStatesMap(env);
+    const statesMap = await loadD1EmailUserStatesForIds(env, [String(email.id || id)]);
     email = applyUserStateOverlayToEmail(email, statesMap);
 
     const emailMailbox = (email.mailboxId || email.ownerId || "").trim().toLowerCase();
@@ -4711,7 +4772,7 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
           } catch (e) {}
         }
         if (found && colName === "emails") {
-          const statesMap = await loadD1EmailUserStatesMap(env);
+          const statesMap = await loadD1EmailUserStatesForIds(env, [String(found.id || id)]);
           found = applyUserStateOverlayToEmail(found, statesMap);
         }
         return jsonResponse({ exists: Boolean(found), data: found });
@@ -4726,12 +4787,64 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
           if (key) mergedMap.set(key, norm);
         }
 
+        const constraintList = Array.isArray(constraints) ? constraints : [];
         if (env.DB && d1Table) {
           try {
-            const sql = colName === "emails"
-              ? `SELECT * FROM ${d1Table} ORDER BY timestamp DESC LIMIT 1000`
-              : `SELECT * FROM ${d1Table} LIMIT 1000`;
-            const rows = await env.DB.prepare(sql).all();
+            const FIELD_COL_MAP: Record<string, Record<string, string>> = {
+              emails: {
+                id: "id",
+                mailboxId: "mailbox_id",
+                ownerId: "owner_id",
+                folder: "folder",
+                starred: "starred",
+                flagged: "flagged",
+                read: "read",
+                deleted: "deleted",
+                timestamp: "timestamp"
+              },
+              users: { id: "id", email: "email", mailboxId: "mailbox_id" },
+              mailboxes: { id: "id", ownerId: "owner_id", domain: "domain" },
+              domains: { id: "id" },
+              folders: { id: "id", ownerId: "owner_id", mailboxId: "mailbox_id" },
+              labels: { id: "id", ownerId: "owner_id" },
+              aliases: { id: "id", targetMailboxId: "target_mailbox_id" },
+              activities: { id: "id", userEmail: "user_email", timestamp: "timestamp" }
+            };
+            const colMap = FIELD_COL_MAP[colName] || {};
+            const whereClauses: string[] = [];
+            const bindParams: any[] = [];
+            let orderClause = colName === "emails" ? " ORDER BY timestamp DESC" : "";
+            let limitVal = 1000;
+
+            for (const c of constraintList) {
+              if (!c) continue;
+              if (c.type === "where" && c.field && colMap[c.field]) {
+                const sqlCol = colMap[c.field];
+                const rawVal = c.val;
+                const sqlVal = typeof rawVal === "boolean" ? (rawVal ? 1 : 0) : (typeof rawVal === "string" ? rawVal.trim().toLowerCase() : rawVal);
+                if (c.op === "==" && rawVal !== undefined) {
+                  whereClauses.push(typeof rawVal === "string" ? `LOWER(TRIM(${sqlCol})) = ?` : `${sqlCol} = ?`);
+                  bindParams.push(sqlVal);
+                } else if (c.op === "in" && Array.isArray(rawVal) && rawVal.length > 0 && rawVal.length <= 20) {
+                  const normList = rawVal.map((v: any) => typeof v === "boolean" ? (v ? 1 : 0) : (typeof v === "string" ? v.trim().toLowerCase() : v));
+                  const ph = normList.map(() => "?").join(", ");
+                  whereClauses.push(typeof rawVal[0] === "string" ? `LOWER(TRIM(${sqlCol})) IN (${ph})` : `${sqlCol} IN (${ph})`);
+                  bindParams.push(...normList);
+                }
+              } else if (c.type === "orderBy" && c.field && colMap[c.field]) {
+                orderClause = ` ORDER BY ${colMap[c.field]} ${String(c.dir || "asc").toUpperCase() === "DESC" ? "DESC" : "ASC"}`;
+              } else if (c.type === "limit" && Number(c.limitValue) > 0) {
+                limitVal = Math.min(Number(c.limitValue), 1000);
+              }
+            }
+
+            if (colName === "emails" && !whereClauses.some(w => w.includes("deleted"))) {
+              whereClauses.push("(deleted IS NULL OR deleted = 0)");
+            }
+
+            const whereSql = whereClauses.length > 0 ? ` WHERE ${whereClauses.join(" AND ")}` : "";
+            const sql = `SELECT * FROM ${d1Table}${whereSql}${orderClause} LIMIT ?`;
+            const rows = await env.DB.prepare(sql).bind(...bindParams, limitVal).all();
             if (rows.results && rows.results.length > 0) {
               for (const row of rows.results) {
                 const norm = normalizeLocalDbRecord(colName, row);
@@ -4747,15 +4860,17 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
 
         let items = Array.from(mergedMap.values());
         if (colName === "emails") {
-          const statesMap = await loadD1EmailUserStatesMap(env);
-          items = items
+          const preFiltered = applyLocalDbConstraints(items, constraintList.filter((c: any) => c?.type === "where" && (c.field === "mailboxId" || c.field === "ownerId")));
+          const targetIds = preFiltered.map((it: any) => String(it?.id || "").trim()).filter(Boolean);
+          const statesMap = await loadD1EmailUserStatesForIds(env, targetIds);
+          items = preFiltered
             .map((it: any) => applyUserStateOverlayToEmail(it, statesMap))
             .filter((it: any) => {
               const eid = String(it?.id || "").trim().toLowerCase();
               return !inMemoryEdgeDb.deleted_emails?.[eid];
             });
         }
-        items = applyLocalDbConstraints(items, Array.isArray(constraints) ? constraints : []);
+        items = applyLocalDbConstraints(items, constraintList);
         return jsonResponse({ docs: items });
       }
 

@@ -24,7 +24,7 @@ if (typeof window !== 'undefined') {
 
   // One-time schema migration for stale pre-fix local email caches (never touches auth)
   try {
-    const CACHE_SCHEMA_VERSION = '2026-12-11-v2';
+    const CACHE_SCHEMA_VERSION = '2026-12-13-v3';
     if (localStorage.getItem('tg_cache_schema_version') !== CACHE_SCHEMA_VERSION) {
       const keysToClear: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {

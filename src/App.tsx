@@ -260,8 +260,21 @@ export default function App() {
 
   // Filtering states
   const [currentFolder, setCurrentFolder] = useState<string>("inbox");
+  const [mailFilter, setMailFilter] = useState<"all" | "unread" | "starred" | "flagged">("all");
+  const [folderSearchQuery, setFolderSearchQuery] = useState<string>("");
+  const [debouncedFolderSearch, setDebouncedFolderSearch] = useState<string>("");
+  const [debouncedGlobalSearch, setDebouncedGlobalSearch] = useState<string>("");
+  const [mailSortOrder, setMailSortOrder] = useState<"desc" | "asc">("desc");
   const [activeLabels, setActiveLabels] = useState<string[]>([]);
   const [selectedEmail, setSelectedEmail] = useState<Email | null>(null);
+  const prevSubScopeRef = React.useRef<{
+    mailboxId?: string;
+    folder: string;
+    filter: string;
+    search: string;
+    sort: string;
+    limit: number;
+  } | null>(null);
 
   // Tab management states
   const [tabs, setTabs] = useState<MailTab[]>([
@@ -397,6 +410,35 @@ export default function App() {
     });
   }, []);
 
+  // Debounce folder and global search inputs before issuing backend queries
+  useEffect(() => {
+    const trimmed = folderSearchQuery.trim();
+    if (!trimmed) {
+      setDebouncedFolderSearch("");
+      setEmailLimit(20);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedFolderSearch(trimmed);
+      setEmailLimit(20);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [folderSearchQuery]);
+
+  useEffect(() => {
+    const trimmed = globalSearchQuery.trim();
+    if (!trimmed) {
+      setDebouncedGlobalSearch("");
+      setEmailLimit(20);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedGlobalSearch(trimmed);
+      setEmailLimit(20);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [globalSearchQuery]);
+
   // --- Reset page and folder filters when mailbox changes ---
   useEffect(() => {
     if (!activeMailbox) return;
@@ -406,6 +448,12 @@ export default function App() {
     setEmailsHasMore(false);
     setServerUnreadCount(null);
     setCurrentFolder("inbox");
+    setMailFilter("all");
+    setFolderSearchQuery("");
+    setDebouncedFolderSearch("");
+    setGlobalSearchQuery("");
+    setDebouncedGlobalSearch("");
+    setMailSortOrder("desc");
     setEmailLimit(20);
     setActiveLabels([]);
     setSelectedEmail(null);
@@ -413,9 +461,12 @@ export default function App() {
     setActiveTabId("mail");
   }, [activeMailbox?.id]);
 
-  // --- Reset page when folder changes ---
+  // --- Reset page and folder-scoped filter/search when folder changes ---
   useEffect(() => {
     setEmailLimit(20);
+    setMailFilter("all");
+    setFolderSearchQuery("");
+    setDebouncedFolderSearch("");
   }, [currentFolder]);
 
   // --- Subscribe to custom folders & labels ---
@@ -438,29 +489,56 @@ export default function App() {
     };
   }, [activeMailbox?.id]);
 
-  // --- Active Mailbox specific subscription listener with dynamic pagination ---
+  // --- Active Mailbox specific subscription listener with dynamic pagination, filter, search & sort ---
   useEffect(() => {
     if (!activeMailbox) return;
+
+    const effectiveFolder = debouncedGlobalSearch ? "all" : currentFolder;
+    const effectiveSearch = debouncedGlobalSearch || debouncedFolderSearch;
+    const prevScope = prevSubScopeRef.current;
+    const isPaginationExpand = Boolean(
+      prevScope &&
+      prevScope.mailboxId === activeMailbox.id &&
+      prevScope.folder === effectiveFolder &&
+      prevScope.filter === mailFilter &&
+      prevScope.search === effectiveSearch &&
+      prevScope.sort === mailSortOrder &&
+      emailLimit > prevScope.limit
+    );
+    prevSubScopeRef.current = {
+      mailboxId: activeMailbox.id,
+      folder: effectiveFolder,
+      filter: mailFilter,
+      search: effectiveSearch,
+      sort: mailSortOrder,
+      limit: emailLimit
+    };
 
     const unsubEmails = dbService.subscribeEmails(
       activeMailbox.id,
       (data) => {
         setEmails(data);
       },
-      currentFolder,
+      effectiveFolder,
       emailLimit,
       false,
       {
         onLoadingChange: setEmailsLoading,
         onError: setEmailsError,
         onHasMore: setEmailsHasMore
+      },
+      {
+        filter: mailFilter,
+        search: effectiveSearch,
+        sort: mailSortOrder,
+        preserveDataOnInit: isPaginationExpand
       }
     );
 
     return () => {
       unsubEmails();
     };
-  }, [activeMailbox?.id, currentFolder, emailLimit]);
+  }, [activeMailbox?.id, currentFolder, emailLimit, mailFilter, mailSortOrder, debouncedFolderSearch, debouncedGlobalSearch]);
 
   // --- Automatic Resend Receiving sync when viewing Inbox (on open/switch + every 30s) ---
   useEffect(() => {
@@ -543,6 +621,21 @@ export default function App() {
   // --- Database Update Proxies for Mail list & detail operations ---
   const handleUpdateReadStatus = async (id: string, read: boolean, silent = false) => {
     const prevSelectedRead = selectedEmail && selectedEmail.id === id ? Boolean(selectedEmail.read ?? (selectedEmail as any).isRead) : undefined;
+    const targetEmail = emails.find(e => e.id === id) || (selectedEmail?.id === id ? selectedEmail : null);
+    const isInboxActive = Boolean(
+      targetEmail &&
+      String(targetEmail.folder || "inbox").trim().toLowerCase() === "inbox" &&
+      !targetEmail.deleted &&
+      !(targetEmail as any).trashedAt
+    );
+    const wasRead = targetEmail ? Boolean(targetEmail.read ?? (targetEmail as any).isRead) : !read;
+    const unreadDelta = isInboxActive ? (read ? (!wasRead ? -1 : 0) : (wasRead ? 1 : 0)) : 0;
+
+    if (unreadDelta !== 0) {
+      setServerUnreadCount(prev => (prev !== null ? Math.max(0, prev + unreadDelta) : prev));
+      setInboxUnreadCount(prev => Math.max(0, prev + unreadDelta));
+    }
+
     if (selectedEmail && selectedEmail.id === id) {
       setSelectedEmail(prev => (prev && prev.id === id ? { ...prev, read, isRead: read } as any : prev));
     }
@@ -557,6 +650,10 @@ export default function App() {
       }
     } catch (err: any) {
       console.error("Failed to update read status:", err);
+      if (unreadDelta !== 0) {
+        setServerUnreadCount(prev => (prev !== null ? Math.max(0, prev - unreadDelta) : prev));
+        setInboxUnreadCount(prev => Math.max(0, prev - unreadDelta));
+      }
       if (prevSelectedRead !== undefined) {
         setSelectedEmail(prev => (prev && prev.id === id ? { ...prev, read: prevSelectedRead, isRead: prevSelectedRead } as any : prev));
       }
@@ -566,7 +663,7 @@ export default function App() {
 
   const handleToggleStar = async (id: string, starred: boolean) => {
     try {
-      await dbService.toggleEmailStarred(id, starred);
+      await dbService.toggleEmailStarred(id, starred, activeMailbox?.id);
       if (selectedEmail && selectedEmail.id === id) {
         setSelectedEmail(prev => (prev && prev.id === id ? { ...prev, starred } : prev));
       }
@@ -579,7 +676,7 @@ export default function App() {
 
   const handleToggleFlag = async (id: string, flagged: boolean) => {
     try {
-      await dbService.toggleEmailFlagged(id, flagged);
+      await dbService.toggleEmailFlagged(id, flagged, activeMailbox?.id);
       if (selectedEmail && selectedEmail.id === id) {
         setSelectedEmail(prev => (prev && prev.id === id ? { ...prev, flagged } : prev));
       }
@@ -818,6 +915,18 @@ export default function App() {
   const handleBulkUpdateReadStatus = async (ids: string[], read: boolean) => {
     if (ids.length === 0) return { succeededIds: [], failedIds: [] };
     const prevSelectedRead = selectedEmail && ids.includes(selectedEmail.id) ? Boolean(selectedEmail.read ?? (selectedEmail as any).isRead) : undefined;
+    const unreadDelta = ids.reduce((acc, id) => {
+      const target = emails.find(e => e.id === id) || (selectedEmail?.id === id ? selectedEmail : null);
+      if (!target || String(target.folder || "inbox").trim().toLowerCase() !== "inbox" || target.deleted || (target as any).trashedAt) {
+        return acc;
+      }
+      const wasRead = Boolean(target.read ?? (target as any).isRead);
+      return acc + (read ? (!wasRead ? -1 : 0) : (wasRead ? 1 : 0));
+    }, 0);
+    if (unreadDelta !== 0) {
+      setServerUnreadCount(prev => (prev !== null ? Math.max(0, prev + unreadDelta) : prev));
+      setInboxUnreadCount(prev => Math.max(0, prev + unreadDelta));
+    }
     if (selectedEmail && ids.includes(selectedEmail.id)) {
       setSelectedEmail(prev => (prev ? { ...prev, read, isRead: read } as any : prev));
     }
@@ -839,6 +948,10 @@ export default function App() {
       return { succeededIds: res.updatedIds, failedIds: res.failedIds };
     } catch (err: any) {
       console.error("Failed to bulk update read status:", err);
+      if (unreadDelta !== 0) {
+        setServerUnreadCount(prev => (prev !== null ? Math.max(0, prev - unreadDelta) : prev));
+        setInboxUnreadCount(prev => Math.max(0, prev - unreadDelta));
+      }
       if (prevSelectedRead !== undefined && selectedEmail) {
         setSelectedEmail(prev => (prev ? { ...prev, read: prevSelectedRead, isRead: prevSelectedRead } as any : prev));
       }
@@ -850,7 +963,7 @@ export default function App() {
   const handleBulkToggleStar = async (ids: string[], starred: boolean) => {
     if (ids.length === 0) return { succeededIds: [], failedIds: [] };
     try {
-      const res = await dbService.bulkToggleEmailStarred(ids, starred);
+      const res = await dbService.bulkToggleEmailStarred(ids, starred, activeMailbox?.id);
       if (selectedEmail && res.updatedIds.includes(selectedEmail.id)) {
         setSelectedEmail(prev => (prev ? { ...prev, starred } : prev));
       }
@@ -872,7 +985,7 @@ export default function App() {
   const handleBulkToggleFlag = async (ids: string[], flagged: boolean) => {
     if (ids.length === 0) return { succeededIds: [], failedIds: [] };
     try {
-      const res = await dbService.bulkToggleEmailFlagged(ids, flagged);
+      const res = await dbService.bulkToggleEmailFlagged(ids, flagged, activeMailbox?.id);
       if (selectedEmail && res.updatedIds.includes(selectedEmail.id)) {
         setSelectedEmail(prev => (prev ? { ...prev, flagged } : prev));
       }
@@ -1143,12 +1256,19 @@ export default function App() {
     if (!email) return false;
 
     if (globalSearchQuery.trim()) {
-      const q = globalSearchQuery.toLowerCase();
-      const subjectMatch = (email.subject || "").toLowerCase().includes(q);
-      const bodyMatch = (email.body || "").toLowerCase().includes(q);
-      const senderMatch = (email.fromName || "").toLowerCase().includes(q) || (email.from || "").toLowerCase().includes(q);
-      const recipientMatch = (email.to || "").toLowerCase().includes(q);
-      return subjectMatch || bodyMatch || senderMatch || recipientMatch;
+      const q = globalSearchQuery.trim().toLowerCase();
+      const matchedServer = (email as any)._matchedQuery && String((email as any)._matchedQuery).toLowerCase() === q;
+      if (!matchedServer) {
+        const subjectMatch = (email.subject || "").toLowerCase().includes(q);
+        const bodyMatch = (email.body || "").toLowerCase().includes(q);
+        const senderMatch = (email.fromName || "").toLowerCase().includes(q) || (email.from || "").toLowerCase().includes(q);
+        const recipientMatch = (email.to || "").toLowerCase().includes(q);
+        if (!(subjectMatch || bodyMatch || senderMatch || recipientMatch)) return false;
+      }
+      if (activeLabels.length > 0) {
+        return activeLabels.every(l => (email.labels || []).includes(l));
+      }
+      return true;
     }
 
     const emailFolder = (email.folder || "inbox").trim().toLowerCase();
@@ -1158,7 +1278,7 @@ export default function App() {
       if (!email.starred) return false;
     } else if (targetFolder === "flagged") {
       if (!email.flagged) return false;
-    } else if (emailFolder !== targetFolder) {
+    } else if (targetFolder !== "all" && emailFolder !== targetFolder) {
       return false;
     }
 
@@ -1558,13 +1678,25 @@ export default function App() {
                 onEmptyTrash={handleEmptyTrash}
                 currentFolderName={globalSearchQuery ? `SEARCH: "${globalSearchQuery}"` : currentFolder.toUpperCase()}
                 onNextPage={() => setEmailLimit(prev => prev + 20)}
-                hasMore={emailsHasMore || emails.length >= emailLimit}
+                hasMore={emailsHasMore}
                 onManualRefresh={handleManualRefresh}
                 isRefreshing={isRefreshing}
                 isLoading={emailsLoading}
                 error={emailsError}
                 onRetry={handleManualRefresh}
                 restoringIds={restoringIds}
+                filterType={mailFilter}
+                onFilterChange={(f) => {
+                  setMailFilter(f);
+                  setEmailLimit(20);
+                }}
+                searchQuery={folderSearchQuery}
+                onSearchChange={setFolderSearchQuery}
+                sortOrder={mailSortOrder}
+                onSortOrderChange={(s) => {
+                  setMailSortOrder(s);
+                  setEmailLimit(20);
+                }}
               />
             </div>
 

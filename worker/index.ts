@@ -3503,6 +3503,19 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
       }
 
       const body: any = await request.json().catch(() => ({}));
+      const requestedMailbox = String(
+        body.mailboxId ||
+          body.userEmail ||
+          url.searchParams.get("mailboxId") ||
+          url.searchParams.get("userEmail") ||
+          ""
+      )
+        .trim()
+        .toLowerCase();
+      if (requestedMailbox && !isUserAuthorizedForMailbox(user, requestedMailbox)) {
+        return jsonResponse({ success: false, error: "Forbidden: You do not have permission to access this mailbox" }, 403);
+      }
+
       const isStarred = typeof body.starred === "boolean" ? body.starred : true;
 
       const targetIds: string[] = Array.isArray(body.ids) && body.ids.length > 0
@@ -3518,17 +3531,25 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
       const now = Date.now();
 
       for (const id of targetIds) {
-        const { existing, mailbox } = await resolveEdgeEmail(id);
+        const { existing, mailbox } = await resolveEdgeEmail(id, requestedMailbox || undefined);
         if (!existing) {
+          if (requestedMailbox) {
+            const other = await resolveEdgeEmail(id);
+            if (other.existing) {
+              failedIds.push({ id, reason: "Forbidden: Email belongs to another mailbox", status: 403 });
+              continue;
+            }
+          }
           failedIds.push({ id, reason: "Email not found", status: 404 });
           continue;
         }
-        if (!mailbox || !isUserAuthorizedForMailbox(user, mailbox)) {
+        if (!mailbox || !isUserAuthorizedForMailbox(user, mailbox) || (requestedMailbox && mailbox !== requestedMailbox)) {
           failedIds.push({ id, reason: "Forbidden: You do not own this email", status: 403 });
           continue;
         }
-        syncEdgeMemoryEmail(id, existing, { starred: isStarred, updatedAt: now });
-        await persistEmailStateToD1(env, existing, { starred: isStarred, updatedAt: now });
+        const writeTs = Math.max(now, Number(existing.updatedAt || existing.updated_at || 0) + 1);
+        syncEdgeMemoryEmail(id, existing, { starred: isStarred, updatedAt: writeTs });
+        await persistEmailStateToD1(env, existing, { starred: isStarred, updatedAt: writeTs });
         updatedIds.push(id);
       }
 
@@ -3551,6 +3572,19 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
       }
 
       const body: any = await request.json().catch(() => ({}));
+      const requestedMailbox = String(
+        body.mailboxId ||
+          body.userEmail ||
+          url.searchParams.get("mailboxId") ||
+          url.searchParams.get("userEmail") ||
+          ""
+      )
+        .trim()
+        .toLowerCase();
+      if (requestedMailbox && !isUserAuthorizedForMailbox(user, requestedMailbox)) {
+        return jsonResponse({ success: false, error: "Forbidden: You do not have permission to access this mailbox" }, 403);
+      }
+
       const isFlagged = typeof body.flagged === "boolean" ? body.flagged : true;
 
       const targetIds: string[] = Array.isArray(body.ids) && body.ids.length > 0
@@ -3566,17 +3600,25 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
       const now = Date.now();
 
       for (const id of targetIds) {
-        const { existing, mailbox } = await resolveEdgeEmail(id);
+        const { existing, mailbox } = await resolveEdgeEmail(id, requestedMailbox || undefined);
         if (!existing) {
+          if (requestedMailbox) {
+            const other = await resolveEdgeEmail(id);
+            if (other.existing) {
+              failedIds.push({ id, reason: "Forbidden: Email belongs to another mailbox", status: 403 });
+              continue;
+            }
+          }
           failedIds.push({ id, reason: "Email not found", status: 404 });
           continue;
         }
-        if (!mailbox || !isUserAuthorizedForMailbox(user, mailbox)) {
+        if (!mailbox || !isUserAuthorizedForMailbox(user, mailbox) || (requestedMailbox && mailbox !== requestedMailbox)) {
           failedIds.push({ id, reason: "Forbidden: You do not own this email", status: 403 });
           continue;
         }
-        syncEdgeMemoryEmail(id, existing, { flagged: isFlagged, updatedAt: now });
-        await persistEmailStateToD1(env, existing, { flagged: isFlagged, updatedAt: now });
+        const writeTs = Math.max(now, Number(existing.updatedAt || existing.updated_at || 0) + 1);
+        syncEdgeMemoryEmail(id, existing, { flagged: isFlagged, updatedAt: writeTs });
+        await persistEmailStateToD1(env, existing, { flagged: isFlagged, updatedAt: writeTs });
         updatedIds.push(id);
       }
 
@@ -4061,14 +4103,23 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
 
       if (env.DB) {
         await ensureD1TablesReady(env);
+        await ensureD1SeededFromDbJson(env, ctx);
         const rowsRes = await env.DB.prepare(
           `SELECT e.id, e.read, e.folder, e.deleted, e.trashed_at, e.updated_at AS email_updated_at,
                   s.read AS st_read, s.folder AS st_folder, s.deleted AS st_deleted, s.trashed_at AS st_trashed_at, s.updated_at AS st_updated_at
            FROM emails e
            LEFT JOIN email_user_states s ON s.id = e.id
            WHERE (LOWER(TRIM(e.mailbox_id)) = ? OR ((e.mailbox_id IS NULL OR TRIM(e.mailbox_id) = '') AND LOWER(TRIM(e.owner_id)) = ?))
-             AND (e.deleted IS NULL OR e.deleted = 0)`
-        ).bind(requestedMailbox, requestedMailbox).all().catch(() => null);
+             AND NOT EXISTS (
+               SELECT 1 FROM deleted_emails d
+               WHERE (d.mailbox_id IS NULL OR TRIM(d.mailbox_id) = '' OR LOWER(TRIM(d.mailbox_id)) = ?)
+                 AND (
+                   LOWER(d.id) = LOWER(e.id)
+                   OR (e.message_id IS NOT NULL AND e.message_id != '' AND LOWER(d.message_id) = LOWER(e.message_id))
+                   OR (e.resend_message_id IS NOT NULL AND e.resend_message_id != '' AND LOWER(d.resend_message_id) = LOWER(e.resend_message_id))
+                 )
+             )`
+        ).bind(requestedMailbox, requestedMailbox, requestedMailbox).all().catch(() => null);
 
         if (rowsRes && Array.isArray(rowsRes.results)) {
           let unreadCount = 0;
@@ -4100,10 +4151,11 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
             for (const mem of memCandidates) {
               const eid = String(mem.id).trim().toLowerCase();
               const st = memStates.get(eid);
-              const effFolder = String(st?.folder || mem.folder || "inbox").trim().toLowerCase();
-              const effDeleted = st?.deleted !== undefined ? Boolean(st.deleted) : Boolean(mem.deleted);
-              const effTrashedAt = st?.deleted === 0 ? null : (st?.trashed_at !== undefined ? st.trashed_at : mem.trashedAt);
-              const effRead = st?.read !== undefined ? Boolean(st.read) : Boolean(mem.read === true || mem.read === 1);
+              const useState = st && st.updated_at !== null && st.updated_at !== undefined && Number(st.updated_at) >= Number(mem.updatedAt || mem.updated_at || 0);
+              const effFolder = String((useState && st.folder) ? st.folder : (mem.folder || "inbox")).trim().toLowerCase();
+              const effDeleted = (useState && st.deleted !== null && st.deleted !== undefined) ? Boolean(st.deleted) : Boolean(mem.deleted);
+              const effTrashedAt = (useState && st.deleted === 0) ? null : ((useState && st.trashed_at !== null && st.trashed_at !== undefined) ? st.trashed_at : mem.trashedAt);
+              const effRead = (useState && st.read !== null && st.read !== undefined) ? Boolean(st.read === 1 || st.read === true) : Boolean(mem.read === true || mem.read === 1);
               if (!effDeleted && !effTrashedAt && effFolder === "inbox" && !effRead) {
                 unreadCount++;
               }
@@ -4152,9 +4204,15 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
         return jsonResponse({ success: false, error: "Forbidden: You do not have permission to access this mailbox" }, 403);
       }
 
-      const requestedLimit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 100, 1), 250);
-      const queryLimit = requestedLimit + 1;
+      const requestedLimit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 100, 1), 500);
+      const requestedOffset = Math.max(Number(url.searchParams.get("offset")) || 0, 0);
+      const fetchWindowLimit = requestedOffset + requestedLimit + 1;
       const isSummaryMode = url.searchParams.get("summary") === "1";
+      const rawFilter = String(url.searchParams.get("filter") || "all").trim().toLowerCase();
+      const filterType: "all" | "unread" | "starred" | "flagged" =
+        rawFilter === "unread" || rawFilter === "starred" || rawFilter === "flagged" ? rawFilter : "all";
+      const searchQuery = String(url.searchParams.get("q") || url.searchParams.get("search") || "").trim().toLowerCase();
+      const sortOrder: "asc" | "desc" = String(url.searchParams.get("sort") || "desc").trim().toLowerCase() === "asc" ? "asc" : "desc";
 
       if (env.DB) {
         await ensureD1SeededFromDbJson(env, ctx);
@@ -4175,39 +4233,111 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
 
       const isTrash = folderName === "trash";
       let d1Matched: any[] = [];
+      let d1QueryError: string | undefined;
 
-      // 1. Authoritative scoped query from Cloudflare D1
-      const selectCols = isSummaryMode
-        ? `id, from_addr, from_name, to_addr, subject, SUBSTR(body, 1, 4050) AS body, LENGTH(body) AS full_body_len, timestamp, read, starred, flagged, folder, labels, owner_id, mailbox_id, attachments, message_id, resend_message_id, deleted, trashed_at, updated_at, previous_folder, reply_to, in_reply_to`
-        : `*`;
-
+      // 1. Authoritative scoped query from Cloudflare D1 (only columns guaranteed in D1 schema + joined email_user_states)
       if (env.DB) {
         try {
-          let sql = "";
-          let params: any[] = [];
+          const bodySelect = isSummaryMode
+            ? `SUBSTR(e.body, 1, 4050) AS body, LENGTH(e.body) AS full_body_len`
+            : `e.body AS body`;
+
+          const escapedSearch = searchQuery.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
+          const searchLike = `%${escapedSearch}%`;
+          const searchWhereClause = searchQuery
+            ? `AND (
+                LOWER(COALESCE(e.subject, '')) LIKE ? ESCAPE '\\'
+                OR LOWER(COALESCE(e.from_addr, '')) LIKE ? ESCAPE '\\'
+                OR LOWER(COALESCE(e.from_name, '')) LIKE ? ESCAPE '\\'
+                OR LOWER(COALESCE(e.to_addr, '')) LIKE ? ESCAPE '\\'
+                OR LOWER(COALESCE(e.body, '')) LIKE ? ESCAPE '\\'
+              )`
+            : "";
+
+          let folderWhere = "";
+          const outerParams: any[] = [];
           if (isTrash) {
-            sql = `SELECT ${selectCols} FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted = 1 OR folder = 'trash' OR trashed_at IS NOT NULL) ORDER BY timestamp DESC LIMIT ?`;
-            params = [requestedMailbox, requestedMailbox, queryLimit];
+            folderWhere = `(t.eff_deleted = 1 OR t.eff_folder = 'trash' OR t.eff_trashed_at IS NOT NULL)`;
           } else if (folderName === "starred") {
-            sql = `SELECT ${selectCols} FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND starred = 1 ORDER BY timestamp DESC LIMIT ?`;
-            params = [requestedMailbox, requestedMailbox, queryLimit];
+            folderWhere = `(t.eff_deleted = 0 AND t.eff_folder != 'trash' AND t.eff_trashed_at IS NULL AND t.eff_starred = 1)`;
           } else if (folderName === "flagged") {
-            sql = `SELECT ${selectCols} FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND flagged = 1 ORDER BY timestamp DESC LIMIT ?`;
-            params = [requestedMailbox, requestedMailbox, queryLimit];
+            folderWhere = `(t.eff_deleted = 0 AND t.eff_folder != 'trash' AND t.eff_trashed_at IS NULL AND t.eff_flagged = 1)`;
           } else if (folderName === "all") {
-            sql = `SELECT ${selectCols} FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) ORDER BY timestamp DESC LIMIT ?`;
-            params = [requestedMailbox, requestedMailbox, queryLimit];
+            folderWhere = `(t.eff_deleted = 0 AND t.eff_folder != 'trash' AND t.eff_trashed_at IS NULL)`;
           } else {
-            sql = `SELECT ${selectCols} FROM emails WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?)) AND (deleted IS NULL OR deleted = 0) AND LOWER(folder) = ? ORDER BY timestamp DESC LIMIT ?`;
-            params = [requestedMailbox, requestedMailbox, folderName, queryLimit];
+            folderWhere = `(t.eff_deleted = 0 AND t.eff_trashed_at IS NULL AND t.eff_folder = ?)`;
+            outerParams.push(folderName);
           }
 
-          const dbResult = await env.DB.prepare(sql).bind(...params).all();
+          let filterWhere = "";
+          if (filterType === "unread") filterWhere = `AND t.eff_read = 0`;
+          else if (filterType === "starred") filterWhere = `AND t.eff_starred = 1`;
+          else if (filterType === "flagged") filterWhere = `AND t.eff_flagged = 1`;
+
+          const sql = `
+            SELECT
+              t.id, t.from_addr, t.from_name, t.to_addr, t.subject, t.body,
+              ${isSummaryMode ? "t.full_body_len," : ""}
+              t.timestamp, t.owner_id, t.mailbox_id, t.attachments, t.raw_headers, t.message_id, t.resend_message_id,
+              t.eff_read AS read,
+              t.eff_starred AS starred,
+              t.eff_flagged AS flagged,
+              t.eff_folder AS folder,
+              t.eff_deleted AS deleted,
+              t.eff_trashed_at AS trashed_at,
+              t.eff_restored_at AS restored_at,
+              t.eff_labels AS labels,
+              t.eff_updated_at AS updated_at
+            FROM (
+              SELECT
+                e.id, e.from_addr, e.from_name, e.to_addr, e.subject,
+                ${bodySelect},
+                e.timestamp, e.owner_id, e.mailbox_id, e.attachments, e.raw_headers, e.message_id, e.resend_message_id,
+                CASE WHEN s.updated_at IS NOT NULL AND s.updated_at >= COALESCE(e.updated_at, 0) AND s.read IS NOT NULL THEN s.read ELSE COALESCE(e.read, 0) END AS eff_read,
+                CASE WHEN s.updated_at IS NOT NULL AND s.updated_at >= COALESCE(e.updated_at, 0) AND s.starred IS NOT NULL THEN s.starred ELSE COALESCE(e.starred, 0) END AS eff_starred,
+                CASE WHEN s.updated_at IS NOT NULL AND s.updated_at >= COALESCE(e.updated_at, 0) AND s.flagged IS NOT NULL THEN s.flagged ELSE COALESCE(e.flagged, 0) END AS eff_flagged,
+                CASE WHEN s.updated_at IS NOT NULL AND s.updated_at >= COALESCE(e.updated_at, 0) AND s.folder IS NOT NULL AND TRIM(s.folder) != '' THEN LOWER(TRIM(s.folder)) ELSE LOWER(TRIM(COALESCE(e.folder, 'inbox'))) END AS eff_folder,
+                CASE WHEN s.updated_at IS NOT NULL AND s.updated_at >= COALESCE(e.updated_at, 0) AND s.deleted IS NOT NULL THEN s.deleted ELSE COALESCE(e.deleted, 0) END AS eff_deleted,
+                CASE WHEN s.updated_at IS NOT NULL AND s.updated_at >= COALESCE(e.updated_at, 0) AND s.deleted = 0 THEN NULL WHEN s.updated_at IS NOT NULL AND s.updated_at >= COALESCE(e.updated_at, 0) AND s.trashed_at IS NOT NULL THEN s.trashed_at ELSE e.trashed_at END AS eff_trashed_at,
+                CASE WHEN s.updated_at IS NOT NULL AND s.updated_at >= COALESCE(e.updated_at, 0) AND s.restored_at IS NOT NULL THEN s.restored_at ELSE NULL END AS eff_restored_at,
+                CASE WHEN s.updated_at IS NOT NULL AND s.updated_at >= COALESCE(e.updated_at, 0) AND s.labels IS NOT NULL THEN s.labels ELSE e.labels END AS eff_labels,
+                CASE WHEN s.updated_at IS NOT NULL AND s.updated_at >= COALESCE(e.updated_at, 0) THEN s.updated_at ELSE e.updated_at END AS eff_updated_at
+              FROM emails e
+              LEFT JOIN email_user_states s ON s.id = e.id
+              WHERE (LOWER(TRIM(e.mailbox_id)) = ? OR ((e.mailbox_id IS NULL OR TRIM(e.mailbox_id) = '') AND LOWER(TRIM(e.owner_id)) = ?))
+                ${searchWhereClause}
+            ) t
+            WHERE ${folderWhere}
+              ${filterWhere}
+              AND NOT EXISTS (
+                SELECT 1 FROM deleted_emails d
+                WHERE (d.mailbox_id IS NULL OR TRIM(d.mailbox_id) = '' OR LOWER(TRIM(d.mailbox_id)) = ?)
+                  AND (
+                    LOWER(d.id) = LOWER(t.id)
+                    OR (t.message_id IS NOT NULL AND t.message_id != '' AND LOWER(d.message_id) = LOWER(t.message_id))
+                    OR (t.resend_message_id IS NOT NULL AND t.resend_message_id != '' AND LOWER(d.resend_message_id) = LOWER(t.resend_message_id))
+                  )
+              )
+            ORDER BY t.timestamp ${sortOrder === "asc" ? "ASC" : "DESC"}
+            LIMIT ?
+          `;
+
+          const bindParams: any[] = [
+            requestedMailbox,
+            requestedMailbox,
+            ...(searchQuery ? [searchLike, searchLike, searchLike, searchLike, searchLike] : []),
+            ...outerParams,
+            requestedMailbox,
+            fetchWindowLimit
+          ];
+
+          const dbResult = await env.DB.prepare(sql).bind(...bindParams).all();
           if (dbResult && Array.isArray(dbResult.results)) {
             d1Matched = dbResult.results.map((r: any) => formatD1EmailRow(r)).filter(Boolean);
           }
         } catch (dbErr: any) {
-          console.warn("[D1 FOLDER QUERY ERROR]", dbErr);
+          d1QueryError = dbErr?.message || String(dbErr);
+          console.error("[D1 FOLDER QUERY ERROR]", dbErr);
         }
       }
 
@@ -4220,10 +4350,10 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
         return (mbId || ownId) === requestedMailbox;
       });
 
-      const candidateIds = Array.from(new Set([...d1Matched, ...memEmails].map(e => String(e?.id || "").trim()).filter(Boolean)));
-      const statesMap = await loadD1EmailUserStatesForIds(env, candidateIds);
+      const memCandidateIds = Array.from(new Set(memEmails.map(e => String(e?.id || "").trim()).filter(Boolean)));
+      const memStatesMap = memCandidateIds.length > 0 ? await loadD1EmailUserStatesForIds(env, memCandidateIds) : new Map<string, any>();
 
-      const matchesFolderFilter = (email: any) => {
+      const matchesFolderAndFilter = (email: any) => {
         if (!email) return false;
         const mbId = (email.mailboxId || "").toLowerCase().trim();
         const ownId = (email.ownerId || "").toLowerCase().trim();
@@ -4234,33 +4364,58 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
         if (inMemoryEdgeDb.deleted_emails?.[eid]) return false;
 
         if (isTrash) {
-          return email.folder === "trash" || email.deleted === true || email.deleted === 1 || Boolean(email.trashedAt);
+          if (!(email.folder === "trash" || email.deleted === true || email.deleted === 1 || Boolean(email.trashedAt))) return false;
+        } else {
+          if (email.folder === "trash" || email.deleted === true || email.deleted === 1 || email.trashedAt) return false;
+          if (folderName === "starred") {
+            if (!(email.starred === true || email.starred === 1)) return false;
+          } else if (folderName === "flagged") {
+            if (!(email.flagged === true || email.flagged === 1)) return false;
+          } else if (folderName !== "all") {
+            if ((email.folder || "inbox").toLowerCase() !== folderName) return false;
+          }
         }
-        if (email.folder === "trash" || email.deleted === true || email.deleted === 1 || email.trashedAt) {
-          return false;
+
+        const isReadBool = Boolean(email.read === true || email.read === 1 || email.read === "1" || email.read === "true" || email.isRead === true);
+        if (filterType === "unread" && isReadBool) return false;
+        if (filterType === "starred" && !(email.starred === true || email.starred === 1)) return false;
+        if (filterType === "flagged" && !(email.flagged === true || email.flagged === 1)) return false;
+
+        if (searchQuery) {
+          const hay = [
+            email.subject || "",
+            email.from || "",
+            email.fromName || "",
+            email.to || "",
+            email.body || "",
+            email.html || "",
+            email.text || ""
+          ].join("\n").toLowerCase();
+          if (!hay.includes(searchQuery)) return false;
         }
-        if (folderName === "starred") return email.starred === true || email.starred === 1;
-        if (folderName === "flagged") return email.flagged === true || email.flagged === 1;
-        if (folderName === "all") return true;
-        return (email.folder || "inbox").toLowerCase() === folderName;
+        return true;
       };
 
-      const filteredAll = [...d1Matched, ...memEmails]
-        .map((email: any) => applyUserStateOverlayToEmail(email, statesMap))
-        .filter(matchesFolderFilter)
+      const overlaidMem = memEmails.map((email: any) => applyUserStateOverlayToEmail(email, memStatesMap));
+      const filteredAll = [...d1Matched, ...overlaidMem]
+        .filter(matchesFolderAndFilter)
         .map((email: any) => {
           const readBool = Boolean(email.read === true || email.read === 1 || email.read === "1" || email.read === "true");
           const normalized = { ...email, read: readBool, isRead: readBool };
           return isSummaryMode ? toSummaryEmail(normalized) : normalized;
         });
 
-      filteredAll.sort((a: any, b: any) => (b.timestamp || 0) - (a.timestamp || 0));
-      const hasMore = filteredAll.length > requestedLimit;
-      const matched = hasMore ? filteredAll.slice(0, requestedLimit) : filteredAll;
+      filteredAll.sort((a: any, b: any) =>
+        sortOrder === "asc" ? (a.timestamp || 0) - (b.timestamp || 0) : (b.timestamp || 0) - (a.timestamp || 0)
+      );
+      const hasMore = filteredAll.length > requestedOffset + requestedLimit;
+      const matched = filteredAll.slice(requestedOffset, requestedOffset + requestedLimit);
 
       return jsonResponse({
         success: true,
         folder: folderName,
+        filter: filterType,
+        sort: sortOrder,
         emails: matched,
         count: matched.length,
         hasMore,
@@ -4270,7 +4425,9 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
           r2Configured: Boolean(env.ATTACHMENTS_BUCKET),
           kvConfigured: Boolean(env.MAIL_KV)
         },
-        diagnostic: !env.DB ? "NOTICE: Cloudflare D1 database binding 'Tonygistsmail' is not yet connected to this Worker environment. Serving verified bundled emails. Please ensure Cloudflare Pages/Worker has D1 database 'tonygists-mail' bound under variable 'Tonygistsmail' or 'DB'." : undefined
+        diagnostic: d1QueryError
+          ? `D1 query warning: ${d1QueryError}`
+          : (!env.DB ? "NOTICE: Cloudflare D1 database binding 'Tonygistsmail' is not yet connected to this Worker environment. Serving verified bundled emails. Please ensure Cloudflare Pages/Worker has D1 database 'tonygists-mail' bound under variable 'Tonygistsmail' or 'DB'." : undefined)
       }, 200, {
         "X-D1-Configured": env.DB ? "true" : "false",
         "X-R2-Configured": env.ATTACHMENTS_BUCKET ? "true" : "false",

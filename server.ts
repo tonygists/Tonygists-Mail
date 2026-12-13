@@ -6219,6 +6219,47 @@ function deduplicateAndMergeEmails(entries: Array<{ email: any; sourcePriority: 
   return Array.from(byKey.values()).map(v => v.email);
 }
 
+function overlaySqliteEmailState(email: any, sqliteStates: Map<string, any>): any {
+  if (!email) return email;
+  const eid = String(email.id || "").trim().toLowerCase();
+  const st = eid ? sqliteStates.get(eid) : undefined;
+  if (!st) return email;
+  const emailTs = Number(email.updatedAt || 0);
+  const sqlTs = Number(st.updatedAt || 0);
+  if (sqlTs < emailTs) return email;
+  return {
+    ...email,
+    read: Boolean(st.read),
+    isRead: Boolean(st.read),
+    starred: Boolean(st.starred),
+    flagged: Boolean(st.flagged),
+    folder: (st.folder || email.folder || "inbox").toString().trim().toLowerCase(),
+    ...(st.previousFolder ? { previousFolder: st.previousFolder } : {}),
+    labels: Array.isArray(st.labels) ? st.labels : (email.labels || []),
+    deleted: Boolean(st.deleted),
+    trashedAt: st.deleted ? (st.trashedAt || email.trashedAt || Date.now()) : null,
+    updatedAt: sqlTs || email.updatedAt
+  };
+}
+
+function matchesFolderSearchQuery(email: any, searchQuery: string): boolean {
+  if (!searchQuery) return true;
+  const hay = [
+    email.subject || "",
+    email.from || "",
+    email.fromName || "",
+    email.to || "",
+    email.body || "",
+    email.html || "",
+    email.htmlBody || "",
+    email.text || "",
+    email.textBody || ""
+  ]
+    .join("\n")
+    .toLowerCase();
+  return hay.includes(searchQuery);
+}
+
 // GET /api/mail/unread-count
 app.get("/api/mail/unread-count", async (req, res) => {
   try {
@@ -6236,7 +6277,8 @@ app.get("/api/mail/unread-count", async (req, res) => {
       return res.status(404).json({ success: false, error: "MAILBOX_NOT_FOUND" });
     }
 
-    const sqliteRows = getEmailsByFolder("inbox", targetMailbox, 500);
+    const sqliteStates = getSqliteEmailStatesMap();
+    const sqliteRows = getEmailsByFolder("inbox", targetMailbox, 5000);
     const candidates: Array<{ email: any; sourcePriority: number }> = [];
 
     for (const sqlEmail of sqliteRows) {
@@ -6246,7 +6288,7 @@ app.get("/api/mail/unread-count", async (req, res) => {
       if (
         !sqlEmail.deleted &&
         !sqlEmail.trashedAt &&
-        sqlEmail.folder === "inbox" &&
+        String(sqlEmail.folder || "inbox").trim().toLowerCase() === "inbox" &&
         !isEmailDeletedTombstone(sqlId, targetMailbox) &&
         !isEmailDeletedSqlite(sqlId, targetMailbox) &&
         (!sqlMsgId || (!isEmailDeletedTombstone(sqlMsgId, targetMailbox) && !isEmailDeletedSqlite(sqlMsgId, targetMailbox))) &&
@@ -6257,23 +6299,23 @@ app.get("/api/mail/unread-count", async (req, res) => {
     }
 
     const [snapMb, snapOwn] = await Promise.all([
-      getDocs(query(collection(db, "emails"), where("mailboxId", "==", targetMailbox), where("folder", "==", "inbox"))),
-      getDocs(query(collection(db, "emails"), where("ownerId", "==", targetMailbox), where("folder", "==", "inbox")))
+      getDocs(query(collection(db, "emails"), where("mailboxId", "==", targetMailbox))),
+      getDocs(query(collection(db, "emails"), where("ownerId", "==", targetMailbox)))
     ]);
     const seenJsonIds = new Set<string>();
     const addJsonDoc = (docSnap: any) => {
       if (seenJsonIds.has(docSnap.id)) return;
       seenJsonIds.add(docSnap.id);
-      const data = docSnap.data();
-      const folder = (data.folder || "inbox").toLowerCase();
+      const rawData = overlaySqliteEmailState({ id: docSnap.id, ...docSnap.data() }, sqliteStates);
+      const folder = String(rawData.folder || "inbox").trim().toLowerCase();
       const docId = docSnap.id;
-      const messageId = data.messageId || "";
-      const resendId = data.resendMessageId || "";
+      const messageId = rawData.messageId || "";
+      const resendId = rawData.resendMessageId || "";
       if (
         folder === "trash" ||
         folder !== "inbox" ||
-        data.deleted === true ||
-        data.trashedAt ||
+        rawData.deleted === true ||
+        rawData.trashedAt ||
         isEmailDeletedTombstone(docId, targetMailbox) ||
         isEmailDeletedSqlite(docId, targetMailbox) ||
         (messageId && (isEmailDeletedTombstone(messageId, targetMailbox) || isEmailDeletedSqlite(messageId, targetMailbox))) ||
@@ -6281,17 +6323,26 @@ app.get("/api/mail/unread-count", async (req, res) => {
       ) {
         return;
       }
-      const mbId = toSafeString(data.mailboxId);
-      const ownerId = toSafeString(data.ownerId);
+      const mbId = toSafeString(rawData.mailboxId);
+      const ownerId = toSafeString(rawData.ownerId);
       if (mbId ? (mbId === targetMailbox) : (ownerId === targetMailbox)) {
-        candidates.push({ email: { id: docSnap.id, ...data, read: Boolean(data.read === true || data.read === 1 || data.read === "1" || data.read === "true"), folder: "inbox" }, sourcePriority: 0 });
+        candidates.push({
+          email: {
+            ...rawData,
+            id: docSnap.id,
+            read: Boolean(rawData.read === true || rawData.read === 1 || rawData.read === "1" || rawData.read === "true"),
+            folder: "inbox"
+          },
+          sourcePriority: 0
+        });
       }
     };
     snapMb.forEach(addJsonDoc);
     snapOwn.forEach(addJsonDoc);
 
-    for (const inMem of [...inboundQueue, ...persistentEmailsStore]) {
-      const folder = (inMem.folder || "inbox").toLowerCase();
+    for (const rawMem of [...inboundQueue, ...persistentEmailsStore]) {
+      const inMem = overlaySqliteEmailState(rawMem, sqliteStates);
+      const folder = String(inMem.folder || "inbox").trim().toLowerCase();
       const memId = inMem.id || inMem.messageId || "";
       const memResendId = inMem.resendMessageId || "";
       if (
@@ -6306,13 +6357,21 @@ app.get("/api/mail/unread-count", async (req, res) => {
         const mbId = toSafeString(inMem.mailboxId);
         const ownerId = toSafeString(inMem.ownerId);
         if (mbId ? (mbId === targetMailbox) : (ownerId === targetMailbox)) {
-          candidates.push({ email: { id: memId, ...inMem, read: Boolean(inMem.read === true || inMem.read === 1 || inMem.read === "1" || inMem.read === "true"), folder: "inbox" }, sourcePriority: 1 });
+          candidates.push({
+            email: {
+              ...inMem,
+              id: memId,
+              read: Boolean(inMem.read === true || inMem.read === 1 || inMem.read === "1" || inMem.read === "true"),
+              folder: "inbox"
+            },
+            sourcePriority: 1
+          });
         }
       }
     }
 
     const merged = deduplicateAndMergeEmails(candidates);
-    const unreadCount = merged.filter(em => !em.read && !em.deleted && !em.trashedAt && (em.folder || "inbox").toLowerCase() === "inbox").length;
+    const unreadCount = merged.filter(em => !em.read && !em.deleted && !em.trashedAt && String(em.folder || "inbox").trim().toLowerCase() === "inbox").length;
     if (merged.length === 0) {
       return res.json({ success: true, unreadCount: getUnreadInboxCount(targetMailbox) });
     }
@@ -6347,11 +6406,8 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
     }
 
     const cleanUserEmail = targetMailbox;
-    console.log(`[INBOUND LOG] Fetching inbox messages for authenticated user: ${cleanUserEmail}`);
-
     const activeExists = await verifyActiveMailboxExists(cleanUserEmail);
     if (!activeExists) {
-      console.warn(`[MAILBOX ERROR] Request for non-existent or deleted mailbox: ${cleanUserEmail}`);
       return res.status(404).json({
         success: false,
         error: "MAILBOX_NOT_FOUND",
@@ -6359,16 +6415,23 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
       });
     }
 
-    // Trigger non-blocking throttled Resend Receiving check so newly arrived inbound emails are always pulled
     void maybeTriggerBackgroundInboundSync(15000);
 
     const requestedLimit = Math.min(Math.max(Number(req.query.limit) || 250, 1), 500);
+    const requestedOffset = Math.max(Number(req.query.offset) || 0, 0);
+    const fetchWindowLimit = requestedOffset + requestedLimit + 1;
     const isSummaryMode = req.query.summary === "1";
+    const rawFilter = String(req.query.filter || "all").trim().toLowerCase();
+    const filterType: "all" | "unread" | "starred" | "flagged" =
+      rawFilter === "unread" || rawFilter === "starred" || rawFilter === "flagged" ? rawFilter : "all";
+    const searchQuery = String(req.query.q || req.query.search || "").trim().toLowerCase();
+    const sortOrder: "asc" | "desc" = String(req.query.sort || "desc").trim().toLowerCase() === "asc" ? "asc" : "desc";
 
+    const sqliteStates = getSqliteEmailStatesMap();
     const emailsRef = collection(db, "emails");
     const [snapMb, snapOwn] = await Promise.all([
-      getDocs(query(emailsRef, where("mailboxId", "==", cleanUserEmail), where("folder", "==", "inbox"))),
-      getDocs(query(emailsRef, where("ownerId", "==", cleanUserEmail), where("folder", "==", "inbox")))
+      getDocs(query(emailsRef, where("mailboxId", "==", cleanUserEmail))),
+      getDocs(query(emailsRef, where("ownerId", "==", cleanUserEmail)))
     ]);
 
     let emails: Array<{ email: any; sourcePriority: number }> = [];
@@ -6376,17 +6439,16 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
     const addJsonDoc = (docSnap: any) => {
       if (seenJsonIds.has(docSnap.id)) return;
       seenJsonIds.add(docSnap.id);
-      const data = docSnap.data();
-      const folder = (data.folder || "inbox").toLowerCase();
+      const data = overlaySqliteEmailState({ id: docSnap.id, ...docSnap.data() }, sqliteStates);
+      const folder = String(data.folder || "inbox").trim().toLowerCase();
       const docId = docSnap.id;
       const messageId = data.messageId || "";
       const resendId = data.resendMessageId || "";
-      
-      // Strict exclusion of trashed, deleted, and tombstoned messages from Inbox
+
       if (
-        folder === "trash" || 
-        folder !== "inbox" || 
-        data.deleted === true || 
+        folder === "trash" ||
+        folder !== "inbox" ||
+        data.deleted === true ||
         data.trashedAt ||
         isEmailDeletedTombstone(docId, cleanUserEmail) ||
         isEmailDeletedSqlite(docId, cleanUserEmail) ||
@@ -6395,16 +6457,16 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
       ) {
         return;
       }
-      
+
       const mbId = toSafeString(data.mailboxId);
       const ownerId = toSafeString(data.ownerId);
       const isOwner = mbId ? (mbId === cleanUserEmail) : (ownerId === cleanUserEmail);
-                          
+
       if (isOwner) {
         emails.push({
           email: {
-            id: docSnap.id,
             ...data,
+            id: docSnap.id,
             read: Boolean(data.read === true || data.read === 1 || data.read === "1" || data.read === "true"),
             folder: "inbox"
           },
@@ -6416,7 +6478,11 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
     snapOwn.forEach(addJsonDoc);
 
     try {
-      const sqliteInbox = getEmailsByFolder("inbox", cleanUserEmail, requestedLimit + 1);
+      const sqliteInbox = getEmailsByFolder("inbox", cleanUserEmail, fetchWindowLimit, 0, {
+        filter: filterType,
+        search: searchQuery,
+        sort: sortOrder
+      });
       for (const sqlEmail of sqliteInbox) {
         const sqlId = sqlEmail.id;
         const sqlMsgId = sqlEmail.messageId || "";
@@ -6424,7 +6490,7 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
         if (
           !sqlEmail.deleted &&
           !sqlEmail.trashedAt &&
-          sqlEmail.folder === "inbox" &&
+          String(sqlEmail.folder || "inbox").trim().toLowerCase() === "inbox" &&
           !isEmailDeletedTombstone(sqlId, cleanUserEmail) &&
           !isEmailDeletedSqlite(sqlId, cleanUserEmail) &&
           (!sqlMsgId || (!isEmailDeletedTombstone(sqlMsgId, cleanUserEmail) && !isEmailDeletedSqlite(sqlMsgId, cleanUserEmail))) &&
@@ -6445,13 +6511,14 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
     }
 
     const allMemSources = [...inboundQueue, ...persistentEmailsStore];
-    for (const inMem of allMemSources) {
-      const folder = (inMem.folder || "inbox").toLowerCase();
+    for (const rawMem of allMemSources) {
+      const inMem = overlaySqliteEmailState(rawMem, sqliteStates);
+      const folder = String(inMem.folder || "inbox").trim().toLowerCase();
       const memId = inMem.id || inMem.messageId || "";
       const memResendId = inMem.resendMessageId || "";
       if (
-        folder === "inbox" && 
-        !inMem.deleted && 
+        folder === "inbox" &&
+        !inMem.deleted &&
         !inMem.trashedAt &&
         !isEmailDeletedTombstone(memId, cleanUserEmail) &&
         !isEmailDeletedSqlite(memId, cleanUserEmail) &&
@@ -6464,8 +6531,8 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
         if (isMemOwner) {
           emails.push({
             email: {
-              id: inMem.id || inMem.messageId || `inbound-${cleanUserEmail}-${emails.length}`,
               ...inMem,
+              id: inMem.id || inMem.messageId || `inbound-${cleanUserEmail}-${emails.length}`,
               read: Boolean(inMem.read === true || inMem.read === 1 || inMem.read === "1" || inMem.read === "true"),
               folder: "inbox"
             },
@@ -6475,14 +6542,19 @@ app.get(["/api/mail/inbox", "/api/mail/inbox/"], async (req, res) => {
       }
     }
 
-    const uniqueEmails = deduplicateAndMergeEmails(emails);
-    uniqueEmails.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-    const hasMore = uniqueEmails.length > requestedLimit;
-    const limited = uniqueEmails.slice(0, requestedLimit).map(em => isSummaryMode ? toSummaryEmail(em) : em);
+    const filteredMerged = deduplicateAndMergeEmails(emails).filter(em => {
+      if (em.deleted || em.trashedAt || String(em.folder || "inbox").trim().toLowerCase() !== "inbox") return false;
+      if (filterType === "unread" && Boolean(em.read)) return false;
+      if (filterType === "starred" && !em.starred) return false;
+      if (filterType === "flagged" && !em.flagged) return false;
+      if (!matchesFolderSearchQuery(em, searchQuery)) return false;
+      return true;
+    });
+    filteredMerged.sort((a, b) => sortOrder === "asc" ? (a.timestamp || 0) - (b.timestamp || 0) : (b.timestamp || 0) - (a.timestamp || 0));
+    const hasMore = filteredMerged.length > requestedOffset + requestedLimit;
+    const limited = filteredMerged.slice(requestedOffset, requestedOffset + requestedLimit).map(em => isSummaryMode ? toSummaryEmail(em) : em);
 
-    console.log("inbox query result count", limited.length);
-    console.log(`[INBOUND LOG] Successfully retrieved ${limited.length} inbox messages for user ${cleanUserEmail}`);
-    return res.json({ success: true, count: limited.length, hasMore, summary: isSummaryMode, emails: limited });
+    return res.json({ success: true, filter: filterType, sort: sortOrder, count: limited.length, hasMore, summary: isSummaryMode, emails: limited });
   } catch (err: any) {
     console.error("[API ERROR] Error in GET /api/mail/inbox:", err);
     return res.status(500).json({ success: false, error: err.message || "Failed to fetch inbox emails" });
@@ -6495,7 +6567,6 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
     const user = getAuthenticatedUser(req);
     const userEmail = getAuthenticatedUserEmail(req);
     if (!user || !userEmail) {
-      console.warn("[AUTH ERROR] Unauthorized request to GET /api/mail/sent");
       return res.status(401).json({
         success: false,
         error: "UNAUTHORIZED",
@@ -6505,7 +6576,6 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
 
     const targetMailbox = String(req.query.userEmail || req.query.mailboxId || req.query.mailbox || userEmail).trim().toLowerCase();
     if (!isUserAuthorizedForMailbox(user, targetMailbox)) {
-      console.warn(`[AUTH ERROR] User ${user.email} not authorized to access sent mailbox ${targetMailbox}`);
       return res.status(403).json({
         success: false,
         error: "FORBIDDEN",
@@ -6514,11 +6584,8 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
     }
 
     const cleanUserEmail = targetMailbox;
-    console.log(`[OUTBOUND LOG] Fetching sent messages for authenticated user: ${cleanUserEmail}`);
-
     const activeExists = await verifyActiveMailboxExists(cleanUserEmail);
     if (!activeExists) {
-      console.warn(`[MAILBOX ERROR] Request for non-existent or deleted mailbox: ${cleanUserEmail}`);
       return res.status(404).json({
         success: false,
         error: "MAILBOX_NOT_FOUND",
@@ -6527,44 +6594,56 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
     }
 
     const requestedLimit = Math.min(Math.max(Number(req.query.limit) || 250, 1), 500);
+    const requestedOffset = Math.max(Number(req.query.offset) || 0, 0);
+    const fetchWindowLimit = requestedOffset + requestedLimit + 1;
     const isSummaryMode = req.query.summary === "1";
+    const rawFilter = String(req.query.filter || "all").trim().toLowerCase();
+    const filterType: "all" | "unread" | "starred" | "flagged" =
+      rawFilter === "unread" || rawFilter === "starred" || rawFilter === "flagged" ? rawFilter : "all";
+    const searchQuery = String(req.query.q || req.query.search || "").trim().toLowerCase();
+    const sortOrder: "asc" | "desc" = String(req.query.sort || "desc").trim().toLowerCase() === "asc" ? "asc" : "desc";
 
+    const sqliteStates = getSqliteEmailStatesMap();
     const emailsRef = collection(db, "emails");
     const [snapMb, snapOwn] = await Promise.all([
-      getDocs(query(emailsRef, where("mailboxId", "==", cleanUserEmail), where("folder", "==", "sent"))),
-      getDocs(query(emailsRef, where("ownerId", "==", cleanUserEmail), where("folder", "==", "sent")))
+      getDocs(query(emailsRef, where("mailboxId", "==", cleanUserEmail))),
+      getDocs(query(emailsRef, where("ownerId", "==", cleanUserEmail)))
     ]);
 
-    let emails: any[] = [];
+    let emails: Array<{ email: any; sourcePriority: number }> = [];
     const seenJsonIds = new Set<string>();
     const addJsonDoc = (docSnap: any) => {
       if (seenJsonIds.has(docSnap.id)) return;
       seenJsonIds.add(docSnap.id);
-      const data = docSnap.data();
-      const folder = (data.folder || "").toLowerCase();
+      const data = overlaySqliteEmailState({ id: docSnap.id, ...docSnap.data() }, sqliteStates);
+      const folder = String(data.folder || "").trim().toLowerCase();
       const docId = docSnap.id;
       const messageId = data.messageId || "";
-      
+
       if (
-        folder !== "sent" || 
-        data.deleted === true || 
+        folder !== "sent" ||
+        data.deleted === true ||
         data.trashedAt ||
         isEmailDeletedTombstone(docId, cleanUserEmail) ||
-        (messageId && isEmailDeletedTombstone(messageId, cleanUserEmail))
+        isEmailDeletedSqlite(docId, cleanUserEmail) ||
+        (messageId && (isEmailDeletedTombstone(messageId, cleanUserEmail) || isEmailDeletedSqlite(messageId, cleanUserEmail)))
       ) {
         return;
       }
-      
+
       const mbId = toSafeString(data.mailboxId);
       const ownerId = toSafeString(data.ownerId);
       const isSender = mbId ? (mbId === cleanUserEmail) : (ownerId === cleanUserEmail);
-                        
+
       if (isSender) {
         emails.push({
-          id: docSnap.id,
-          ...data,
-          read: true,
-          folder: "sent"
+          email: {
+            ...data,
+            id: docSnap.id,
+            read: Boolean(data.read === true || data.read === 1 || data.read === "1" || data.read === "true" || data.read === undefined),
+            folder: "sent"
+          },
+          sourcePriority: 0
         });
       }
     };
@@ -6572,22 +6651,29 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
     snapOwn.forEach(addJsonDoc);
 
     try {
-      const sqliteSent = getEmailsByFolder("sent", cleanUserEmail, requestedLimit + 1);
+      const sqliteSent = getEmailsByFolder("sent", cleanUserEmail, fetchWindowLimit, 0, {
+        filter: filterType,
+        search: searchQuery,
+        sort: sortOrder
+      });
       for (const sqlEmail of sqliteSent) {
         const sqlId = sqlEmail.id;
         const sqlMsgId = sqlEmail.messageId || "";
         if (
           !sqlEmail.deleted &&
           !sqlEmail.trashedAt &&
-          sqlEmail.folder === "sent" &&
+          String(sqlEmail.folder || "").trim().toLowerCase() === "sent" &&
           !isEmailDeletedTombstone(sqlId, cleanUserEmail) &&
           !isEmailDeletedSqlite(sqlId, cleanUserEmail) &&
           (!sqlMsgId || (!isEmailDeletedTombstone(sqlMsgId, cleanUserEmail) && !isEmailDeletedSqlite(sqlMsgId, cleanUserEmail)))
         ) {
           emails.push({
-            ...sqlEmail,
-            read: true,
-            folder: "sent"
+            email: {
+              ...sqlEmail,
+              read: Boolean(sqlEmail.read),
+              folder: "sent"
+            },
+            sourcePriority: 2
           });
         }
       }
@@ -6596,46 +6682,49 @@ app.get(["/api/mail/sent", "/api/mail/sent/"], async (req, res) => {
     }
 
     const allMemSources = [...inboundQueue, ...persistentEmailsStore];
-    for (const inMem of allMemSources) {
-      const folder = (inMem.folder || "").toLowerCase();
+    for (const rawMem of allMemSources) {
+      const inMem = overlaySqliteEmailState(rawMem, sqliteStates);
+      const folder = String(inMem.folder || "").trim().toLowerCase();
       const memId = inMem.id || inMem.messageId || "";
       if (
-        folder === "sent" && 
-        !inMem.deleted && 
+        folder === "sent" &&
+        !inMem.deleted &&
         !inMem.trashedAt &&
         !isEmailDeletedTombstone(memId, cleanUserEmail) &&
-        (!inMem.messageId || !isEmailDeletedTombstone(inMem.messageId, cleanUserEmail))
+        !isEmailDeletedSqlite(memId, cleanUserEmail) &&
+        (!inMem.messageId || (!isEmailDeletedTombstone(inMem.messageId, cleanUserEmail) && !isEmailDeletedSqlite(inMem.messageId, cleanUserEmail)))
       ) {
         const mbId = toSafeString(inMem.mailboxId);
         const ownerId = toSafeString(inMem.ownerId);
         const isMemSender = mbId ? (mbId === cleanUserEmail) : (ownerId === cleanUserEmail);
         if (isMemSender) {
           emails.push({
-            id: inMem.id || inMem.messageId || `sent-${cleanUserEmail}-${emails.length}`,
-            ...inMem,
-            read: true,
-            folder: "sent"
+            email: {
+              ...inMem,
+              id: inMem.id || inMem.messageId || `sent-${cleanUserEmail}-${emails.length}`,
+              read: Boolean(inMem.read === true || inMem.read === 1 || inMem.read === "1" || inMem.read === "true" || inMem.read === undefined),
+              folder: "sent"
+            },
+            sourcePriority: 1
           });
         }
       }
     }
 
-    const seen = new Set<string>();
-    const uniqueEmails: any[] = [];
-    for (const email of emails) {
-      const uniqueKey = email.id || email.resendMessageId || email.messageId || `${email.timestamp}-${email.subject}`;
-      if (!seen.has(uniqueKey)) {
-        seen.add(uniqueKey);
-        uniqueEmails.push(email);
-      }
-    }
+    const uniqueEmails = deduplicateAndMergeEmails(emails).filter(em => {
+      if (em.deleted || em.trashedAt || String(em.folder || "").trim().toLowerCase() !== "sent") return false;
+      if (filterType === "unread" && Boolean(em.read)) return false;
+      if (filterType === "starred" && !em.starred) return false;
+      if (filterType === "flagged" && !em.flagged) return false;
+      if (!matchesFolderSearchQuery(em, searchQuery)) return false;
+      return true;
+    });
 
-    uniqueEmails.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-    const hasMore = uniqueEmails.length > requestedLimit;
-    const limited = uniqueEmails.slice(0, requestedLimit).map(em => isSummaryMode ? toSummaryEmail(em) : em);
+    uniqueEmails.sort((a, b) => sortOrder === "asc" ? (a.timestamp || 0) - (b.timestamp || 0) : (b.timestamp || 0) - (a.timestamp || 0));
+    const hasMore = uniqueEmails.length > requestedOffset + requestedLimit;
+    const limited = uniqueEmails.slice(requestedOffset, requestedOffset + requestedLimit).map(em => isSummaryMode ? toSummaryEmail(em) : em);
 
-    console.log(`[OUTBOUND LOG] Successfully retrieved ${limited.length} sent messages for user ${cleanUserEmail}`);
-    return res.json({ success: true, count: limited.length, hasMore, summary: isSummaryMode, emails: limited });
+    return res.json({ success: true, filter: filterType, sort: sortOrder, count: limited.length, hasMore, summary: isSummaryMode, emails: limited });
   } catch (err: any) {
     console.error("[API ERROR] Error in GET /api/mail/sent:", err);
     return res.status(500).json({ success: false, error: err.message || "Failed to fetch sent emails" });
@@ -6678,12 +6767,20 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
     }
 
     const requestedLimit = Math.min(Math.max(Number(req.query.limit) || 250, 1), 500);
+    const requestedOffset = Math.max(Number(req.query.offset) || 0, 0);
+    const fetchWindowLimit = requestedOffset + requestedLimit + 1;
     const isSummaryMode = req.query.summary === "1";
+    const rawFilter = String(req.query.filter || "all").trim().toLowerCase();
+    const filterType: "all" | "unread" | "starred" | "flagged" =
+      rawFilter === "unread" || rawFilter === "starred" || rawFilter === "flagged" ? rawFilter : "all";
+    const searchQuery = String(req.query.q || req.query.search || "").trim().toLowerCase();
+    const sortOrder: "asc" | "desc" = String(req.query.sort || "desc").trim().toLowerCase() === "asc" ? "asc" : "desc";
 
     if (targetFolder === "inbox") {
       void maybeTriggerBackgroundInboundSync(15000);
     }
 
+    const sqliteStates = getSqliteEmailStatesMap();
     const emailsRef = collection(db, "emails");
     const [snapMb, snapOwn] = await Promise.all([
       getDocs(query(emailsRef, where("mailboxId", "==", cleanUserEmail))),
@@ -6692,16 +6789,26 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
     let emails: Array<{ email: any; sourcePriority: number }> = [];
     const seenJsonIds = new Set<string>();
 
+    const matchesTargetFolder = (rec: any): boolean => {
+      const f = String(rec.folder || "inbox").trim().toLowerCase();
+      const isTrashed = f === "trash" || rec.deleted === true || Boolean(rec.trashedAt);
+      if (targetFolder === "trash") return isTrashed;
+      if (isTrashed) return false;
+      if (targetFolder === "starred") return Boolean(rec.starred);
+      if (targetFolder === "flagged") return Boolean(rec.flagged);
+      if (targetFolder === "all") return true;
+      return f === targetFolder;
+    };
+
     const addJsonDoc = (docSnap: any) => {
       if (seenJsonIds.has(docSnap.id)) return;
       seenJsonIds.add(docSnap.id);
-      const data = docSnap.data();
-      const f = (data.folder || "inbox").trim().toLowerCase();
+      const data = overlaySqliteEmailState({ id: docSnap.id, ...docSnap.data() }, sqliteStates);
+      const f = String(data.folder || "inbox").trim().toLowerCase();
       const docId = docSnap.id;
       const messageId = data.messageId || "";
       const resendId = data.resendMessageId || "";
-      
-      // Permanently deleted emails in deleted_emails tombstone are never shown in any folder
+
       if (
         isEmailDeletedTombstone(docId, cleanUserEmail) ||
         isEmailDeletedSqlite(docId, cleanUserEmail) ||
@@ -6711,17 +6818,7 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
         return;
       }
 
-      if (targetFolder === "starred") {
-        if (!data.starred || f === "trash" || data.deleted === true || data.trashedAt) return;
-      } else if (targetFolder === "flagged") {
-        if (!data.flagged || f === "trash" || data.deleted === true || data.trashedAt) return;
-      } else if (targetFolder === "trash") {
-        // Trash folder shows all items marked as trash or deleted
-        if (f !== "trash" && data.deleted !== true && !data.trashedAt) return;
-      } else {
-        // Non-trash folders: strictly exclude items marked as trash or deleted
-        if (f !== targetFolder || f === "trash" || data.deleted === true || data.trashedAt) return;
-      }
+      if (!matchesTargetFolder(data)) return;
 
       const mbId = toSafeString(data.mailboxId);
       const ownerId = toSafeString(data.ownerId);
@@ -6730,8 +6827,8 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
       if (isMatch) {
         emails.push({
           email: {
-            id: docSnap.id,
             ...data,
+            id: docSnap.id,
             read: Boolean(data.read === true || data.read === 1 || data.read === "1" || data.read === "true"),
             folder: f
           },
@@ -6743,7 +6840,11 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
     snapOwn.forEach(addJsonDoc);
 
     try {
-      const sqliteFolderEmails = getEmailsByFolder(targetFolder, cleanUserEmail, requestedLimit + 1);
+      const sqliteFolderEmails = getEmailsByFolder(targetFolder, cleanUserEmail, fetchWindowLimit, 0, {
+        filter: filterType,
+        search: searchQuery,
+        sort: sortOrder
+      });
       for (const sqlEmail of sqliteFolderEmails) {
         const sqlId = sqlEmail.id;
         const sqlMsgId = sqlEmail.messageId || "";
@@ -6761,7 +6862,7 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
           email: {
             ...sqlEmail,
             read: Boolean(sqlEmail.read),
-            folder: sqlEmail.folder || targetFolder
+            folder: sqlEmail.folder || (targetFolder === "all" ? "inbox" : targetFolder)
           },
           sourcePriority: 2
         });
@@ -6771,8 +6872,9 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
     }
 
     const allMemSources = [...inboundQueue, ...persistentEmailsStore];
-    for (const inMem of allMemSources) {
-      const f = (inMem.folder || "inbox").trim().toLowerCase();
+    for (const rawMem of allMemSources) {
+      const inMem = overlaySqliteEmailState(rawMem, sqliteStates);
+      const f = String(inMem.folder || "inbox").trim().toLowerCase();
       const memId = inMem.id || inMem.messageId || "";
       const memResendId = inMem.resendMessageId || "";
 
@@ -6785,42 +6887,37 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
         continue;
       }
 
-      let folderMatches = false;
-      if (targetFolder === "starred") {
-        folderMatches = !!inMem.starred && f !== "trash" && !inMem.deleted && !inMem.trashedAt;
-      } else if (targetFolder === "flagged") {
-        folderMatches = !!inMem.flagged && f !== "trash" && !inMem.deleted && !inMem.trashedAt;
-      } else if (targetFolder === "trash") {
-        folderMatches = f === "trash" || inMem.deleted === true || !!inMem.trashedAt;
-      } else {
-        folderMatches = f === targetFolder && f !== "trash" && !inMem.deleted && !inMem.trashedAt;
-      }
+      if (!matchesTargetFolder(inMem)) continue;
 
-      if (folderMatches) {
-        const mbId = toSafeString(inMem.mailboxId);
-        const ownerId = toSafeString(inMem.ownerId);
-        const isMemMatch = mbId ? (mbId === cleanUserEmail) : (ownerId === cleanUserEmail);
-        
-        if (isMemMatch) {
-          emails.push({
-            email: {
-              id: inMem.id || inMem.messageId || `mem-${cleanUserEmail}-${emails.length}`,
-              ...inMem,
-              read: Boolean(inMem.read === true || inMem.read === 1 || inMem.read === "1" || inMem.read === "true"),
-              folder: f
-            },
-            sourcePriority: 1
-          });
-        }
+      const mbId = toSafeString(inMem.mailboxId);
+      const ownerId = toSafeString(inMem.ownerId);
+      const isMemMatch = mbId ? (mbId === cleanUserEmail) : (ownerId === cleanUserEmail);
+
+      if (isMemMatch) {
+        emails.push({
+          email: {
+            ...inMem,
+            id: inMem.id || inMem.messageId || `mem-${cleanUserEmail}-${emails.length}`,
+            read: Boolean(inMem.read === true || inMem.read === 1 || inMem.read === "1" || inMem.read === "true"),
+            folder: f
+          },
+          sourcePriority: 1
+        });
       }
     }
 
-    const uniqueEmails = deduplicateAndMergeEmails(emails);
-    uniqueEmails.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-    const hasMore = uniqueEmails.length > requestedLimit;
-    const limited = uniqueEmails.slice(0, requestedLimit).map(em => isSummaryMode ? toSummaryEmail(em) : em);
-    console.log("folder query result count", limited.length);
-    return res.json({ success: true, count: limited.length, hasMore, summary: isSummaryMode, emails: limited });
+    const uniqueEmails = deduplicateAndMergeEmails(emails).filter(em => {
+      if (!matchesTargetFolder(em)) return false;
+      if (filterType === "unread" && Boolean(em.read)) return false;
+      if (filterType === "starred" && !em.starred) return false;
+      if (filterType === "flagged" && !em.flagged) return false;
+      if (!matchesFolderSearchQuery(em, searchQuery)) return false;
+      return true;
+    });
+    uniqueEmails.sort((a, b) => sortOrder === "asc" ? (a.timestamp || 0) - (b.timestamp || 0) : (b.timestamp || 0) - (a.timestamp || 0));
+    const hasMore = uniqueEmails.length > requestedOffset + requestedLimit;
+    const limited = uniqueEmails.slice(requestedOffset, requestedOffset + requestedLimit).map(em => isSummaryMode ? toSummaryEmail(em) : em);
+    return res.json({ success: true, folder: targetFolder, filter: filterType, sort: sortOrder, count: limited.length, hasMore, summary: isSummaryMode, emails: limited });
   } catch (err: any) {
     console.error("[API ERROR] Error in GET /api/mail/folder:", err);
     return res.status(500).json({ success: false, error: err.message || "Failed to fetch folder emails" });
@@ -6949,7 +7046,16 @@ app.all(["/api/mail/star", "/api/mail/star/"], async (req, res) => {
     if (!user || !userEmail) {
       return res.status(401).json({ success: false, error: "UNAUTHORIZED", message: "Authentication required" });
     }
-    const { id, ids, emailId, emailIds, starred } = (req.body || {});
+    const { id, ids, emailId, emailIds, starred, mailboxId: bodyMailboxId, userEmail: bodyUserEmail } = (req.body || {});
+    const requestedMailbox = String(bodyMailboxId || bodyUserEmail || req.query.mailboxId || req.query.userEmail || "").trim().toLowerCase();
+    if (requestedMailbox && !isUserAuthorizedForMailbox(user, requestedMailbox)) {
+      return res.status(403).json({
+        success: false,
+        error: "FORBIDDEN",
+        message: "Forbidden: You do not have permission to access this mailbox"
+      });
+    }
+
     const targetIds: string[] = [];
     if (Array.isArray(ids)) targetIds.push(...ids.map(String).filter(Boolean));
     if (Array.isArray(emailIds)) targetIds.push(...emailIds.map(String).filter(Boolean));
@@ -6967,29 +7073,51 @@ app.all(["/api/mail/star", "/api/mail/star/"], async (req, res) => {
     const failedIds: Array<{ id: string; reason: string; status: number }> = [];
 
     for (const tid of targetIds) {
-      const { docId, record, mailboxId } = findEmailRecordAcrossStores(tid);
+      const { docId, record, mailboxId } = findEmailRecordAcrossStores(tid, requestedMailbox || undefined);
       if (!record) {
+        if (requestedMailbox) {
+          const otherMatch = findEmailRecordAcrossStores(tid);
+          if (otherMatch.record) {
+            failedIds.push({ id: tid, reason: "Forbidden: Email belongs to another mailbox", status: 403 });
+            continue;
+          }
+        }
         failedIds.push({ id: tid, reason: "Email not found", status: 404 });
         continue;
       }
-      if (!mailboxId || !isUserAuthorizedForMailbox(user, mailboxId)) {
+      if (!mailboxId || !isUserAuthorizedForMailbox(user, mailboxId) || (requestedMailbox && mailboxId !== requestedMailbox)) {
         failedIds.push({ id: tid, reason: "Forbidden: You do not have permission to modify this email", status: 403 });
         continue;
       }
 
-      executeUpdateDoc("emails", docId, { starred: starredBool, updatedAt: now });
-      updateEmail(docId, { starred: starVal, updatedAt: now });
-      if (docId !== tid) updateEmail(tid, { starred: starVal, updatedAt: now });
+      const sqlExisting = getEmailById(docId, mailboxId);
+      const writeTs = Math.max(now, Number(record.updatedAt || 0) + 1, Number(sqlExisting?.updatedAt || 0) + 1);
+
+      const jsonUpdated = executeUpdateDoc("emails", docId, { starred: starredBool, updatedAt: writeTs }, mailboxId);
+      if (!jsonUpdated) {
+        executeSetDoc("emails", docId, { ...record, id: docId, starred: starredBool, updatedAt: writeTs }, { merge: true });
+      }
+      updateEmail(docId, { starred: starVal, updatedAt: writeTs }, mailboxId);
+      if (docId !== tid) updateEmail(tid, { starred: starVal, updatedAt: writeTs }, mailboxId);
+      if (!getEmailById(docId, mailboxId)) {
+        try {
+          saveEmail({ ...record, id: docId, starred: starredBool, updatedAt: writeTs });
+        } catch (e) {}
+      }
 
       const tidLower = tid.toLowerCase();
       const docLower = docId.toLowerCase();
       const updateMem = (item: any) => {
+        if (!item) return;
+        const itemMb = String(item.mailboxId || item.ownerId || "").trim().toLowerCase();
+        if (itemMb && itemMb !== mailboxId) return;
         if (
           (item.id && (String(item.id).toLowerCase() === tidLower || String(item.id).toLowerCase() === docLower)) ||
           (item.messageId && String(item.messageId).toLowerCase() === tidLower) ||
           (item.resendMessageId && String(item.resendMessageId).toLowerCase() === tidLower)
         ) {
           item.starred = starredBool;
+          item.updatedAt = writeTs;
         }
       };
       inboundQueue.forEach(updateMem);
@@ -7031,7 +7159,16 @@ app.all(["/api/mail/flag", "/api/mail/flag/"], async (req, res) => {
     if (!user || !userEmail) {
       return res.status(401).json({ success: false, error: "UNAUTHORIZED", message: "Authentication required" });
     }
-    const { id, ids, emailId, emailIds, flagged } = (req.body || {});
+    const { id, ids, emailId, emailIds, flagged, mailboxId: bodyMailboxId, userEmail: bodyUserEmail } = (req.body || {});
+    const requestedMailbox = String(bodyMailboxId || bodyUserEmail || req.query.mailboxId || req.query.userEmail || "").trim().toLowerCase();
+    if (requestedMailbox && !isUserAuthorizedForMailbox(user, requestedMailbox)) {
+      return res.status(403).json({
+        success: false,
+        error: "FORBIDDEN",
+        message: "Forbidden: You do not have permission to access this mailbox"
+      });
+    }
+
     const targetIds: string[] = [];
     if (Array.isArray(ids)) targetIds.push(...ids.map(String).filter(Boolean));
     if (Array.isArray(emailIds)) targetIds.push(...emailIds.map(String).filter(Boolean));
@@ -7049,29 +7186,51 @@ app.all(["/api/mail/flag", "/api/mail/flag/"], async (req, res) => {
     const failedIds: Array<{ id: string; reason: string; status: number }> = [];
 
     for (const tid of targetIds) {
-      const { docId, record, mailboxId } = findEmailRecordAcrossStores(tid);
+      const { docId, record, mailboxId } = findEmailRecordAcrossStores(tid, requestedMailbox || undefined);
       if (!record) {
+        if (requestedMailbox) {
+          const otherMatch = findEmailRecordAcrossStores(tid);
+          if (otherMatch.record) {
+            failedIds.push({ id: tid, reason: "Forbidden: Email belongs to another mailbox", status: 403 });
+            continue;
+          }
+        }
         failedIds.push({ id: tid, reason: "Email not found", status: 404 });
         continue;
       }
-      if (!mailboxId || !isUserAuthorizedForMailbox(user, mailboxId)) {
+      if (!mailboxId || !isUserAuthorizedForMailbox(user, mailboxId) || (requestedMailbox && mailboxId !== requestedMailbox)) {
         failedIds.push({ id: tid, reason: "Forbidden: You do not have permission to modify this email", status: 403 });
         continue;
       }
 
-      executeUpdateDoc("emails", docId, { flagged: flaggedBool, updatedAt: now });
-      updateEmail(docId, { flagged: flagVal, updatedAt: now });
-      if (docId !== tid) updateEmail(tid, { flagged: flagVal, updatedAt: now });
+      const sqlExisting = getEmailById(docId, mailboxId);
+      const writeTs = Math.max(now, Number(record.updatedAt || 0) + 1, Number(sqlExisting?.updatedAt || 0) + 1);
+
+      const jsonUpdated = executeUpdateDoc("emails", docId, { flagged: flaggedBool, updatedAt: writeTs }, mailboxId);
+      if (!jsonUpdated) {
+        executeSetDoc("emails", docId, { ...record, id: docId, flagged: flaggedBool, updatedAt: writeTs }, { merge: true });
+      }
+      updateEmail(docId, { flagged: flagVal, updatedAt: writeTs }, mailboxId);
+      if (docId !== tid) updateEmail(tid, { flagged: flagVal, updatedAt: writeTs }, mailboxId);
+      if (!getEmailById(docId, mailboxId)) {
+        try {
+          saveEmail({ ...record, id: docId, flagged: flaggedBool, updatedAt: writeTs });
+        } catch (e) {}
+      }
 
       const tidLower = tid.toLowerCase();
       const docLower = docId.toLowerCase();
       const updateMem = (item: any) => {
+        if (!item) return;
+        const itemMb = String(item.mailboxId || item.ownerId || "").trim().toLowerCase();
+        if (itemMb && itemMb !== mailboxId) return;
         if (
           (item.id && (String(item.id).toLowerCase() === tidLower || String(item.id).toLowerCase() === docLower)) ||
           (item.messageId && String(item.messageId).toLowerCase() === tidLower) ||
           (item.resendMessageId && String(item.resendMessageId).toLowerCase() === tidLower)
         ) {
           item.flagged = flaggedBool;
+          item.updatedAt = writeTs;
         }
       };
       inboundQueue.forEach(updateMem);

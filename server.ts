@@ -484,6 +484,184 @@ function ensureSqliteSyncedToLocalDb(colName: string) {
   } catch (e) {}
 }
 
+// Non-blocking Bidirectional Edge Sync (AI Studio <-> Public Edge Display)
+const REMOTE_EDGE_SYNC_URL = (() => {
+  const raw = (process.env.REMOTE_EDGE_SYNC_URL ?? "https://tonygistsmail.name.ng").trim().replace(/\/+$/, "");
+  const appUrl = (process.env.APP_URL || "").trim().toLowerCase();
+  if (!raw || raw.toLowerCase() === "false" || raw.toLowerCase() === "off") return "";
+  if (appUrl && appUrl.includes("tonygistsmail.name.ng")) return "";
+  return raw;
+})();
+
+const EDGE_SYNC_COLLECTIONS = new Set(["emails", "deleted_emails", "mailboxes", "domains", "folders", "labels", "aliases"]);
+const edgePullTimestamps = new Map<string, number>();
+
+async function postEdgeLocalDb(payload: any): Promise<void> {
+  if (!REMOTE_EDGE_SYNC_URL || !payload || !EDGE_SYNC_COLLECTIONS.has(String(payload.colName || ""))) return;
+  try {
+    await fetch(`${REMOTE_EDGE_SYNC_URL}/api/local-db`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-user-email": "tonygiststv@gmail.com"
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(5000)
+    });
+  } catch (_err) {
+    // Non-blocking best-effort mirror
+  }
+}
+
+function mirrorEmailUpsertToEdge(emailObj: any): void {
+  if (!REMOTE_EDGE_SYNC_URL || !emailObj || !emailObj.id) return;
+  const mbId = String(emailObj.mailboxId || emailObj.ownerId || "").trim().toLowerCase();
+  if (!mbId) return;
+  const normalized = {
+    ...emailObj,
+    mailboxId: mbId,
+    ownerId: String(emailObj.ownerId || mbId).trim().toLowerCase(),
+    updatedAt: Number(emailObj.updatedAt || Date.now())
+  };
+  void postEdgeLocalDb({
+    action: "setDoc",
+    colName: "emails",
+    id: String(emailObj.id),
+    data: normalized,
+    options: { merge: true }
+  });
+}
+
+function mirrorEmailDeleteToEdge(docId: string, tombstone?: any): void {
+  if (!REMOTE_EDGE_SYNC_URL || !docId) return;
+  void postEdgeLocalDb({ action: "deleteDoc", colName: "emails", id: String(docId) });
+  if (tombstone) {
+    void postEdgeLocalDb({
+      action: "setDoc",
+      colName: "deleted_emails",
+      id: String(docId),
+      data: tombstone,
+      options: { merge: true }
+    });
+  }
+}
+
+function mirrorEmailRestoreToEdge(docId: string, restoredRecord: any, extraIds: string[] = []): void {
+  if (!REMOTE_EDGE_SYNC_URL || !docId) return;
+  const idsToClear = Array.from(new Set([docId, ...extraIds].map(v => String(v || "").trim()).filter(Boolean)));
+  for (const tid of idsToClear) {
+    void postEdgeLocalDb({ action: "deleteDoc", colName: "deleted_emails", id: tid });
+  }
+  if (restoredRecord) {
+    mirrorEmailUpsertToEdge(restoredRecord);
+  }
+}
+
+async function syncMailboxFromEdge(mailboxId: string, folders: string[] = ["inbox", "sent"], minIntervalMs: number = 20000): Promise<number> {
+  if (!REMOTE_EDGE_SYNC_URL) return 0;
+  const cleanMb = String(mailboxId || "").trim().toLowerCase();
+  if (!cleanMb) return 0;
+  const cacheKey = `${cleanMb}::${folders.join(",")}`;
+  const now = Date.now();
+  const lastAt = edgePullTimestamps.get(cacheKey) || 0;
+  if (minIntervalMs > 0 && now - lastAt < minIntervalMs) return 0;
+  edgePullTimestamps.set(cacheKey, now);
+
+  let updatedCount = 0;
+  try {
+    const results = await Promise.all(
+      folders.map(async (f) => {
+        try {
+          const res = await fetch(
+            `${REMOTE_EDGE_SYNC_URL}/api/mail/folder/${encodeURIComponent(f)}?userEmail=${encodeURIComponent(cleanMb)}&limit=50`,
+            {
+              headers: { "x-user-email": "tonygiststv@gmail.com" },
+              signal: AbortSignal.timeout(4500)
+            }
+          );
+          if (!res.ok) return [];
+          const data: any = await res.json().catch(() => null);
+          return Array.isArray(data?.emails) ? data.emails : [];
+        } catch (_e) {
+          return [];
+        }
+      })
+    );
+
+    for (const remoteItem of results.flat()) {
+      if (!remoteItem || !remoteItem.id) continue;
+      const eid = String(remoteItem.id).trim();
+      const mid = String(remoteItem.messageId || "").trim();
+      const rid = String(remoteItem.resendMessageId || "").trim();
+      if (
+        isEmailDeletedTombstone(eid, cleanMb) ||
+        isEmailDeletedSqlite(eid, cleanMb) ||
+        (mid && (isEmailDeletedTombstone(mid, cleanMb) || isEmailDeletedSqlite(mid, cleanMb))) ||
+        (rid && (isEmailDeletedTombstone(rid, cleanMb) || isEmailDeletedSqlite(rid, cleanMb)))
+      ) {
+        continue;
+      }
+
+      const existingJson = executeGetDoc("emails", eid)?.data() || null;
+      const existingSql = getEmailById(eid, cleanMb) || (mid ? getEmailById(mid, cleanMb) : null);
+      const existing = existingJson || existingSql;
+
+      const remoteUpdatedAt = Number(remoteItem.updatedAt || 0);
+      const localUpdatedAt = Math.max(Number(existingJson?.updatedAt || 0), Number(existingSql?.updatedAt || 0));
+
+      if (!existing) {
+        const docToPersist = {
+          ...remoteItem,
+          id: eid,
+          mailboxId: String(remoteItem.mailboxId || cleanMb).trim().toLowerCase(),
+          ownerId: String(remoteItem.ownerId || cleanMb).trim().toLowerCase(),
+          folder: String(remoteItem.folder || "inbox").trim().toLowerCase(),
+          read: Boolean(remoteItem.read === true || remoteItem.read === 1 || remoteItem.isRead === true),
+          isRead: Boolean(remoteItem.read === true || remoteItem.read === 1 || remoteItem.isRead === true)
+        };
+        executeSetDoc("emails", eid, docToPersist, { merge: true });
+        try { saveEmail(docToPersist); } catch (_e) {}
+        persistentEmailsStore.push(docToPersist);
+        updatedCount++;
+      } else if (remoteUpdatedAt > localUpdatedAt) {
+        const readBool = Boolean(remoteItem.read === true || remoteItem.read === 1 || remoteItem.isRead === true);
+        const patch = {
+          read: readBool,
+          isRead: readBool,
+          starred: Boolean(remoteItem.starred),
+          flagged: Boolean(remoteItem.flagged),
+          folder: String(remoteItem.folder || existing.folder || "inbox").trim().toLowerCase(),
+          deleted: Boolean(remoteItem.deleted),
+          trashedAt: remoteItem.trashedAt ?? null,
+          labels: Array.isArray(remoteItem.labels) ? remoteItem.labels : (existing.labels || []),
+          updatedAt: remoteUpdatedAt
+        };
+        executeUpdateDoc("emails", existing.id || eid, patch, cleanMb);
+        try {
+          updateEmail(existing.id || eid, {
+            ...patch,
+            read: patch.read ? 1 : 0,
+            starred: patch.starred ? 1 : 0,
+            flagged: patch.flagged ? 1 : 0
+          }, cleanMb);
+        } catch (_e) {}
+        const targetIdLower = String(existing.id || eid).toLowerCase();
+        const applyMemPatch = (item: any) => {
+          if (item && item.id && String(item.id).toLowerCase() === targetIdLower) {
+            Object.assign(item, patch);
+          }
+        };
+        inboundQueue.forEach(applyMemPatch);
+        persistentEmailsStore.forEach(applyMemPatch);
+        updatedCount++;
+      }
+    }
+  } catch (_err) {
+    // Non-blocking background sync
+  }
+  return updatedCount;
+}
+
 // Client-to-Server Local DB RPC Endpoint
 app.post("/api/local-db", async (req, res) => {
   try {
@@ -528,15 +706,19 @@ app.post("/api/local-db", async (req, res) => {
         try {
           const mergedEmail = executeGetDoc("emails", id)?.data() || { id, ...data };
           saveEmail(mergedEmail);
+          mirrorEmailUpsertToEdge(mergedEmail);
         } catch (e) {}
       } else if (colName === "mailboxes") {
         try { saveMailbox({ id, ...data }); } catch (e) {}
+        void postEdgeLocalDb(req.body);
       } else if (colName === "users" && data?.email) {
         try {
           const cleanEm = String(data.email || id).trim().toLowerCase();
           if (findUserByEmail(cleanEm)) updateUser(cleanEm, data);
           else createUser({ id: cleanEm, email: cleanEm, ...data });
         } catch (e) {}
+      } else if (EDGE_SYNC_COLLECTIONS.has(colName)) {
+        void postEdgeLocalDb(req.body);
       }
       return res.json({ success: true, id: r.id });
     }
@@ -544,7 +726,13 @@ app.post("/api/local-db", async (req, res) => {
     if (action === "addDoc") {
       const r = executeAddDoc(colName, data);
       if (colName === "emails") {
-        try { saveEmail({ id: r.id, ...data }); } catch (e) {}
+        try {
+          const addedEmail = { id: r.id, ...data };
+          saveEmail(addedEmail);
+          mirrorEmailUpsertToEdge(addedEmail);
+        } catch (e) {}
+      } else if (EDGE_SYNC_COLLECTIONS.has(colName)) {
+        void postEdgeLocalDb({ action: "setDoc", colName, id: r.id, data: { ...data, id: r.id }, options: { merge: true } });
       }
       return res.json({ success: true, id: r.id });
     }
@@ -597,24 +785,32 @@ app.post("/api/local-db", async (req, res) => {
           inboundQueue.forEach(updateMem);
           persistentEmailsStore.forEach(updateMem);
         } catch (e) {}
+        try {
+          const updatedEmail = executeGetDoc("emails", id)?.data() || getEmailById(id, scopeMb || undefined);
+          if (updatedEmail) mirrorEmailUpsertToEdge(updatedEmail);
+        } catch (e) {}
       } else if (colName === "mailboxes") {
         try {
           const updated = executeGetDoc("mailboxes", id)?.data();
           if (updated) saveMailbox(updated);
         } catch (e) {}
+        void postEdgeLocalDb(req.body);
       } else if (colName === "users") {
         try {
           updateUser(id, data);
         } catch (e) {}
+      } else if (EDGE_SYNC_COLLECTIONS.has(colName)) {
+        void postEdgeLocalDb(req.body);
       }
       return res.json({ success });
     }
     
     if (action === "deleteDoc") {
+      let deletedTombstone: any = null;
       if (colName === "emails") {
         try {
           const existing = executeGetDoc("emails", id)?.data() || getEmailById(id) || {};
-          const tInfo = {
+          deletedTombstone = {
             id: String(id),
             messageId: existing.messageId || existing.message_id || "",
             resendMessageId: existing.resendMessageId || existing.resend_message_id || "",
@@ -622,8 +818,8 @@ app.post("/api/local-db", async (req, res) => {
             mailboxId: existing.mailboxId || existing.ownerId || "",
             subject: existing.subject || ""
           };
-          markEmailAsDeleted(tInfo);
-          markEmailDeletedSqlite(tInfo);
+          markEmailAsDeleted(deletedTombstone);
+          markEmailDeletedSqlite(deletedTombstone);
           deleteEmail(String(id));
           const lowerId = String(id).toLowerCase();
           const isTarget = (item: any) => {
@@ -644,6 +840,11 @@ app.post("/api/local-db", async (req, res) => {
         try { deleteUser(String(id)); } catch (e) {}
       }
       const success = executeDeleteDoc(colName, id);
+      if (colName === "emails") {
+        mirrorEmailDeleteToEdge(String(id), deletedTombstone);
+      } else if (EDGE_SYNC_COLLECTIONS.has(colName)) {
+        void postEdgeLocalDb(req.body);
+      }
       return res.json({ success });
     }
     
@@ -5859,6 +6060,7 @@ async function handleSendMail(req: express.Request, res: express.Response) {
         } catch (dbErr: any) {
           console.error(`[DB ERROR] Failed to persist Inbox ${cleanTargetMb}:`, dbErr?.message || dbErr);
         }
+        mirrorEmailUpsertToEdge(inboxEmail);
         localDeliveredCount++;
       }
     }
@@ -6048,6 +6250,7 @@ async function handleSendMail(req: express.Request, res: express.Response) {
     } catch (dbErr: any) {
       console.error(`[DB ERROR] Failed saving Sent copy for ${activeMailboxEmail}:`, dbErr?.message || dbErr);
     }
+    mirrorEmailUpsertToEdge(sentEmail);
 
     // 7. Record correlated delivery_logs entry (SQLite + localDbEngine)
     const logEntry = recordDeliveryLog({
@@ -6688,6 +6891,7 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
     if (targetFolder === "inbox") {
       void maybeTriggerBackgroundInboundSync(15000);
     }
+    void syncMailboxFromEdge(cleanUserEmail, [targetFolder === "starred" || targetFolder === "flagged" ? "inbox" : targetFolder], 20000);
 
     const emailsRef = collection(db, "emails");
     const [snapMb, snapOwn] = await Promise.all([
@@ -6727,9 +6931,12 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
 
       if (!matchesTargetFolder(data)) return;
 
-      const mbId = toSafeString(data.mailboxId);
-      const ownerId = toSafeString(data.ownerId);
-      const isMatch = mbId ? (mbId === cleanUserEmail) : (ownerId === cleanUserEmail);
+      const mbId = toSafeString(data.mailboxId).trim();
+      const ownerId = toSafeString(data.ownerId).trim();
+      const toAddr = toSafeString(data.to).trim();
+      const isLegacyMb = !mbId || !mbId.includes("@tonygists");
+      const isMatch = mbId === cleanUserEmail ||
+                      (isLegacyMb && (ownerId === cleanUserEmail || toAddr.split(/[\s,;<>()[\]"']+/).filter(Boolean).includes(cleanUserEmail)));
 
       if (isMatch) {
         emails.push({
@@ -6791,9 +6998,12 @@ app.get(["/api/mail/folder/:folderName", "/api/mail/folder/:folderName/"], async
 
       if (!matchesTargetFolder(inMem)) continue;
 
-      const mbId = toSafeString(inMem.mailboxId);
-      const ownerId = toSafeString(inMem.ownerId);
-      const isMemMatch = mbId ? (mbId === cleanUserEmail) : (ownerId === cleanUserEmail);
+      const mbId = toSafeString(inMem.mailboxId).trim();
+      const ownerId = toSafeString(inMem.ownerId).trim();
+      const toAddr = toSafeString(inMem.to).trim();
+      const isLegacyMb = !mbId || !mbId.includes("@tonygists");
+      const isMemMatch = mbId === cleanUserEmail ||
+                         (isLegacyMb && (ownerId === cleanUserEmail || toAddr.split(/[\s,;<>()[\]"']+/).filter(Boolean).includes(cleanUserEmail)));
 
       if (isMemMatch) {
         emails.push({
@@ -6904,6 +7114,8 @@ app.all(["/api/mail/read", "/api/mail/read/", "/api/mail/mark-read", "/api/mail/
       };
       inboundQueue.forEach(updateMem);
       persistentEmailsStore.forEach(updateMem);
+      const updatedRecord = executeGetDoc("emails", docId)?.data() || getEmailById(docId, mailboxId) || { ...record, id: docId, read: isReadBool, isRead: isReadBool, updatedAt: writeTs };
+      mirrorEmailUpsertToEdge(updatedRecord);
       updatedIds.push(tid);
     }
 
@@ -6988,6 +7200,8 @@ app.all(["/api/mail/star", "/api/mail/star/"], async (req, res) => {
       };
       inboundQueue.forEach(updateMem);
       persistentEmailsStore.forEach(updateMem);
+      const updatedRecord = executeGetDoc("emails", docId)?.data() || getEmailById(docId, mailboxId) || { ...record, id: docId, starred: starredBool, updatedAt: now };
+      mirrorEmailUpsertToEdge(updatedRecord);
       updatedIds.push(tid);
     }
 
@@ -7072,6 +7286,8 @@ app.all(["/api/mail/flag", "/api/mail/flag/"], async (req, res) => {
       };
       inboundQueue.forEach(updateMem);
       persistentEmailsStore.forEach(updateMem);
+      const updatedRecord = executeGetDoc("emails", docId)?.data() || getEmailById(docId, mailboxId) || { ...record, id: docId, flagged: flaggedBool, updatedAt: now };
+      mirrorEmailUpsertToEdge(updatedRecord);
       updatedIds.push(tid);
     }
 
@@ -7177,6 +7393,8 @@ app.all(["/api/mail/labels", "/api/mail/labels/"], async (req, res) => {
       };
       inboundQueue.forEach(updateMem);
       persistentEmailsStore.forEach(updateMem);
+      const updatedRecord = executeGetDoc("emails", docId)?.data() || getEmailById(docId, mailboxId) || { ...record, id: docId, labels: nextLabels, updatedAt: now };
+      mirrorEmailUpsertToEdge(updatedRecord);
 
       updatedIds.push(tid);
       updatedItems.push({ id: tid, labels: nextLabels });
@@ -7309,6 +7527,13 @@ app.all(["/api/mail/move", "/api/mail/move/"], async (req, res) => {
         });
       }
 
+      const movedRecord = executeGetDoc("emails", docId)?.data() || getEmailById(docId, emailMb) || { ...record, id: docId, ...updateData };
+      if (!isTrash) {
+        mirrorEmailRestoreToEdge(docId, movedRecord, [targetId, record.messageId, record.resendMessageId].filter(Boolean));
+      } else {
+        mirrorEmailUpsertToEdge(movedRecord);
+      }
+
       updatedIds.push(targetId);
     }
 
@@ -7435,6 +7660,10 @@ app.all(["/api/mail/delete", "/api/mail/delete/", "/api/mail/:id/delete"], async
         });
       }
 
+      mirrorEmailDeleteToEdge(docId, tInfo);
+      if (docId !== targetId) {
+        mirrorEmailDeleteToEdge(targetId, { ...tInfo, id: String(targetId) });
+      }
       deletedIds.push(targetId);
     }
 
@@ -7576,6 +7805,9 @@ app.all(["/api/mail/restore", "/api/mail/restore/"], async (req, res) => {
         });
       }
 
+      const restoredRecord = executeGetDoc("emails", docId)?.data() || getEmailById(docId, emailMb) || { ...record, id: docId, ...updateData };
+      mirrorEmailRestoreToEdge(docId, restoredRecord, [targetId, record.messageId, record.message_id, record.resendMessageId, record.resend_message_id].filter(Boolean));
+
       restoredIds.push(targetId);
       restoredItems.push({ id: targetId, folder: restoreDest });
     }
@@ -7675,6 +7907,7 @@ app.post(["/api/mail/empty-trash", "/api/mail/empty-trash/"], async (req, res) =
           persistentEmailsStore.splice(i, 1);
         }
       }
+      mirrorEmailDeleteToEdge(String(id), { id: String(id), mailboxId: cleanMailboxId, subject: "Empty Trash", deletedAt: Date.now() });
     }
 
     const deletedIds = Array.from(deletedSet);
@@ -7728,6 +7961,7 @@ app.post(["/api/mail/mutate", "/api/mail/mutate/"], async (req, res) => {
         for (let i = persistentEmailsStore.length - 1; i >= 0; i--) {
           if (String(persistentEmailsStore[i]?.id || "").toLowerCase() === lowerId) persistentEmailsStore.splice(i, 1);
         }
+        mirrorEmailDeleteToEdge(docId, tInfo);
       }
     }
 
@@ -7765,6 +7999,8 @@ app.post(["/api/mail/mutate", "/api/mail/mutate/"], async (req, res) => {
             updateEmailFolder(docId, effectiveUpdates.folder, effectiveUpdates.deleted || effectiveUpdates.folder === "trash", effectiveUpdates.trashedAt, undefined, mailboxId);
           }
         } catch (e) {}
+        const updatedRecord = executeGetDoc("emails", docId)?.data() || getEmailById(docId, mailboxId) || { ...record, id: docId, ...effectiveUpdates };
+        mirrorEmailUpsertToEdge(updatedRecord);
       });
     }
 
@@ -7776,6 +8012,7 @@ app.post(["/api/mail/mutate", "/api/mail/mutate/"], async (req, res) => {
           executeSetDoc("emails", item.id, item);
           try { saveEmail(item); } catch (e) {}
           persistentEmailsStore.push(item);
+          mirrorEmailUpsertToEdge(item);
         }
       }
     }
@@ -9615,9 +9852,13 @@ app.all(["/api/mail/sync-receiving", "/api/inbound/sync"], async (req, res) => {
   try {
     console.log("[INBOUND SYNC TRIGGER] Manual or scheduled sync requested");
     const result = await syncAllInboundReceivingEmails();
+    const user = getAuthenticatedUser(req);
+    const reqMb = String(req.query.userEmail || req.body?.mailboxId || user?.mailboxId || user?.email || "tony@tonygists.name.ng").trim().toLowerCase();
+    const edgeSynced = await syncMailboxFromEdge(reqMb, ["inbox", "sent", "trash"], 5000).catch(() => 0);
     return res.json({
       success: true,
       message: `Inbound email synchronization completed. Ingested ${result.totalSaved} new emails out of ${result.totalFetched} total on Resend.`,
+      edgeSynced,
       result
     });
   } catch (err: any) {
@@ -11148,6 +11389,7 @@ export async function saveIncomingEmailDoc(docToSave: any, originalMessageId: st
   } else {
     console.log(`Existing message found: NO`);
     console.log(`Action: CREATED`);
+    mirrorEmailUpsertToEdge({ ...docToSave, id: uniqueDocId });
   }
 
   return { savedId: uniqueDocId, isDuplicate };

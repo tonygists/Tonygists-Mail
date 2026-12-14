@@ -213,7 +213,23 @@ export default function App() {
     } catch (e) {}
     return null;
   });
-  const [emails, setEmails] = useState<Email[]>([]);
+  const [emails, setEmails] = useState<Email[]>(() => {
+    try {
+      const userSaved = localStorage.getItem("tg_mail_user");
+      if (!userSaved) return [];
+      const mbSaved = localStorage.getItem("tg_active_mailbox");
+      const mbObj = mbSaved ? JSON.parse(mbSaved) : null;
+      const uObj = JSON.parse(userSaved);
+      const mbId = String(mbObj?.id || uObj?.mailboxId || uObj?.email || "").trim().toLowerCase();
+      if (!mbId) return [];
+      const cached = localStorage.getItem(`tg_mail_emails_${mbId}_inbox_l20`);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (e) {}
+    return [];
+  });
   const [emailsLoading, setEmailsLoading] = useState<boolean>(false);
   const [emailsError, setEmailsError] = useState<string | null>(null);
   const [emailsHasMore, setEmailsHasMore] = useState<boolean>(false);
@@ -397,9 +413,17 @@ export default function App() {
     });
   }, []);
 
-  // --- Reset page when mailbox changes ---
+  // --- Reset page when mailbox actually switches ---
+  const prevActiveMailboxIdRef = React.useRef<string | undefined>(activeMailbox?.id);
   useEffect(() => {
-    if (!activeMailbox) return;
+    if (!activeMailbox) {
+      prevActiveMailboxIdRef.current = undefined;
+      return;
+    }
+    if (prevActiveMailboxIdRef.current === activeMailbox.id) {
+      return;
+    }
+    prevActiveMailboxIdRef.current = activeMailbox.id;
 
     setEmails([]);
     setEmailsError(null);
@@ -462,7 +486,7 @@ export default function App() {
     };
   }, [activeMailbox?.id, currentFolder, emailLimit]);
 
-  // --- Automatic Resend Receiving sync when viewing Inbox (on open/switch + every 30s) ---
+  // --- Automatic Resend & Edge Receiving sync when viewing Inbox (on open/switch, focus, + every 30s) ---
   useEffect(() => {
     if (!activeMailbox?.id || currentFolder !== "inbox") return;
     let cancelled = false;
@@ -486,18 +510,29 @@ export default function App() {
         }
         if (!res.ok || cancelled) return;
         const json = await res.json().catch(() => null);
-        if (!cancelled && Number(json?.result?.totalSaved || 0) > 0) {
+        if (!cancelled && (Number(json?.result?.totalSaved || 0) > 0 || Number(json?.edgeSynced || 0) > 0)) {
           await triggerManualRefresh();
           await refreshInboxUnreadCount(activeMailbox.id);
         }
       } catch (e) {}
     };
 
+    const handleFocusRefresh = () => {
+      if (document.visibilityState === "hidden") return;
+      void triggerManualRefresh();
+      void refreshInboxUnreadCount(activeMailbox.id);
+      void runAutoInboundSync();
+    };
+
     void runAutoInboundSync();
     const intervalId = window.setInterval(runAutoInboundSync, 30000);
+    window.addEventListener("focus", handleFocusRefresh);
+    document.addEventListener("visibilitychange", handleFocusRefresh);
     return () => {
       cancelled = true;
       window.clearInterval(intervalId);
+      window.removeEventListener("focus", handleFocusRefresh);
+      document.removeEventListener("visibilitychange", handleFocusRefresh);
     };
   }, [activeMailbox?.id, currentFolder]);
 

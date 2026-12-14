@@ -981,7 +981,7 @@ async function ensureD1SeededFromDbJson(env: Env, ctx?: any): Promise<void> {
 
   try {
     if (env.MAIL_KV) {
-      const seededFlag = await env.MAIL_KV.get("d1_seed_backfill_v1").catch(() => null);
+      const seededFlag = await env.MAIL_KV.get("d1_seed_backfill_v20261213").catch(() => null);
       if (seededFlag === "1") return;
     }
 
@@ -990,7 +990,7 @@ async function ensureD1SeededFromDbJson(env: Env, ctx?: any): Promise<void> {
       const bgJob = runD1SeedBackfill(env)
         .then(async () => {
           if (env.MAIL_KV) {
-            await env.MAIL_KV.put("d1_seed_backfill_v1", "1", { expirationTtl: 86400 * 30 }).catch(() => {});
+            await env.MAIL_KV.put("d1_seed_backfill_v20261213", "1", { expirationTtl: 86400 * 30 }).catch(() => {});
           }
         })
         .catch(() => {});
@@ -1003,7 +1003,7 @@ async function ensureD1SeededFromDbJson(env: Env, ctx?: any): Promise<void> {
 
   await runD1SeedBackfill(env);
   if (env.MAIL_KV) {
-    await env.MAIL_KV.put("d1_seed_backfill_v1", "1", { expirationTtl: 86400 * 30 }).catch(() => {});
+    await env.MAIL_KV.put("d1_seed_backfill_v20261213", "1", { expirationTtl: 86400 * 30 }).catch(() => {});
   }
 }
 
@@ -1123,6 +1123,8 @@ async function persistEmailStateToD1(
     trashedAt?: number | null;
     restoredAt?: number | null;
     labels?: string[];
+    mailboxId?: string;
+    ownerId?: string;
     updatedAt?: number;
   }
 ) {
@@ -1207,6 +1209,14 @@ async function persistEmailStateToD1(
     if (patch.labels !== undefined) {
       sets.push("labels = ?");
       vals.push(JSON.stringify(patch.labels));
+    }
+    if (patch.mailboxId !== undefined) {
+      sets.push("mailbox_id = ?");
+      vals.push(String(patch.mailboxId).trim().toLowerCase());
+    }
+    if (patch.ownerId !== undefined) {
+      sets.push("owner_id = ?");
+      vals.push(String(patch.ownerId).trim().toLowerCase());
     }
 
     let updatedChanges = 0;
@@ -1313,6 +1323,8 @@ async function persistLocalDbRecordToD1(env: Env, colName: string, id: string, r
         ...(record.trashedAt !== undefined ? { trashedAt: record.trashedAt } : {}),
         ...(record.restoredAt !== undefined ? { restoredAt: record.restoredAt } : {}),
         ...(Array.isArray(record.labels) ? { labels: record.labels } : {}),
+        ...(record.mailboxId !== undefined ? { mailboxId: String(record.mailboxId) } : {}),
+        ...(record.ownerId !== undefined ? { ownerId: String(record.ownerId) } : {}),
         updatedAt: Number(record.updatedAt || Date.now())
       });
     } else if (colName === "mailboxes") {
@@ -1898,6 +1910,7 @@ export function formatD1EmailRow(r: any): any {
     updatedAt: r.updated_at ?? r.updatedAt ?? undefined,
     folder: (r.folder || "inbox").toLowerCase(),
     previousFolder: r.previous_folder || r.previousFolder || undefined,
+    mailboxId: r.mailbox_id || r.mailboxId || (r.to_addr ? (String(r.to_addr).toLowerCase().split(/[\s,;<>()[\]"']+/).find((tok: string) => tok.includes("@tonygists")) || "") : "") || r.owner_id || "",
     ownerId: r.owner_id || r.mailbox_id || "",
     attachments: (Array.isArray(attachments) ? attachments : []).map((att: any) => {
       if (!att) return att;
@@ -4064,15 +4077,43 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
         await ensureD1TablesReady(env);
         await ensureD1SeededFromDbJson(env, ctx);
         const countRes = await env.DB.prepare(
-          `SELECT COUNT(*) AS cnt FROM emails
-           WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?))
+          `SELECT id, read, folder, deleted, trashed_at, mailbox_id, owner_id, to_addr FROM emails
+           WHERE (
+             LOWER(TRIM(COALESCE(mailbox_id, ''))) = ?
+             OR (
+               (mailbox_id IS NULL OR TRIM(mailbox_id) = '' OR LOWER(TRIM(mailbox_id)) NOT LIKE '%@tonygists%')
+               AND (LOWER(TRIM(COALESCE(owner_id, ''))) = ? OR LOWER(TRIM(COALESCE(to_addr, ''))) LIKE '%' || ? || '%')
+             )
+           )
              AND LOWER(TRIM(COALESCE(folder, 'inbox'))) = 'inbox'
              AND (deleted IS NULL OR deleted = 0)
-             AND trashed_at IS NULL
-             AND (read IS NULL OR read = 0)`
-        ).bind(requestedMailbox, requestedMailbox).first().catch(() => null);
-        if (countRes && countRes.cnt !== undefined) {
-          d1Unread = Number(countRes.cnt || 0);
+             AND trashed_at IS NULL`
+        ).bind(requestedMailbox, requestedMailbox, requestedMailbox).all().catch(() => null);
+        if (countRes && Array.isArray(countRes.results)) {
+          const statesMap = await loadD1EmailUserStatesMap(env);
+          const matchesRecip = (toField: string, target: string) =>
+            Boolean(toField && target && toField.toLowerCase().split(/[\s,;<>()[\]"']+/).filter(Boolean).includes(target));
+          d1Unread = countRes.results.filter((row: any) => {
+            const eid = String(row.id || "").trim().toLowerCase();
+            if (inMemoryEdgeDb.deleted_emails?.[eid]) return false;
+            const mb = String(row.mailbox_id || "").trim().toLowerCase();
+            const own = String(row.owner_id || "").trim().toLowerCase();
+            const isLegacyMb = !mb || !mb.includes("@tonygists");
+            const mbMatches = mb === requestedMailbox || (isLegacyMb && (own === requestedMailbox || matchesRecip(String(row.to_addr || ""), requestedMailbox)));
+            if (!mbMatches) return false;
+            const overlaid = applyUserStateOverlayToEmail(
+              {
+                id: row.id,
+                read: Boolean(row.read === 1 || row.read === true),
+                folder: String(row.folder || "inbox").trim().toLowerCase(),
+                deleted: Boolean(row.deleted === 1 || row.deleted === true),
+                trashedAt: row.trashed_at ?? null
+              },
+              statesMap
+            );
+            const f = String(overlaid.folder || "inbox").trim().toLowerCase();
+            return !overlaid.deleted && !overlaid.trashedAt && f === "inbox" && !overlaid.read;
+          }).length;
         }
       }
 
@@ -4085,8 +4126,12 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
         if (!mem || !mem.id) continue;
         const eid = String(mem.id).trim().toLowerCase();
         if (inMemoryEdgeDb.deleted_emails?.[eid]) continue;
-        const mb = String(mem.mailboxId || mem.ownerId || "").trim().toLowerCase();
-        if (mb !== requestedMailbox) continue;
+        const mb = String(mem.mailboxId || "").trim().toLowerCase();
+        const own = String(mem.ownerId || "").trim().toLowerCase();
+        const toAddr = String(mem.to || "").trim().toLowerCase();
+        const isLegacyMb = !mb || !mb.includes("@tonygists");
+        const isMbMatch = mb === requestedMailbox || (isLegacyMb && (own === requestedMailbox || toAddr.split(/[\s,;<>()[\]"']+/).filter(Boolean).includes(requestedMailbox)));
+        if (!isMbMatch) continue;
         const folder = String(mem.folder || "inbox").trim().toLowerCase();
         if (!mem.deleted && !mem.trashedAt && folder === "inbox" && !mem.read) {
           memUnread++;
@@ -4147,7 +4192,7 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
       if (env.DB) {
         try {
           let folderClause = "";
-          const bindParams: any[] = [requestedMailbox, requestedMailbox];
+          const bindParams: any[] = [requestedMailbox, requestedMailbox, requestedMailbox];
           if (isTrash) {
             folderClause = "AND (deleted = 1 OR LOWER(TRIM(COALESCE(folder, 'inbox'))) = 'trash' OR trashed_at IS NOT NULL)";
           } else if (folderName === "starred") {
@@ -4167,7 +4212,13 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
           const sql = `
             SELECT id, from_addr, from_name, to_addr, subject, ${bodySelect}, timestamp, read, starred, flagged, folder, labels, owner_id, mailbox_id, attachments, raw_headers, message_id, resend_message_id, deleted, trashed_at, updated_at
             FROM emails
-            WHERE (LOWER(TRIM(mailbox_id)) = ? OR ((mailbox_id IS NULL OR TRIM(mailbox_id) = '') AND LOWER(TRIM(owner_id)) = ?))
+            WHERE (
+              LOWER(TRIM(COALESCE(mailbox_id, ''))) = ?
+              OR (
+                (mailbox_id IS NULL OR TRIM(mailbox_id) = '' OR LOWER(TRIM(mailbox_id)) NOT LIKE '%@tonygists%')
+                AND (LOWER(TRIM(COALESCE(owner_id, ''))) = ? OR LOWER(TRIM(COALESCE(to_addr, ''))) LIKE '%' || ? || '%')
+              )
+            )
               ${folderClause}
             ORDER BY timestamp DESC
             LIMIT ?
@@ -4186,22 +4237,28 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
       const d1UserStatesMap = await loadD1EmailUserStatesMap(env);
       const overlaidD1 = d1Matched.map((email: any) => applyUserStateOverlayToEmail(email, d1UserStatesMap));
 
+      const matchesMailboxForFolder = (email: any): boolean => {
+        if (!email) return false;
+        const mbId = String(email.mailboxId || "").toLowerCase().trim();
+        const ownId = String(email.ownerId || "").toLowerCase().trim();
+        const toAddr = String(email.to || "").toLowerCase().trim();
+        if (mbId === requestedMailbox) return true;
+        const isLegacyOrEmptyMb = !mbId || !mbId.includes("@tonygists");
+        if (!isLegacyOrEmptyMb) return false;
+        if (ownId === requestedMailbox) return true;
+        return Boolean(toAddr && toAddr.split(/[\s,;<>()[\]"']+/).filter(Boolean).includes(requestedMailbox));
+      };
+
       // 2. Collect in-memory emails matching mailbox not already fetched from D1
       const dbIds = new Set(overlaidD1.map(m => String(m.id || "").trim().toLowerCase()));
       const memEmails = Object.values(inMemoryEdgeDb.emails).filter((email: any) => {
         if (!email || dbIds.has(String(email.id || "").trim().toLowerCase())) return false;
-        const mbId = (email.mailboxId || "").toLowerCase().trim();
-        const ownId = (email.ownerId || "").toLowerCase().trim();
-        return (mbId || ownId) === requestedMailbox;
+        return matchesMailboxForFolder(email);
       });
       const overlaidMem = memEmails.map((email: any) => applyUserStateOverlayToEmail(email, d1UserStatesMap));
 
       const matchesFolder = (email: any) => {
-        if (!email) return false;
-        const mbId = (email.mailboxId || "").toLowerCase().trim();
-        const ownId = (email.ownerId || "").toLowerCase().trim();
-        const effectiveMb = mbId || ownId;
-        if (effectiveMb !== requestedMailbox) return false;
+        if (!matchesMailboxForFolder(email)) return false;
 
         const eid = String(email.id || "").trim().toLowerCase();
         if (inMemoryEdgeDb.deleted_emails?.[eid]) return false;

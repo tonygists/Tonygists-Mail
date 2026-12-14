@@ -2386,8 +2386,10 @@ export const dbService = {
                 if (item.id === "welcome-email-tg" || item.id === "welcome-1" || item.id === "welcome-2") return false;
                 const mbId = String(item.mailboxId || "").trim().toLowerCase();
                 const ownerId = String(item.ownerId || "").trim().toLowerCase();
-                const effectiveMb = mbId || ownerId;
-                if (effectiveMb !== cleanMailboxId) return false;
+                const toAddr = String(item.to || "").trim().toLowerCase();
+                const isLegacyMb = !mbId || !mbId.includes("@tonygists");
+                const isMbMatch = mbId === cleanMailboxId || (isLegacyMb && (ownerId === cleanMailboxId || toAddr.split(/[\s,;<>()[\]"']+/).filter(Boolean).includes(cleanMailboxId)));
+                if (!isMbMatch) return false;
 
                 const eid = String(item.id || "").trim().toLowerCase();
                 const mid = String(item.messageId || "").trim().toLowerCase();
@@ -2520,8 +2522,10 @@ export const dbService = {
         if (!e) return false;
         const mbId = String(e.mailboxId || "").trim().toLowerCase();
         const ownerId = String(e.ownerId || "").trim().toLowerCase();
-        const effectiveMb = mbId || ownerId;
-        if (effectiveMb !== cleanMailboxId) {
+        const toAddr = String(e.to || "").trim().toLowerCase();
+        const isLegacyMb = !mbId || !mbId.includes("@tonygists");
+        const isMbMatch = mbId === cleanMailboxId || (isLegacyMb && (ownerId === cleanMailboxId || toAddr.split(/[\s,;<>()[\]"']+/).filter(Boolean).includes(cleanMailboxId)));
+        if (!isMbMatch) {
           return false;
         }
 
@@ -2623,8 +2627,20 @@ export const dbService = {
         const data = await safeParseJson(res);
         if (isUnsubscribed) return;
 
+        const normalizeApiMailboxItem = (item: any) => {
+          if (!item) return item;
+          const rawMb = String(item.mailboxId || "").trim().toLowerCase();
+          const rawOwner = String(item.ownerId || "").trim().toLowerCase();
+          const effectiveMb = !rawMb || !rawMb.includes("@tonygists") ? cleanMailboxId : rawMb;
+          return {
+            ...item,
+            mailboxId: effectiveMb,
+            ownerId: rawOwner || effectiveMb
+          };
+        };
+
         if (res.ok && data && data.success && Array.isArray(data.emails)) {
-          latestApiEmails = data.emails;
+          latestApiEmails = data.emails.map(normalizeApiMailboxItem);
           hasFetchedApi = true;
           const serverHasMore = typeof data.hasMore === "boolean" ? data.hasMore : data.emails.length >= limitCount;
           callbacks?.onHasMore?.(serverHasMore);
@@ -2654,7 +2670,7 @@ export const dbService = {
                     delete store[k];
                   }
                 }
-                for (const em of data.emails) {
+                for (const em of latestApiEmails) {
                   if (em && em.id) store[em.id] = em;
                 }
                 localStorage.setItem("tg_store_emails", JSON.stringify(store));
@@ -2674,7 +2690,7 @@ export const dbService = {
           const fbData = await safeParseJson(fbRes);
           if (isUnsubscribed) return;
           if (fbRes.ok && fbData && fbData.success && Array.isArray(fbData.emails)) {
-            latestApiEmails = fbData.emails;
+            latestApiEmails = fbData.emails.map(normalizeApiMailboxItem);
             hasFetchedApi = true;
             callbacks?.onHasMore?.(typeof fbData.hasMore === "boolean" ? fbData.hasMore : fbData.emails.length >= limitCount);
             callbacks?.onError?.(null);

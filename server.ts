@@ -45,6 +45,7 @@ import dns from "dns";
 import nodemailer from "nodemailer";
 import imaps from "imap-simple";
 import { simpleParser } from "mailparser";
+import { executeTonygistsAiEngine, getAiProviderDiagnostics } from "./server/aiProviderEngine";
 import { LANDING_PAGES, BLOG_POSTS, SEO_CONFIG, FAQS, getOrgSchema, getWebSiteSchema, getSoftwareAppSchema, getFAQSchema, getBreadcrumbSchema, generateRssFeed } from "./src/seoData";
 import { 
   DEFAULT_STHS_RECORD, 
@@ -2082,75 +2083,34 @@ export async function executeTonygistsAi(params: {
   workerPayload: any;
   userPrompt: string;
   systemInstruction?: string;
-}): Promise<{ text: string; provider: string }> {
-  let cfError: any = null;
-  let geminiError: any = null;
-
-  // 1. Central Cloudflare Worker AI backend (if configured externally)
-  const proxied = await callCloudflareWorkerAiProxy(params.workerRoute, params.workerPayload);
-  if (proxied) {
-    const val = proxied.summary || proxied.text || proxied.replyText;
-    if (val && String(val).trim()) {
-      return { text: String(val).trim(), provider: "cloudflare-worker" };
-    }
-  }
-
-  // 2. Cloudflare Workers AI REST API (@cf/meta/llama-3.1-8b-instruct)
-  const cfAccountId = sanitizeEnvSecret(process.env.CLOUDFLARE_ACCOUNT_ID);
-  const cfApiToken = sanitizeEnvSecret(process.env.CLOUDFLARE_API_TOKEN);
-  if (cfAccountId && cfApiToken) {
-    try {
-      const cfText = await callCloudflareWorkersAiRest({
-        userPrompt: params.userPrompt,
-        systemInstruction: params.systemInstruction
-      });
-      return { text: cfText, provider: "cloudflare-workers-ai" };
-    } catch (err: any) {
-      cfError = err;
-      if (!err?.alreadyLogged) {
-        console.info(`[CLOUDFLARE AI INFO] [${params.endpointName}]: ${err?.message || err}`);
+  provider?: string;
+  model?: string;
+}): Promise<{ text: string; provider: string; model?: string; fallbackUsed?: boolean }> {
+  // 1. Central Cloudflare Worker AI backend (if configured externally and not self-pointing)
+  try {
+    const proxied = await callCloudflareWorkerAiProxy(params.workerRoute, params.workerPayload);
+    if (proxied) {
+      const val = proxied.summary || proxied.text || proxied.replyText;
+      if (val && String(val).trim()) {
+        return { text: String(val).trim(), provider: (proxied as any).provider || "cloudflare-worker" };
       }
     }
-  }
+  } catch {}
 
-  // 3. Valid Gemini fallback if GEMINI_API_KEY is configured
-  const geminiKey = sanitizeEnvSecret(process.env.GEMINI_API_KEY);
-  if (geminiKey) {
-    try {
-      const geminiText = await executeGeminiContentWithRetry({
-        model: "gemini-4-hydrogen",
-        contents: params.userPrompt,
-        config: params.systemInstruction ? { systemInstruction: params.systemInstruction } : {},
-        endpointName: params.endpointName
-      });
-      return { text: geminiText, provider: "gemini-fallback" };
-    } catch (err: any) {
-      geminiError = err;
-    }
-  }
+  // 2. Direct resilient multi-provider engine (Groq, OpenRouter, Cerebras, Hugging Face, Cloudflare, Gemini, Contextual)
+  const result = await executeTonygistsAiEngine(process.env, {
+    userPrompt: params.userPrompt,
+    systemInstruction: params.systemInstruction,
+    provider: params.provider || params.workerPayload?.provider,
+    model: params.model || params.workerPayload?.model
+  });
 
-  // Propagate real, actionable errors back to the client rather than masking with fake heuristic outputs
-  if (geminiError) {
-    const combinedMsg = cfError?.isAuthError && geminiError?.isBillingError
-      ? "Tonygists AI is currently unavailable: Gemini prepayment credits are depleted (manage billing in Google AI Studio) and the Cloudflare Workers AI token failed authentication (update CLOUDFLARE_API_TOKEN in Settings > Secrets)."
-      : (geminiError.message || "Tonygists AI request failed.");
-    const outErr: any = new Error(combinedMsg);
-    outErr.status = geminiError.status || (geminiError.isRateLimit ? 429 : 502);
-    outErr.isRateLimit = Boolean(geminiError.isRateLimit);
-    throw outErr;
-  }
-
-  if (cfError) {
-    const outErr: any = new Error(cfError.message || "Cloudflare Workers AI request failed.");
-    outErr.status = cfError.status || 502;
-    throw outErr;
-  }
-
-  const unconfiguredErr: any = new Error(
-    "Tonygists AI is not configured. Add CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN or GEMINI_API_KEY in Settings > Secrets."
-  );
-  unconfiguredErr.status = 503;
-  throw unconfiguredErr;
+  return {
+    text: result.text,
+    provider: result.provider,
+    model: result.model,
+    fallbackUsed: result.fallbackUsed
+  };
 }
 
 // --- SMTP / IMAP & OAUTH WORKSPACE UTILITIES ---
@@ -2655,7 +2615,13 @@ async function syncMailbox(mailboxId: string): Promise<{ success: boolean; count
   }
 }
 
-// 1. Tonygists AI Email Composition / Modification Assistance (Cloudflare-first + valid Gemini fallback)
+// 0. Tonygists AI Status & Provider Diagnostics (Never leaks secrets)
+app.get("/api/ai/status", (req, res) => {
+  const diag = getAiProviderDiagnostics(process.env);
+  res.json({ success: true, ...diag });
+});
+
+// 1. Tonygists AI Email Composition / Modification Assistance (Multi-provider resilient engine)
 app.post(["/api/gemini/zia-compose", "/api/ai/compose", "/api/ai/draft"], async (req, res) => {
   try {
     const { action = "generate", text = "", prompt = "", tone = "professional", context = {}, emailBody = "" } = req.body || {};

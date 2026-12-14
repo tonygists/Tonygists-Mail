@@ -70,8 +70,17 @@ export async function callGeminiApi<T = any>(endpoint: string, payload: any, opt
 
       const data = await safeParseJson<any>(response).catch(() => null);
 
-      if (!response.ok || (data && data.error && data.success === false)) {
-        const errMsg = data?.error || data?.message || `Tonygists AI request failed (HTTP ${response.status})`;
+      if (!response.ok || (data && (data.error || data.success === false))) {
+        let errMsg = "";
+        if (typeof data?.error === "string") {
+          errMsg = data.error;
+        } else if (data?.error && typeof data.error?.message === "string") {
+          errMsg = data.error.message;
+        } else if (typeof data?.message === "string") {
+          errMsg = data.message;
+        } else {
+          errMsg = `Tonygists AI request failed (HTTP ${response.status})`;
+        }
         throw new Error(errMsg);
       }
 

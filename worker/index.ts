@@ -7,6 +7,7 @@
 
 import bcrypt from "bcryptjs";
 import dbJson from "../tonygists_db.json" assert { type: "json" };
+import { executeTonygistsAiEngine, getAiProviderDiagnostics, AiExecutionResult } from "../server/aiProviderEngine";
 
 export interface Env {
   ASSETS?: { fetch: (request: Request) => Promise<Response> };
@@ -42,6 +43,13 @@ export interface Env {
   CLOUDFLARE_API_TOKEN?: string;
   CLOUDFLARE_AI_MODEL?: string;
   SESSION_SECRET?: string;
+  AI_PROVIDER?: string;
+  AI_MODEL?: string;
+  GROQ_API_KEY?: string;
+  OPENROUTER_API_KEY?: string;
+  CEREBRAS_API_KEY?: string;
+  HF_TOKEN?: string;
+  HUGGINGFACE_TOKEN?: string;
 }
 
 function cleanWorkerSecret(val?: string): string {
@@ -167,156 +175,20 @@ export function normalizeWorkerEnv(rawEnv: any): Env {
 
 export async function callGeminiWorker(
   env: Env,
-  { userPrompt, systemInstruction }: { userPrompt: string; systemInstruction?: string }
+  {
+    userPrompt,
+    systemInstruction,
+    model,
+    provider
+  }: { userPrompt: string; systemInstruction?: string; model?: string; provider?: string }
 ): Promise<string> {
-  const cfModel = cleanWorkerSecret(env.CLOUDFLARE_AI_MODEL) || "@cf/meta/llama-3.1-8b-instruct";
-  const messages: Array<{ role: string; content: string }> = [];
-  if (systemInstruction) {
-    messages.push({ role: "system", content: systemInstruction });
-  }
-  messages.push({ role: "user", content: userPrompt });
-
-  let cfError: any = null;
-
-  // 1. Primary: Native Cloudflare Workers AI binding (`env.AI`)
-  if (env.AI && typeof env.AI.run === "function") {
-    try {
-      const aiRes: any = await env.AI.run(cfModel, {
-        messages,
-        max_tokens: 1200
-      });
-      const text =
-        aiRes?.response ||
-        aiRes?.choices?.[0]?.message?.content ||
-        (typeof aiRes === "string" ? aiRes : "");
-      if (text && String(text).trim()) {
-        return String(text).trim();
-      }
-    } catch (cfErr: any) {
-      cfError = cfErr;
-      console.info("[WORKERS AI BINDING INFO]:", cfErr?.message || cfErr);
-    }
-  }
-
-  // 2. Secondary: Cloudflare Workers AI REST API
-  const accountId = cleanWorkerSecret(env.CLOUDFLARE_ACCOUNT_ID || (typeof process !== "undefined" ? process.env?.CLOUDFLARE_ACCOUNT_ID : ""));
-  const cfToken = cleanWorkerSecret(env.CLOUDFLARE_API_TOKEN || (typeof process !== "undefined" ? process.env?.CLOUDFLARE_API_TOKEN : ""));
-  if (accountId && cfToken) {
-    try {
-      const cfEndpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/${cfModel}`;
-      const cfRes = await fetch(cfEndpoint, {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${cfToken}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({ messages, max_tokens: 1200 })
-      });
-      const cfData: any = await cfRes.json().catch(() => null);
-      if (cfRes.ok && cfData?.success !== false) {
-        const text =
-          cfData?.result?.response ||
-          cfData?.result?.choices?.[0]?.message?.content ||
-          (typeof cfData?.result === "string" ? cfData.result : "");
-        if (text && String(text).trim()) {
-          return String(text).trim();
-        }
-      } else {
-        const rawMsg = cfData?.errors?.[0]?.message || cfData?.error || `Cloudflare AI HTTP ${cfRes.status}`;
-        const isAuthErr = cfRes.status === 401 || cfRes.status === 403 || String(rawMsg).toLowerCase().includes("authentication error");
-        cfError = Object.assign(
-          new Error(isAuthErr ? "Cloudflare Workers AI authentication error: verify CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in Settings > Secrets." : rawMsg),
-          { status: isAuthErr ? (cfRes.status === 403 ? 403 : 401) : cfRes.status, isAuthError: isAuthErr }
-        );
-      }
-    } catch (cfRestErr: any) {
-      cfError = cfRestErr;
-      console.info("[WORKERS AI REST INFO]:", cfRestErr?.message || cfRestErr);
-    }
-  }
-
-  // 3. Fallback: Gemini REST API using valid model name
-  const apiKey = cleanWorkerSecret(env.GEMINI_API_KEY || (typeof process !== "undefined" ? process.env?.GEMINI_API_KEY : ""));
-  if (!apiKey) {
-    if (cfError) {
-      throw cfError;
-    }
-    const error: any = new Error("Cloudflare Workers AI binding ([ai] in wrangler.toml) or API credentials (CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN / GEMINI_API_KEY) are not configured.");
-    error.status = 503;
-    throw error;
-  }
-
-  const model = "gemini-4-hydrogen";
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-  const bodyPayload: any = {
-    contents: [
-      {
-        role: "user",
-        parts: [{ text: userPrompt }]
-      }
-    ]
-  };
-
-  if (systemInstruction) {
-    bodyPayload.systemInstruction = {
-      parts: [{ text: systemInstruction }]
-    };
-  }
-
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "User-Agent": "aistudio-build"
-    },
-    body: JSON.stringify(bodyPayload)
+  const result = await executeTonygistsAiEngine(env, {
+    userPrompt,
+    systemInstruction,
+    model,
+    provider
   });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    let parsedErr: any = null;
-    try { parsedErr = JSON.parse(errText); } catch (e) {}
-    const errMsg = String(parsedErr?.error?.message || errText || "");
-    const lowerErr = errMsg.toLowerCase();
-    const errCode = Number(parsedErr?.error?.code || res.status);
-
-    if (res.status === 402 || errCode === 402 || lowerErr.includes("prepayment credits") || lowerErr.includes("credits are depleted")) {
-      const msg = cfError?.isAuthError
-        ? "Tonygists AI is currently unavailable: Gemini prepayment credits are depleted (manage billing in Google AI Studio) and the Cloudflare Workers AI token failed authentication."
-        : "Gemini API prepayment credits are depleted. Please manage billing in Google AI Studio (https://ai.studio/projects) or configure Cloudflare Workers AI.";
-      const err: any = new Error(msg);
-      err.status = 402;
-      throw err;
-    }
-
-    if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404) {
-      const err: any = new Error(
-        res.status === 404
-          ? `Gemini model "${model}" was not found or is unsupported.`
-          : "Gemini API key is invalid or lacks permission. Please verify GEMINI_API_KEY in Settings > Secrets."
-      );
-      err.status = res.status;
-      throw err;
-    }
-
-    if (res.status === 429 || lowerErr.includes("rate limit") || lowerErr.includes("quota exceeded") || lowerErr.includes("too many requests")) {
-      const err: any = new Error("Rate limit reached. Please wait a moment and try again.");
-      err.status = 429;
-      throw err;
-    }
-
-    const err: any = new Error(errMsg || `AI API returned HTTP ${res.status}`);
-    err.status = res.status;
-    throw err;
-  }
-
-  const data: any = await res.json();
-  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!text) {
-    throw new Error("No text was generated by Tonygists AI.");
-  }
-  return text.trim();
+  return result.text;
 }
 
 export function jsonResponse(data: any, status = 200, headers: Record<string, string> = {}): Response {
@@ -4665,8 +4537,14 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
   }
 
   // --------------------------------------------------------------------------
-  // 4b. Tonygists AI Endpoints (/api/gemini/* & /api/ai/*) via Cloudflare Workers AI
+  // 4b. Tonygists AI Endpoints (/api/gemini/* & /api/ai/*) Multi-Provider Engine
   // --------------------------------------------------------------------------
+
+  // GET /api/ai/status (Diagnostics - Never leaks keys)
+  if (path === "/api/ai/status" && method === "GET") {
+    const diag = getAiProviderDiagnostics(env);
+    return jsonResponse({ success: true, ...diag });
+  }
 
   // POST /api/gemini/zia-summary or /api/ai/summarize
   if ((path === "/api/gemini/zia-summary" || path === "/api/ai/summarize") && method === "POST") {
@@ -4683,21 +4561,25 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
       const systemInstruction = "You are Tonygists AI, the executive AI assistant for Tonygists Mail. Provide an authoritative, structured, and action-oriented summary of the email with clear bullet points. Highlight the main objective, essential facts, action items, and deadlines.";
       const userPrompt = `Summarize the following email details into 2-3 structured, executive bullet points. Focus on key information, deadlines, questions, or action items.\n\nSender: ${sender}\nSubject: ${subject}\nContent:\n"""\n${emailBody}\n"""`;
 
-      const summaryText = await callGeminiWorker(env, {
+      const aiResult = await executeTonygistsAiEngine(env, {
         userPrompt,
-        systemInstruction
+        systemInstruction,
+        provider: body.provider,
+        model: body.model
       });
 
       return jsonResponse({
         success: true,
-        summary: summaryText,
+        summary: aiResult.text,
         subject,
-        provider: env.AI ? "cloudflare-workers-ai" : "ai-fallback",
+        provider: aiResult.provider,
+        model: aiResult.model,
+        fallbackUsed: Boolean(aiResult.fallbackUsed),
         timestamp: Date.now()
       });
     } catch (err: any) {
       const status = [400, 401, 402, 403, 404, 429, 502, 503].includes(Number(err?.status)) ? Number(err.status) : 500;
-      if (status >= 500) console.error("[TONYGISTS AI WORKER ERROR] zia-summary:", err);
+      if (status >= 500) console.error("[TONYGISTS AI WORKER ERROR] zia-summary:", err?.message || err);
       return jsonResponse({ success: false, error: err.message || "Failed to generate email summary with Tonygists AI" }, status);
     }
   }
@@ -4734,20 +4616,24 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
         return jsonResponse({ success: false, error: "Invalid Tonygists AI action specified." }, 400);
       }
 
-      const generatedText = await callGeminiWorker(env, {
+      const aiResult = await executeTonygistsAiEngine(env, {
         userPrompt,
-        systemInstruction
+        systemInstruction,
+        provider: body.provider,
+        model: body.model
       });
 
       return jsonResponse({
         success: true,
-        text: generatedText,
+        text: aiResult.text,
         action,
-        provider: env.AI ? "cloudflare-workers-ai" : "ai-fallback"
+        provider: aiResult.provider,
+        model: aiResult.model,
+        fallbackUsed: Boolean(aiResult.fallbackUsed)
       });
     } catch (err: any) {
       const status = [400, 401, 402, 403, 404, 429, 502, 503].includes(Number(err?.status)) ? Number(err.status) : 500;
-      if (status >= 500) console.error("[TONYGISTS AI WORKER ERROR] zia-compose:", err);
+      if (status >= 500) console.error("[TONYGISTS AI WORKER ERROR] zia-compose:", err?.message || err);
       return jsonResponse({ success: false, error: err.message || "Failed to generate draft with Tonygists AI" }, status);
     }
   }
@@ -4764,19 +4650,23 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
       const systemInstruction = `You are replying as "${sender || "Client"}" to "${recipient || "User"}". Respond naturally, contextually, and professionally. Maintain consistency with the subject "${subject || "(No Subject)"}".`;
       const userPrompt = `Write a realistic, standard-length reply email to the message below.\n\nOriginal Email Subject: ${subject}\nOriginal Email Content:\n"""\n${emailContent}\n"""\n\nReturn the reply body text. Start directly with the greeting.`;
 
-      const replyText = await callGeminiWorker(env, {
+      const aiResult = await executeTonygistsAiEngine(env, {
         userPrompt,
-        systemInstruction
+        systemInstruction,
+        provider: body.provider,
+        model: body.model
       });
 
       return jsonResponse({
         success: true,
-        replyText: replyText || "Auto-response could not be created.",
-        provider: env.AI ? "cloudflare-workers-ai" : "ai-fallback"
+        replyText: aiResult.text || "Auto-response could not be created.",
+        provider: aiResult.provider,
+        model: aiResult.model,
+        fallbackUsed: Boolean(aiResult.fallbackUsed)
       });
     } catch (err: any) {
       const status = [400, 401, 402, 403, 404, 429, 502, 503].includes(Number(err?.status)) ? Number(err.status) : 500;
-      if (status >= 500) console.error("[TONYGISTS AI WORKER ERROR] ai-reply:", err);
+      if (status >= 500) console.error("[TONYGISTS AI WORKER ERROR] ai-reply:", err?.message || err);
       return jsonResponse({ success: false, error: err.message || "Failed to generate auto-reply" }, status);
     }
   }

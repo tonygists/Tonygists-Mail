@@ -2642,6 +2642,22 @@ export const dbService = {
         if (res.ok && data && data.success && Array.isArray(data.emails)) {
           latestApiEmails = data.emails.map(normalizeApiMailboxItem);
           hasFetchedApi = true;
+          if (cleanFolder !== "trash") {
+            const liveIds: string[] = [];
+            for (const em of latestApiEmails as any[]) {
+              if (!em) continue;
+              const f = String(em.folder || "inbox").trim().toLowerCase();
+              if (f !== "trash" && !em.deleted && !em.trashedAt && !findProtectedUserMutation(em)) {
+                if (em.id) liveIds.push(String(em.id));
+                if (em.messageId) liveIds.push(String(em.messageId));
+                if (em.resendMessageId) liveIds.push(String(em.resendMessageId));
+              }
+            }
+            if (liveIds.length > 0) {
+              removeClientTrashed(liveIds);
+              removeClientTombstone(liveIds);
+            }
+          }
           const serverHasMore = typeof data.hasMore === "boolean" ? data.hasMore : data.emails.length >= limitCount;
           callbacks?.onHasMore?.(serverHasMore);
           callbacks?.onError?.(null);
@@ -2692,6 +2708,20 @@ export const dbService = {
           if (fbRes.ok && fbData && fbData.success && Array.isArray(fbData.emails)) {
             latestApiEmails = fbData.emails.map(normalizeApiMailboxItem);
             hasFetchedApi = true;
+            const liveIds: string[] = [];
+            for (const em of latestApiEmails as any[]) {
+              if (!em) continue;
+              const f = String(em.folder || "inbox").trim().toLowerCase();
+              if (f !== "trash" && !em.deleted && !em.trashedAt && !findProtectedUserMutation(em)) {
+                if (em.id) liveIds.push(String(em.id));
+                if (em.messageId) liveIds.push(String(em.messageId));
+                if (em.resendMessageId) liveIds.push(String(em.resendMessageId));
+              }
+            }
+            if (liveIds.length > 0) {
+              removeClientTrashed(liveIds);
+              removeClientTombstone(liveIds);
+            }
             callbacks?.onHasMore?.(typeof fbData.hasMore === "boolean" ? fbData.hasMore : fbData.emails.length >= limitCount);
             callbacks?.onError?.(null);
             callbacks?.onLoadingChange?.(false);
@@ -2765,6 +2795,11 @@ export const dbService = {
       });
       const data = await safeParseJson(res);
       if (res.ok && data?.success && typeof data.unreadCount === "number") {
+        try {
+          if (typeof window !== "undefined" && window.localStorage) {
+            localStorage.setItem(`tg_mail_unread_${cleanMailboxId}`, String(data.unreadCount));
+          }
+        } catch (e) {}
         return data.unreadCount;
       }
     } catch (e) {}

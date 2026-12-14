@@ -4090,7 +4090,8 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
              AND trashed_at IS NULL`
         ).bind(requestedMailbox, requestedMailbox, requestedMailbox).all().catch(() => null);
         if (countRes && Array.isArray(countRes.results)) {
-          const statesMap = await loadD1EmailUserStatesMap(env);
+          const matchedIds = countRes.results.map((r: any) => String(r?.id || "").trim()).filter(Boolean);
+          const statesMap = await loadD1EmailUserStatesForIds(env, matchedIds);
           const matchesRecip = (toField: string, target: string) =>
             Boolean(toField && target && toField.toLowerCase().split(/[\s,;<>()[\]"']+/).filter(Boolean).includes(target));
           d1Unread = countRes.results.filter((row: any) => {
@@ -4234,9 +4235,6 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
         }
       }
 
-      const d1UserStatesMap = await loadD1EmailUserStatesMap(env);
-      const overlaidD1 = d1Matched.map((email: any) => applyUserStateOverlayToEmail(email, d1UserStatesMap));
-
       const matchesMailboxForFolder = (email: any): boolean => {
         if (!email) return false;
         const mbId = String(email.mailboxId || "").toLowerCase().trim();
@@ -4250,11 +4248,20 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
       };
 
       // 2. Collect in-memory emails matching mailbox not already fetched from D1
-      const dbIds = new Set(overlaidD1.map(m => String(m.id || "").trim().toLowerCase()));
+      const dbIds = new Set(d1Matched.map(m => String(m.id || "").trim().toLowerCase()));
       const memEmails = Object.values(inMemoryEdgeDb.emails).filter((email: any) => {
         if (!email || dbIds.has(String(email.id || "").trim().toLowerCase())) return false;
         return matchesMailboxForFolder(email);
       });
+
+      const targetOverlayIds = Array.from(
+        new Set([
+          ...d1Matched.map((m: any) => String(m?.id || "").trim()),
+          ...memEmails.map((m: any) => String(m?.id || "").trim())
+        ].filter(Boolean))
+      );
+      const d1UserStatesMap = await loadD1EmailUserStatesForIds(env, targetOverlayIds);
+      const overlaidD1 = d1Matched.map((email: any) => applyUserStateOverlayToEmail(email, d1UserStatesMap));
       const overlaidMem = memEmails.map((email: any) => applyUserStateOverlayToEmail(email, d1UserStatesMap));
 
       const matchesFolder = (email: any) => {

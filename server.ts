@@ -517,10 +517,13 @@ function mirrorEmailUpsertToEdge(emailObj: any): void {
   if (!REMOTE_EDGE_SYNC_URL || !emailObj || !emailObj.id) return;
   const mbId = String(emailObj.mailboxId || emailObj.ownerId || "").trim().toLowerCase();
   if (!mbId) return;
+  const isDeleted = Boolean(emailObj.deleted);
   const normalized = {
     ...emailObj,
     mailboxId: mbId,
     ownerId: String(emailObj.ownerId || mbId).trim().toLowerCase(),
+    deleted: isDeleted,
+    trashedAt: isDeleted ? (emailObj.trashedAt ?? Date.now()) : null,
     updatedAt: Number(emailObj.updatedAt || Date.now())
   };
   void postEdgeLocalDb({
@@ -625,14 +628,16 @@ async function syncMailboxFromEdge(mailboxId: string, folders: string[] = ["inbo
         updatedCount++;
       } else if (remoteUpdatedAt > localUpdatedAt) {
         const readBool = Boolean(remoteItem.read === true || remoteItem.read === 1 || remoteItem.isRead === true);
+        const isRemoteDeleted = Boolean(remoteItem.deleted);
         const patch = {
           read: readBool,
           isRead: readBool,
           starred: Boolean(remoteItem.starred),
           flagged: Boolean(remoteItem.flagged),
           folder: String(remoteItem.folder || existing.folder || "inbox").trim().toLowerCase(),
-          deleted: Boolean(remoteItem.deleted),
-          trashedAt: remoteItem.trashedAt ?? null,
+          deleted: isRemoteDeleted,
+          trashedAt: isRemoteDeleted ? (remoteItem.trashedAt ?? existing.trashedAt ?? null) : null,
+          restoredAt: remoteItem.restoredAt ?? existing.restoredAt ?? null,
           labels: Array.isArray(remoteItem.labels) ? remoteItem.labels : (existing.labels || []),
           updatedAt: remoteUpdatedAt
         };
@@ -9854,7 +9859,7 @@ app.all(["/api/mail/sync-receiving", "/api/inbound/sync"], async (req, res) => {
     const result = await syncAllInboundReceivingEmails();
     const user = getAuthenticatedUser(req);
     const reqMb = String(req.query.userEmail || req.body?.mailboxId || user?.mailboxId || user?.email || "tony@tonygists.name.ng").trim().toLowerCase();
-    const edgeSynced = await syncMailboxFromEdge(reqMb, ["inbox", "sent", "trash"], 5000).catch(() => 0);
+    const edgeSynced = await syncMailboxFromEdge(reqMb, ["inbox", "sent", "trash", "archive"], 5000).catch(() => 0);
     return res.json({
       success: true,
       message: `Inbound email synchronization completed. Ingested ${result.totalSaved} new emails out of ${result.totalFetched} total on Resend.`,

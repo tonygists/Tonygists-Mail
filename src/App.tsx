@@ -236,7 +236,23 @@ export default function App() {
   const [customFolders, setCustomFolders] = useState<Folder[]>([]);
   const [customLabels, setCustomLabels] = useState<Label[]>([]);
   const [inboxUnreadCount, setInboxUnreadCount] = useState<number>(0);
-  const [serverUnreadCount, setServerUnreadCount] = useState<number | null>(null);
+  const [serverUnreadCount, setServerUnreadCount] = useState<number | null>(() => {
+    try {
+      const userSaved = localStorage.getItem("tg_mail_user");
+      if (!userSaved) return null;
+      const mbSaved = localStorage.getItem("tg_active_mailbox");
+      const mbObj = mbSaved ? JSON.parse(mbSaved) : null;
+      const uObj = JSON.parse(userSaved);
+      const mbId = String(mbObj?.id || uObj?.mailboxId || uObj?.email || "").trim().toLowerCase();
+      if (!mbId) return null;
+      const cachedCount = localStorage.getItem(`tg_mail_unread_${mbId}`);
+      if (cachedCount !== null && cachedCount !== "") {
+        const parsed = Number(cachedCount);
+        if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+      }
+    } catch (e) {}
+    return null;
+  });
 
   // Keep activeMailbox persisted to localStorage
   useEffect(() => {
@@ -428,7 +444,15 @@ export default function App() {
     setEmails([]);
     setEmailsError(null);
     setEmailsHasMore(false);
-    setServerUnreadCount(null);
+    let nextCachedUnread: number | null = null;
+    try {
+      const cachedCount = localStorage.getItem(`tg_mail_unread_${activeMailbox.id.trim().toLowerCase()}`);
+      if (cachedCount !== null && cachedCount !== "") {
+        const parsed = Number(cachedCount);
+        if (Number.isFinite(parsed) && parsed >= 0) nextCachedUnread = parsed;
+      }
+    } catch (e) {}
+    setServerUnreadCount(nextCachedUnread);
     setCurrentFolder("inbox");
     setEmailLimit(20);
     setActiveLabels([]);

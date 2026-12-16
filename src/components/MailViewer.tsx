@@ -531,7 +531,7 @@ export function SecureEmailIframe({ html, attachments }: SecureEmailIframeProps)
             color: #334155;
             background-color: #ffffff;
             margin: 0;
-            padding: 8px 8px 24px 8px;
+            padding: 8px;
             word-wrap: break-word;
             word-break: break-word;
           }
@@ -557,7 +557,7 @@ export function SecureEmailIframe({ html, attachments }: SecureEmailIframeProps)
           }
         </style>
       </head>
-      <body style="margin:0; padding:4px 4px 20px 4px;">
+      <body style="margin:0; padding:4px;">
         ${sanitizedHtml}
       </body>
     </html>
@@ -569,13 +569,11 @@ export function SecureEmailIframe({ html, attachments }: SecureEmailIframeProps)
       srcDoc={finalSrcDoc}
       title="Secure Email Body Frame"
       sandbox="allow-popups allow-popups-to-escape-sandbox"
-      className="w-full block transition-all duration-150"
+      className="w-full transition-all duration-150"
       style={{
         height: height,
         minHeight: "320px",
-        width: "100%",
-        border: "none",
-        display: "block"
+        border: "none"
       }}
     />
   );
@@ -1464,7 +1462,7 @@ export default function MailViewer({
   const replyToAddress = (activeEmail as any).replyTo || (email as any).replyTo || "";
 
   return (
-    <div id="mail-viewer" className="flex-1 min-h-0 bg-slate-50 dark:bg-slate-900 flex flex-col h-full overflow-hidden select-text">
+    <div id="mail-viewer" className="flex-1 bg-slate-50 dark:bg-slate-900 flex flex-col h-full overflow-hidden select-text">
       
       {/* 1. Detail top toolbar */}
       <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-white dark:bg-slate-900 flex-shrink-0 shadow-sm">
@@ -1675,13 +1673,10 @@ export default function MailViewer({
       </div>
 
       {/* Main viewer workspace split: Content on left, Zia AI assistant on right */}
-      <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden bg-slate-50 dark:bg-slate-950">
+      <div className="flex-1 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden bg-slate-50 dark:bg-slate-950">
         
-        {/* Email content reading column: independent scroll container + dedicated bottom action bar */}
-        <div className="flex-none lg:flex-1 min-w-0 lg:min-h-0 flex flex-col lg:overflow-hidden bg-white dark:bg-slate-900">
-          
-          {/* Independently scrollable email content area with generous bottom breathing room */}
-          <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto p-4 sm:p-6 pb-8 space-y-4">
+        {/* Email content reading pane */}
+        <div className="flex-1 p-4 sm:p-6 overflow-y-visible lg:overflow-y-auto space-y-4 bg-white dark:bg-slate-900 min-w-0 flex flex-col">
           
           {/* Metadata Clean Header (Requirement 3 & 4 - Hides internal IDs/payloads) */}
           <div className="p-5 border border-slate-200 dark:border-slate-800 rounded-xl bg-slate-50/50 dark:bg-slate-950/35 space-y-3.5 shadow-3xs">
@@ -1764,22 +1759,22 @@ export default function MailViewer({
             )}
           </div>
 
-          {/* Tab Workspaces (natural block flow prevents flex clamping and iframe overflow overlap) */}
-          <div className="w-full space-y-4 pb-2">
+          {/* Tab Workspaces */}
+          <div className="flex-1 min-h-[250px] flex flex-col">
             
             {/* 1. EMAIL TAB BODY */}
             {activeTab === "email" && (
-              <div className="space-y-4">
+              <div className="space-y-4 flex-1 flex flex-col">
                 {/* Progressive Loading Stages */}
                 {(loadingStage === "loading-email" || loadingStage === "retrieving-message" || healing) ? (
-                  <div className="border border-dashed border-blue-250 dark:border-blue-800 rounded-xl p-8 flex flex-col items-center justify-center text-center select-none bg-blue-50/10 dark:bg-blue-950/5 min-h-[200px]">
+                  <div className="flex-1 border border-dashed border-blue-250 dark:border-blue-800 rounded-xl p-8 flex flex-col items-center justify-center text-center select-none bg-blue-50/10 dark:bg-blue-950/5 min-h-[200px]">
                     <Loader2 className="w-8 h-8 text-blue-500 animate-spin mb-3" />
                     <p className="text-sm font-semibold text-blue-600 dark:text-blue-400">Loading email...</p>
                     <p className="text-xs text-slate-400 dark:text-slate-500 mt-1.5">Retrieving complete message body...</p>
                   </div>
                 ) : finalHtmlBody ? (
                   /* Safe Sanitized HTML View */
-                  <div className="bg-white border border-slate-200 dark:border-slate-800 rounded-xl p-3 sm:p-5 select-text shadow-3xs max-w-full overflow-x-auto overflow-y-hidden">
+                  <div className="bg-white border border-slate-150 dark:border-slate-800 rounded-xl p-3 sm:p-5 select-text shadow-3xs min-h-[200px] flex-1 max-w-full overflow-x-auto">
                     <SecureEmailIframe 
                       html={linkifyHtml(finalHtmlBody)} 
                       attachments={mergedAttachments} 
@@ -1787,21 +1782,21 @@ export default function MailViewer({
                   </div>
                 ) : extracted.text ? (
                   /* Plain Text View */
-                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-6 select-text shadow-3xs min-h-[200px] max-w-full overflow-x-auto">
+                  <div className="bg-white dark:bg-slate-900 border border-slate-150 dark:border-slate-800 rounded-xl p-4 sm:p-6 select-text shadow-3xs min-h-[200px] flex-1 max-w-full overflow-x-auto">
                     <div className="font-sans text-sm text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-wrap break-words select-text">
                       {renderPlainTextWithLinks(extracted.text)}
                     </div>
                   </div>
                 ) : rawBodyFallback ? (
                   /* Raw Body / Snippet Fallback View */
-                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-6 select-text shadow-3xs min-h-[200px] max-w-full overflow-x-auto">
+                  <div className="bg-white dark:bg-slate-900 border border-slate-150 dark:border-slate-800 rounded-xl p-4 sm:p-6 select-text shadow-3xs min-h-[200px] flex-1 max-w-full overflow-x-auto">
                     <div className="font-mono text-xs text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-wrap break-words select-text">
                       {renderPlainTextWithLinks(rawBodyFallback)}
                     </div>
                   </div>
                 ) : (
                   /* Clean Empty Body Banner with Re-sync */
-                  <div className="border border-dashed border-slate-200 dark:border-slate-800 rounded-xl p-8 flex flex-col items-center justify-center text-center select-none bg-slate-50/50 dark:bg-slate-950/20 min-h-[200px]">
+                  <div className="flex-1 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl p-8 flex flex-col items-center justify-center text-center select-none bg-slate-50/50 dark:bg-slate-950/20 min-h-[200px]">
                     <Info className="w-8 h-8 text-slate-400 dark:text-slate-600 mb-2.5" />
                     <p className="text-base font-semibold text-slate-600 dark:text-slate-400 max-w-md text-center">
                       This email has no message body content.
@@ -2055,25 +2050,20 @@ export default function MailViewer({
               </div>
             )}
           </div>
-          </div>
 
-          {/* Dedicated bottom email action toolbar (non-overlapping, high-contrast, responsive) */}
-          <div className="flex-shrink-0 px-4 sm:px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center gap-2.5 select-none shadow-[0_-2px_8px_rgba(15,23,42,0.04)] relative z-10">
-            <button
-              type="button"
+          {/* Action reply/forward buttons at bottom */}
+          <div className="mt-8 pt-5 border-t border-slate-200 dark:border-slate-800 flex space-x-2.5 flex-shrink-0 select-none">
+            <button 
               onClick={() => onTriggerComposeAction("reply", activeEmail)}
-              className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 min-h-[40px] bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white rounded-lg text-xs font-bold cursor-pointer transition-colors shadow-xs whitespace-nowrap shrink-0"
+              className="px-5 py-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white rounded-lg text-xs font-bold cursor-pointer transition-colors shadow-3xs"
             >
-              <CornerUpLeft className="w-3.5 h-3.5" />
-              <span>Reply</span>
+              Reply
             </button>
-            <button
-              type="button"
+            <button 
               onClick={() => onTriggerComposeAction("forward", activeEmail)}
-              className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 min-h-[40px] bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 active:bg-slate-200 dark:active:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg text-xs font-bold cursor-pointer transition-colors shadow-2xs whitespace-nowrap shrink-0"
+              className="px-5 py-2 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer transition-colors"
             >
-              <CornerUpRight className="w-3.5 h-3.5" />
-              <span>Forward</span>
+              Forward
             </button>
           </div>
         </div>

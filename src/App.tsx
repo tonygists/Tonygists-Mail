@@ -1633,11 +1633,11 @@ export default function App() {
 
             {/* Right Detailed Reading Area */}
             <div className={`
-              flex-1 min-w-0 h-full bg-white flex flex-col overflow-hidden
+              flex-1 min-w-0 min-h-0 h-full bg-white flex flex-col overflow-hidden
               ${currentMobilePanel !== "viewer" || !selectedEmail ? "hidden md:flex" : "flex"}
             `}>
               {selectedEmail ? (
-                <div className="flex-1 flex flex-col overflow-hidden relative">
+                <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative">
                   
                   {/* Mobile Back Button */}
                   <div className="md:hidden px-4 py-2 bg-gray-50 border-b border-gray-100 flex items-center">

@@ -21,6 +21,7 @@ import {
   Network
 } from "lucide-react";
 import CustomDomainsManager from "./CustomDomainsManager";
+import ErrorBoundary from "./ErrorBoundary";
 
 interface SettingsPanelProps {
   activeMailbox: Mailbox | null;
@@ -552,10 +553,12 @@ export default function SettingsPanel({
           {/* CUSTOM DOMAINS & DNS */}
           {activeSection === "custom-domains" && (
             <div className="h-full flex flex-col">
-              <CustomDomainsManager 
-                currentUserEmail={currentUserEmail || "tonygiststv@gmail.com"} 
-                onBackToMail={onClose}
-              />
+              <ErrorBoundary fallbackTitle="Unable to display Custom Domains & DNS">
+                <CustomDomainsManager 
+                  currentUserEmail={currentUserEmail || "tonygiststv@gmail.com"} 
+                  onBackToMail={onClose}
+                />
+              </ErrorBoundary>
             </div>
           )}
           

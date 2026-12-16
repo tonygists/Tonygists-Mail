@@ -214,17 +214,240 @@ function decodeEmailBody(body: string): string {
   return result;
 }
 
-// Lightweight HTML sanitizer to strip active content, script tags, and inline handlers for secure execution
-function sanitizeEmailHtml(html: string): string {
+// Safely normalize and validate link hrefs inside untrusted email content
+export function normalizeSafeEmailHref(rawHref: string): { href: string; isExternal: boolean; isBlocked: boolean } {
+  const cleaned = String(rawHref || "").replace(/[\u0000-\u001F\u007F]+/g, "").trim();
+  if (!cleaned) {
+    return { href: "#", isExternal: false, isBlocked: true };
+  }
+  if (cleaned.startsWith("#")) {
+    return { href: cleaned, isExternal: false, isBlocked: false };
+  }
+  if (cleaned.startsWith("//")) {
+    return { href: `https:${cleaned}`, isExternal: true, isBlocked: false };
+  }
+  if (/^www\./i.test(cleaned)) {
+    return { href: `https://${cleaned}`, isExternal: true, isBlocked: false };
+  }
+
+  const schemeMatch = cleaned.match(/^([a-z][a-z0-9+.-]*):/i);
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase();
+    if (scheme === "http" || scheme === "https" || scheme === "mailto" || scheme === "tel" || scheme === "sms") {
+      return { href: cleaned, isExternal: true, isBlocked: false };
+    }
+    if (scheme === "data" && /^data:text\/calendar\b/i.test(cleaned)) {
+      return { href: cleaned, isExternal: true, isBlocked: false };
+    }
+    return { href: "#", isExternal: false, isBlocked: true };
+  }
+
+  // Bare domain-like links (e.g. "example.com/verify") without protocol
+  if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:[/?#:]|$)/i.test(cleaned)) {
+    return { href: `https://${cleaned}`, isExternal: true, isBlocked: false };
+  }
+
+  return { href: "#", isExternal: false, isBlocked: true };
+}
+
+function splitTrailingUrlPunctuation(rawUrl: string): { url: string; trailing: string } {
+  let url = rawUrl;
+  let trailing = "";
+
+  while (url.length > 0) {
+    const lastChar = url[url.length - 1];
+    if (/[.,;:!?'"<>]/.test(lastChar)) {
+      trailing = lastChar + trailing;
+      url = url.slice(0, -1);
+      continue;
+    }
+    if (lastChar === ")" || lastChar === "]" || lastChar === "}") {
+      const openChar = lastChar === ")" ? "(" : lastChar === "]" ? "[" : "{";
+      const openCount = (url.match(new RegExp(`\\${openChar}`, "g")) || []).length;
+      const closeCount = (url.match(new RegExp(`\\${lastChar}`, "g")) || []).length;
+      if (closeCount > openCount) {
+        trailing = lastChar + trailing;
+        url = url.slice(0, -1);
+        continue;
+      }
+    }
+    break;
+  }
+
+  return { url, trailing };
+}
+
+// Lightweight HTML sanitizer to strip active content, script tags, base tags, refresh redirects, and inline handlers
+export function sanitizeEmailHtml(html: string): string {
   if (!html) return "";
   let clean = html;
   clean = clean.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
   clean = clean.replace(/<(iframe|object|embed|form)\b[^>]*>[\s\S]*?<\/\1>/gi, "");
-  clean = clean.replace(/<(iframe|object|embed)\b[^>]*\/?>/gi, "");
+  clean = clean.replace(/<(iframe|object|embed|base)\b[^>]*\/?>/gi, "");
+  clean = clean.replace(/<meta\b[^>]*http-equiv\s*=\s*["']?\s*refresh\b[^>]*\/?>/gi, "");
   clean = clean.replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
-  clean = clean.replace(/(href|src)\s*=\s*["']\s*javascript:[^"']*["']/gi, '$1="#"');
-  clean = clean.replace(/src\s*=\s*["']\s*data:text\/html[^"']*["']/gi, 'src="#"');
+  clean = clean.replace(/(href|xlink:href|src|action)\s*=\s*(["'])\s*(?:javascript|vbscript):[^"']*\2/gi, '$1="#"');
+  clean = clean.replace(/(href|xlink:href|src|action)\s*=\s*(?:javascript|vbscript):[^\s>]*/gi, '$1="#"');
+  clean = clean.replace(/(href|src)\s*=\s*(["'])\s*data:text\/html[^"']*\2/gi, '$1="#"');
   return clean;
+}
+
+// Normalize all <a>/<area> links to open in new tabs cleanly and linkify bare URLs in HTML text nodes
+export function linkifyEmailHtml(htmlStr: string): string {
+  if (!htmlStr) return "";
+  if (typeof window === "undefined" || typeof DOMParser === "undefined") {
+    return htmlStr.replace(/<a\b([^>]*\bhref\s*=\s*["'](?:https?:\/\/|mailto:|tel:)[^"']+["'][^>]*)>/gi, (full, attrs) => {
+      const stripped = attrs
+        .replace(/\btarget\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+        .replace(/\brel\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+      return `<a ${stripped.trim()} target="_blank" rel="noopener noreferrer">`;
+    });
+  }
+
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(htmlStr, "text/html");
+
+    // 1. Ensure all existing <a> and <area> links open safely outside the sandboxed iframe
+    doc.querySelectorAll("a, area").forEach((el) => {
+      const rawHref = el.getAttribute("href") || el.getAttribute("xlink:href") || "";
+      const normalized = normalizeSafeEmailHref(rawHref);
+      el.setAttribute("href", normalized.href);
+
+      if (normalized.isBlocked || !normalized.isExternal) {
+        el.removeAttribute("target");
+        el.removeAttribute("rel");
+      } else {
+        el.setAttribute("target", "_blank");
+        el.setAttribute("rel", "noopener noreferrer");
+      }
+    });
+
+    // 2. Linkify plain-text https://, http://, and www. URLs outside links/scripts/styles
+    const walk = (node: Node) => {
+      if (
+        node.nodeName === "SCRIPT" ||
+        node.nodeName === "STYLE" ||
+        node.nodeName === "A" ||
+        node.nodeName === "AREA" ||
+        node.nodeName === "IMG" ||
+        node.nodeName === "TEXTAREA" ||
+        node.nodeName === "TITLE" ||
+        node.nodeName === "NOSCRIPT"
+      ) {
+        return;
+      }
+
+      if (node.nodeType === Node.TEXT_NODE) {
+        const text = node.textContent || "";
+        const searchRegex = /((?:https?:\/\/|www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+)[^\s<"']*)/gi;
+        if (!searchRegex.test(text)) return;
+        searchRegex.lastIndex = 0;
+
+        const parent = node.parentNode;
+        if (!parent) return;
+
+        const fragment = doc.createDocumentFragment();
+        let lastIndex = 0;
+        let match: RegExpExecArray | null;
+
+        while ((match = searchRegex.exec(text)) !== null) {
+          const rawMatch = match[0];
+          const index = match.index;
+          const { url, trailing } = splitTrailingUrlPunctuation(rawMatch);
+
+          if (index > lastIndex) {
+            fragment.appendChild(doc.createTextNode(text.substring(lastIndex, index)));
+          }
+
+          if (url) {
+            const normalized = normalizeSafeEmailHref(url);
+            if (!normalized.isBlocked && normalized.isExternal) {
+              const a = doc.createElement("a");
+              a.setAttribute("href", normalized.href);
+              a.setAttribute("target", "_blank");
+              a.setAttribute("rel", "noopener noreferrer");
+              a.setAttribute("style", "color: #2563eb; text-decoration: underline; word-break: break-all;");
+              a.textContent = url;
+              fragment.appendChild(a);
+            } else {
+              fragment.appendChild(doc.createTextNode(url));
+            }
+          }
+
+          if (trailing) {
+            fragment.appendChild(doc.createTextNode(trailing));
+          }
+
+          lastIndex = index + rawMatch.length;
+        }
+
+        if (lastIndex < text.length) {
+          fragment.appendChild(doc.createTextNode(text.substring(lastIndex)));
+        }
+
+        parent.replaceChild(fragment, node);
+      } else {
+        Array.from(node.childNodes).forEach(walk);
+      }
+    };
+
+    walk(doc.body);
+    return doc.body.innerHTML;
+  } catch (err) {
+    console.error("Error linkifying HTML:", err);
+    return htmlStr;
+  }
+}
+
+function renderPlainTextWithLinks(text: string) {
+  if (!text) return null;
+  const regex = /((?:https?:\/\/|www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+)[^\s<"']*)/gi;
+  const nodes: any[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let keyIdx = 0;
+
+  while ((match = regex.exec(text)) !== null) {
+    const rawMatch = match[0];
+    const index = match.index;
+    const { url, trailing } = splitTrailingUrlPunctuation(rawMatch);
+
+    if (index > lastIndex) {
+      nodes.push(text.substring(lastIndex, index));
+    }
+
+    if (url) {
+      const normalized = normalizeSafeEmailHref(url);
+      if (!normalized.isBlocked && normalized.isExternal) {
+        nodes.push(
+          <a
+            key={`pt-link-${keyIdx++}`}
+            href={normalized.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-blue-600 dark:text-blue-400 font-medium underline hover:text-blue-700 dark:hover:text-blue-300 break-all cursor-pointer"
+          >
+            {url}
+          </a>
+        );
+      } else {
+        nodes.push(url);
+      }
+    }
+
+    if (trailing) {
+      nodes.push(trailing);
+    }
+
+    lastIndex = index + rawMatch.length;
+  }
+
+  if (lastIndex < text.length) {
+    nodes.push(text.substring(lastIndex));
+  }
+
+  return nodes.length > 0 ? nodes : text;
 }
 
 // Secure Iframe sandbox renderer for isolated responsive email templates
@@ -233,9 +456,9 @@ interface SecureEmailIframeProps {
   attachments?: any[];
 }
 
-function SecureEmailIframe({ html, attachments }: SecureEmailIframeProps) {
+export function SecureEmailIframe({ html, attachments }: SecureEmailIframeProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const [height, setHeight] = useState("300px");
+  const [height, setHeight] = useState("420px");
 
   useEffect(() => {
     const handleResize = () => {
@@ -245,12 +468,13 @@ function SecureEmailIframe({ html, attachments }: SecureEmailIframeProps) {
           if (doc && doc.body) {
             doc.body.style.margin = "0";
             doc.body.style.padding = "0";
-            doc.body.style.overflow = "hidden";
             const scrollHeight = doc.documentElement.scrollHeight || doc.body.scrollHeight;
-            setHeight(`${scrollHeight + 24}px`);
+            if (scrollHeight > 100) {
+              setHeight(`${scrollHeight + 24}px`);
+            }
           }
         } catch (e) {
-          // Fallback to manual height bounds
+          // Cross-origin opaque sandbox fallback
         }
       }
     };
@@ -260,7 +484,6 @@ function SecureEmailIframe({ html, attachments }: SecureEmailIframeProps) {
       iframe.addEventListener("load", handleResize);
     }
 
-    // Dynamic resize checker for shifting layouts
     const interval = setInterval(handleResize, 600);
 
     return () => {
@@ -290,15 +513,16 @@ function SecureEmailIframe({ html, attachments }: SecureEmailIframeProps) {
     });
   }
 
-  const sanitizedHtml = sanitizeEmailHtml(processedHtml);
+  const sanitizedHtml = linkifyEmailHtml(sanitizeEmailHtml(processedHtml));
 
-  // Wrap in a high-fidelity mobile-ready responsive shell
+  // Wrap in a mobile-ready responsive shell with <base target="_blank"> so all links escape the iframe
   const finalSrcDoc = `
     <!DOCTYPE html>
     <html style="margin:0; padding:0;">
       <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <base target="_blank">
         <style>
           body {
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -322,6 +546,8 @@ function SecureEmailIframe({ html, attachments }: SecureEmailIframeProps) {
           a {
             color: #2563eb;
             text-decoration: underline;
+            cursor: pointer;
+            pointer-events: auto;
           }
           @media (prefers-color-scheme: dark) {
             body {
@@ -346,8 +572,8 @@ function SecureEmailIframe({ html, attachments }: SecureEmailIframeProps) {
       className="w-full transition-all duration-150"
       style={{
         height: height,
-        border: "none",
-        overflow: "hidden"
+        minHeight: "320px",
+        border: "none"
       }}
     />
   );
@@ -1125,77 +1351,7 @@ export default function MailViewer({
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const linkifyHtml = (htmlStr: string) => {
-    if (!htmlStr) return "";
-    if (typeof window === "undefined") return htmlStr;
-    try {
-      const parser = new DOMParser();
-      const doc = parser.parseFromString(htmlStr, "text/html");
-      
-      const walk = (node: Node) => {
-        // Skip script, style, anchor, and image tags
-        if (
-          node.nodeName === "SCRIPT" || 
-          node.nodeName === "STYLE" || 
-          node.nodeName === "A" || 
-          node.nodeName === "IMG"
-        ) {
-          return;
-        }
-        
-        if (node.nodeType === Node.TEXT_NODE) {
-          const text = node.textContent || "";
-          const urlRegex = /(https?:\/\/[^\s<"']+)/gi;
-          if (urlRegex.test(text)) {
-            const parent = node.parentNode;
-            if (parent) {
-              const fragment = doc.createDocumentFragment();
-              let lastIndex = 0;
-              let match;
-              
-              const searchRegex = /(https?:\/\/[^\s<"']+)/gi;
-              while ((match = searchRegex.exec(text)) !== null) {
-                const url = match[0];
-                const index = match.index;
-                
-                // Add text before match
-                if (index > lastIndex) {
-                  fragment.appendChild(doc.createTextNode(text.substring(lastIndex, index)));
-                }
-                
-                // Add anchor tag
-                const a = doc.createElement("a");
-                a.setAttribute("href", url);
-                a.setAttribute("target", "_blank");
-                a.setAttribute("rel", "noopener noreferrer");
-                a.className = "text-blue-600 font-bold hover:underline select-text cursor-pointer";
-                a.textContent = url;
-                fragment.appendChild(a);
-                
-                lastIndex = index + url.length;
-              }
-              
-              // Add remaining text
-              if (lastIndex < text.length) {
-                fragment.appendChild(doc.createTextNode(text.substring(lastIndex)));
-              }
-              
-              parent.replaceChild(fragment, node);
-            }
-          }
-        } else {
-          const children = Array.from(node.childNodes);
-          children.forEach(walk);
-        }
-      };
-      
-      walk(doc.body);
-      return doc.body.innerHTML;
-    } catch (err) {
-      console.error("Error linkifying HTML:", err);
-      return htmlStr;
-    }
-  };
+  const linkifyHtml = (htmlStr: string) => linkifyEmailHtml(htmlStr);
 
   const handleToggleLabel = (labelName: string) => {
     const currentLabels = activeEmail.labels || [];
@@ -1628,14 +1784,14 @@ export default function MailViewer({
                   /* Plain Text View */
                   <div className="bg-white dark:bg-slate-900 border border-slate-150 dark:border-slate-800 rounded-xl p-4 sm:p-6 select-text shadow-3xs min-h-[200px] flex-1 max-w-full overflow-x-auto">
                     <div className="font-sans text-sm text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-wrap break-words select-text">
-                      {extracted.text}
+                      {renderPlainTextWithLinks(extracted.text)}
                     </div>
                   </div>
                 ) : rawBodyFallback ? (
                   /* Raw Body / Snippet Fallback View */
                   <div className="bg-white dark:bg-slate-900 border border-slate-150 dark:border-slate-800 rounded-xl p-4 sm:p-6 select-text shadow-3xs min-h-[200px] flex-1 max-w-full overflow-x-auto">
                     <div className="font-mono text-xs text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-wrap break-words select-text">
-                      {rawBodyFallback}
+                      {renderPlainTextWithLinks(rawBodyFallback)}
                     </div>
                   </div>
                 ) : (

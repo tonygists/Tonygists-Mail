@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { Domain, Mailbox, Alias, MailingList, UserAccount, Activity, Email, AuditLog, AdminNotification, VisitorLog, AnalyticsStats } from "../types";
 import { dbService, getAuthHeaders } from "../dbService";
+import { SecureEmailIframe } from "./MailViewer";
 import { 
   Globe, 
   UserPlus, 
@@ -63,6 +64,7 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import CustomDomainsManager from "./CustomDomainsManager";
+import ErrorBoundary from "./ErrorBoundary";
 
 interface AdminConsoleProps {
   domains: Domain[];
@@ -321,6 +323,76 @@ export default function AdminConsole({
   // System Diagnostics State
   const [diagnosticsData, setDiagnosticsData] = useState<any | null>(null);
   const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
+
+  const normalizeDiagnosticsPayload = (payload: any) => {
+    if (!payload || typeof payload !== "object") return null;
+    const d = payload.diagnostics || payload;
+    const mapLegacy = (item: any, topLevel?: any) => {
+      if (item && typeof item === "object" && (item.status || item.details)) {
+        const status = item.status || (item.passed === true ? "ok" : item.passed === false ? "error" : "warning");
+        return {
+          status,
+          latencyMs: item.latencyMs,
+          details: item.details || "Operational"
+        };
+      }
+      if (topLevel && typeof topLevel === "object") {
+        const rawStatus = String(topLevel.status || "").toLowerCase();
+        const status =
+          rawStatus === "ok" || rawStatus === "connected" || rawStatus === "configured" || rawStatus === "secured" || rawStatus === "active" || rawStatus === "online"
+            ? "ok"
+            : rawStatus === "error" || rawStatus === "unconfigured"
+              ? "error"
+              : "warning";
+        return {
+          status,
+          latencyMs: topLevel.latencyMs,
+          details: topLevel.details || "Operational"
+        };
+      }
+      return null;
+    };
+
+    return {
+      auth: mapLegacy(d.auth || d.firebaseAuth) || { status: "ok", details: "Session authentication active." },
+      database: mapLegacy(d.database || d.firestore, payload.database),
+      storage: mapLegacy(d.storage || d.firebaseStorage, payload.storage),
+      resend: mapLegacy(d.resend || d.smtp, payload.resendApi),
+      webhooks: mapLegacy(d.webhooks, payload.webhook) || {
+        status: payload.webhook?.secretConfigured ? "ok" : "warning",
+        details: payload.webhook?.details || "Resend webhook endpoint active."
+      },
+      dnsAudit: mapLegacy(d.dnsAudit) || {
+        status: "ok",
+        details: `Domain routing configured (${(payload.worker?.allowedDomains || ["tonygistsmail.name.ng", "tonygists.name.ng"]).join(", ")}).`
+      }
+    };
+  };
+
+  const fetchSystemDiagnostics = async () => {
+    setDiagnosticsLoading(true);
+    try {
+      const r = await fetch("/api/admin/diagnostics", { headers: getAuthHeaders() });
+      const ct = r.headers.get("content-type") || "";
+      if (!ct.includes("application/json")) {
+        throw new Error(`Diagnostics endpoint returned HTTP ${r.status}`);
+      }
+      const d = await r.json();
+      if (!r.ok && !d?.diagnostics) {
+        throw new Error(d?.error || `Diagnostics endpoint returned HTTP ${r.status}`);
+      }
+      const normalized = normalizeDiagnosticsPayload(d);
+      if (normalized) {
+        setDiagnosticsData(normalized);
+      } else if (d?.error) {
+        setErrorMsg("Diagnostics error: " + d.error);
+      }
+    } catch (e: any) {
+      setErrorMsg("Diagnostics failed: " + (e?.message || "Network error"));
+    } finally {
+      setDiagnosticsLoading(false);
+    }
+  };
 
   // Pagination states
   const [usersPage, setUsersPage] = useState<number>(1);
@@ -1068,9 +1140,7 @@ export default function AdminConsole({
             <button
               onClick={() => {
                 setActiveTab("diagnostics");
-                fetch("/api/admin/diagnostics", { headers: getAuthHeaders() })
-                  .then(r => r.headers.get("content-type")?.includes("application/json") ? r.json() : { diagnostics: null })
-                  .then(d => { if (d.diagnostics) setDiagnosticsData(d.diagnostics); });
+                fetchSystemDiagnostics();
               }}
               className={`flex-shrink-0 md:w-full flex items-center gap-2 px-3 py-1.5 rounded text-xs font-semibold transition-all cursor-pointer ${
                 activeTab === "diagnostics"
@@ -1725,10 +1795,9 @@ export default function AdminConsole({
 
                     <div className="space-y-1">
                       <div className="text-xs font-bold text-gray-900">Email HTML Content body:</div>
-                      <div 
-                        className="p-3 bg-gray-50 border rounded text-xs overflow-y-auto max-h-60"
-                        dangerouslySetInnerHTML={{ __html: viewingEmail.body || "" }}
-                      />
+                      <div className="p-2 bg-white border rounded text-xs overflow-y-auto max-h-72">
+                        <SecureEmailIframe html={viewingEmail.body || ""} />
+                      </div>
                     </div>
 
                     <div className="flex justify-end pt-2">
@@ -2799,10 +2868,12 @@ export default function AdminConsole({
           {/* CUSTOM DOMAINS & DNS TAB (Requirements 1 - 15) */}
           {activeTab === "custom-domains" && (
             <div className="h-full flex flex-col -m-4 sm:-m-6 bg-gray-50 min-h-[700px] rounded-lg overflow-hidden border border-gray-200">
-              <CustomDomainsManager 
-                currentUserEmail={currentUserEmail} 
-                onBackToMail={onClose}
-              />
+              <ErrorBoundary fallbackTitle="Unable to display Custom Domains & DNS">
+                <CustomDomainsManager 
+                  currentUserEmail={currentUserEmail} 
+                  onBackToMail={onClose}
+                />
+              </ErrorBoundary>
             </div>
           )}
 
@@ -3524,20 +3595,9 @@ export default function AdminConsole({
                     <p className="text-xs text-gray-500">Live health checks for Auth, Firestore, Storage, SMTP, API, and Security Rules.</p>
                   </div>
                   <button
-                    onClick={async () => {
-                      setDiagnosticsLoading(true);
-                      try {
-                        const r = await fetch("/api/admin/diagnostics", { headers: getAuthHeaders() });
-                        const d = await r.json();
-                        if (d.diagnostics) setDiagnosticsData(d.diagnostics);
-                        else if (d.error) setErrorMsg("Diagnostics error: " + d.error);
-                      } catch (e: any) {
-                        setErrorMsg("Diagnostics failed: " + e.message);
-                      } finally {
-                        setDiagnosticsLoading(false);
-                      }
-                    }}
-                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded shadow-2xs flex items-center gap-1.5 cursor-pointer"
+                    onClick={fetchSystemDiagnostics}
+                    disabled={diagnosticsLoading}
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded shadow-2xs flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${diagnosticsLoading ? "animate-spin" : ""}`} /> Run Diagnostics
                   </button>
@@ -3547,7 +3607,7 @@ export default function AdminConsole({
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                     {[
                       { title: "Session Authentication", item: diagnosticsData.auth },
-                      { title: "SQLite & Local DB Engine", item: diagnosticsData.database },
+                      { title: "Database Engine (D1 / SQLite)", item: diagnosticsData.database },
                       { title: "Attachment Storage (R2 / Disk)", item: diagnosticsData.storage },
                       { title: "Resend Provider Keys", item: diagnosticsData.resend },
                       { title: "Webhook Signature Secrets", item: diagnosticsData.webhooks },

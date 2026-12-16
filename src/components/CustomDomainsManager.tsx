@@ -88,10 +88,48 @@ export default function CustomDomainsManager({ currentUserEmail }: CustomDomains
   const [providerApiToken, setProviderApiToken] = useState("");
   const [providerZoneId, setProviderZoneId] = useState("");
 
+  const cleanEmail = (currentUserEmail || "").trim().toLowerCase();
   const isSuperAdmin = 
-    currentUserEmail.toLowerCase() === "tonygiststv@gmail.com" || 
-    currentUserEmail.toLowerCase() === "tonygists@gmail.com" ||
-    currentUserEmail.toLowerCase() === "tonygists2@gmail.com";
+    cleanEmail === "tonygiststv@gmail.com" || 
+    cleanEmail === "tonygists@gmail.com" ||
+    cleanEmail === "tonygists2@gmail.com" ||
+    cleanEmail === "tonygiststv@tonygistsmail.name.ng";
+
+  // Normalize domain record defensively so partial or legacy payloads never crash render
+  const normalizeCustomDomainRecord = (raw: any): CustomDnsRecord | null => {
+    if (!raw || typeof raw !== "object") return null;
+    const domainName = String(raw.domain || raw.name || "").trim();
+    if (!domainName) return null;
+    // Skip plain mail-domain objects that lack CNAME/DNS target routing metadata unless explicitly marked
+    const hasCustomRoutingFields = Boolean(raw.target || raw.host || raw.recordType || raw.application || raw.subdomain);
+    if (!hasCustomRoutingFields) return null;
+
+    const parts = domainName.split(".");
+    const inferredSubdomain = parts.length > 2 ? parts[0] : "@";
+    const inferredParent = parts.length > 2 ? parts.slice(1).join(".") : domainName;
+
+    return {
+      ...raw,
+      id: String(raw.id || `cdom_${domainName.replace(/[^a-zA-Z0-9]/g, "_")}`),
+      domain: domainName,
+      subdomain: String(raw.subdomain || raw.host || inferredSubdomain),
+      parentDomain: String(raw.parentDomain || inferredParent),
+      recordType: (String(raw.recordType || "CNAME").toUpperCase()) as DnsRecordType,
+      host: String(raw.host || raw.subdomain || inferredSubdomain),
+      target: String(raw.target || ""),
+      ttl: String(raw.ttl || "Automatic / 3600s"),
+      application: String(raw.application || "External Connected App"),
+      destinationUrl: String(raw.destinationUrl || (raw.target ? `https://${raw.target}` : "")),
+      verificationStatus: (raw.verificationStatus || (raw.verified ? "Active" : "Pending DNS Configuration")) as CustomDomainVerificationStatus,
+      sslStatus: (raw.sslStatus || (raw.verified ? "Secure" : "Pending")) as CustomDomainSslStatus,
+      status: String(raw.status || (raw.verified ? "Active" : "Pending")),
+      providerType: raw.providerType || "manual",
+      createdAt: Number(raw.createdAt) || Date.now(),
+      lastChecked: raw.lastChecked ? Number(raw.lastChecked) : undefined,
+      notes: raw.notes || "",
+      createdBy: raw.createdBy || "admin"
+    };
+  };
 
   // Fetch initial data
   const fetchData = async () => {
@@ -103,18 +141,22 @@ export default function CustomDomainsManager({ currentUserEmail }: CustomDomains
         fetch("/api/custom-domains/providers")
       ]);
 
-      const domData = await domRes.json();
-      if (domData.success && Array.isArray(domData.domains)) {
-        setDomains(domData.domains);
+      const domData = await domRes.json().catch(() => null);
+      if (domData?.success && Array.isArray(domData.domains)) {
+        const normalized = domData.domains
+          .map(normalizeCustomDomainRecord)
+          .filter((item: CustomDnsRecord | null): item is CustomDnsRecord => Boolean(item));
+        setDomains(normalized);
       }
 
-      const logData = await logRes.json();
-      if (logData.success && Array.isArray(logData.auditLogs)) {
-        setAuditLogs(logData.auditLogs);
+      const logData = await logRes.json().catch(() => null);
+      const rawLogs = logData?.auditLogs || logData?.logs;
+      if (logData?.success && Array.isArray(rawLogs)) {
+        setAuditLogs(rawLogs);
       }
 
-      const provData = await provRes.json();
-      if (provData.success && Array.isArray(provData.providers)) {
+      const provData = await provRes.json().catch(() => null);
+      if (provData?.success && Array.isArray(provData.providers)) {
         setProviders(provData.providers);
       }
     } catch (err) {
@@ -443,11 +485,15 @@ export default function CustomDomainsManager({ currentUserEmail }: CustomDomains
     }
   };
 
-  const filteredDomains = domains.filter(d => 
-    d.domain.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    d.application.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    d.target.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const normalizedSearch = (searchQuery || "").toLowerCase();
+  const filteredDomains = domains.filter(d => {
+    if (!d) return false;
+    return (
+      String(d.domain || "").toLowerCase().includes(normalizedSearch) ||
+      String(d.application || "").toLowerCase().includes(normalizedSearch) ||
+      String(d.target || "").toLowerCase().includes(normalizedSearch)
+    );
+  });
 
   return (
     <div className="flex-1 flex flex-col h-full bg-gray-50 overflow-hidden">

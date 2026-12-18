@@ -25,12 +25,281 @@ function resolveDbPath(): string {
 const dbPath = resolveDbPath();
 console.log(`[SQLITE DATABASE] Initializing persistent server database at: ${dbPath}`);
 
+function repairSqliteIfMalformed(targetPath: string) {
+  if (!targetPath || targetPath === ":memory:" || !fs.existsSync(targetPath)) {
+    return;
+  }
+
+  let needsRepair = false;
+  let probe: DatabaseSync | null = null;
+  try {
+    probe = new DatabaseSync(targetPath);
+    try {
+      probe.exec("PRAGMA busy_timeout = 5000;");
+    } catch {}
+    const rows = probe.prepare("PRAGMA integrity_check;").all() as Array<{ integrity_check?: string }>;
+    const ok = rows.length === 1 && rows[0]?.integrity_check === "ok";
+    if (!ok) {
+      needsRepair = true;
+      console.warn("[SQLITE RECOVERY] Integrity check failed:", rows.slice(0, 5));
+    }
+  } catch (err: any) {
+    needsRepair = true;
+    console.warn("[SQLITE RECOVERY] Integrity probe threw error:", err?.message || err);
+  }
+
+  if (!needsRepair) {
+    try {
+      probe?.close();
+    } catch {}
+    return;
+  }
+
+  const tempPath = `${targetPath}.repaired.tmp`;
+  if (fs.existsSync(tempPath)) {
+    try {
+      fs.unlinkSync(tempPath);
+    } catch {}
+  }
+
+  let dst: DatabaseSync | null = null;
+  try {
+    if (!probe) {
+      probe = new DatabaseSync(targetPath);
+    }
+    dst = new DatabaseSync(tempPath);
+    dst.exec("PRAGMA journal_mode = DELETE;");
+    dst.exec("PRAGMA synchronous = NORMAL;");
+
+    const masterRows = probe
+      .prepare(
+        `SELECT type, name, sql FROM sqlite_master
+         WHERE sql IS NOT NULL
+         ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 ELSE 2 END`
+      )
+      .all() as Array<{ type: string; name: string; sql: string }>;
+
+    for (const item of masterRows) {
+      if (item.type === "table" && !item.name.startsWith("sqlite_")) {
+        dst.exec(item.sql);
+      }
+    }
+
+    const tableNames = masterRows
+      .filter((r) => r.type === "table" && !r.name.startsWith("sqlite_"))
+      .map((r) => r.name);
+
+    const recoveredEmailIds = new Set<string>();
+
+    for (const table of tableNames) {
+      const escapedTable = `"${table.replace(/"/g, '""')}"`;
+      try {
+        const rows = probe.prepare(`SELECT * FROM ${escapedTable}`).all() as Array<Record<string, any>>;
+        if (rows.length > 0) {
+          const cols = Object.keys(rows[0]);
+          const colList = cols.map((c) => `"${c.replace(/"/g, '""')}"`).join(", ");
+          const placeholders = cols.map(() => "?").join(", ");
+          const stmt = dst.prepare(`INSERT OR IGNORE INTO ${escapedTable} (${colList}) VALUES (${placeholders})`);
+          dst.exec("BEGIN IMMEDIATE;");
+          try {
+            for (const row of rows) {
+              if (table === "emails" && String(row.id || "").startsWith("e2e_mail_")) continue;
+              stmt.run(...cols.map((c) => row[c] ?? null));
+              if (table === "emails" && row.id) recoveredEmailIds.add(String(row.id));
+            }
+            dst.exec("COMMIT;");
+          } catch (txErr) {
+            try {
+              dst.exec("ROLLBACK;");
+            } catch {}
+            throw txErr;
+          }
+        }
+        console.log(`[SQLITE RECOVERY] Copied table ${table}: ${rows.length} rows`);
+      } catch (tableErr: any) {
+        console.warn(`[SQLITE RECOVERY] Full scan failed for ${table}, attempting row-by-row id recovery:`, tableErr?.message || tableErr);
+        try {
+          const idRows = probe.prepare(`SELECT id FROM ${escapedTable}`).all() as Array<{ id: string }>;
+          let recovered = 0;
+          let failed = 0;
+          let stmtCache: any = null;
+          let colsCache: string[] = [];
+
+          dst.exec("BEGIN IMMEDIATE;");
+          try {
+            for (const r of idRows) {
+              const rowId = String(r?.id || "");
+              if (!rowId) continue;
+              if (table === "emails" && rowId.startsWith("e2e_mail_")) continue;
+              try {
+                const row = probe.prepare(`SELECT * FROM ${escapedTable} WHERE id = ?`).get(rowId) as Record<string, any> | undefined;
+                if (row) {
+                  if (!stmtCache) {
+                    colsCache = Object.keys(row);
+                    const colList = colsCache.map((c) => `"${c.replace(/"/g, '""')}"`).join(", ");
+                    const placeholders = colsCache.map(() => "?").join(", ");
+                    stmtCache = dst.prepare(`INSERT OR IGNORE INTO ${escapedTable} (${colList}) VALUES (${placeholders})`);
+                  }
+                  stmtCache.run(...colsCache.map((c) => row[c] ?? null));
+                  recovered++;
+                  if (table === "emails") recoveredEmailIds.add(rowId);
+                }
+              } catch {
+                failed++;
+              }
+            }
+            dst.exec("COMMIT;");
+          } catch (txErr) {
+            try {
+              dst.exec("ROLLBACK;");
+            } catch {}
+            throw txErr;
+          }
+          console.log(`[SQLITE RECOVERY] Row-by-row recovery for ${table}: ${recovered} recovered, ${failed} unreadable in SQLite`);
+        } catch (fallbackErr: any) {
+          console.error(`[SQLITE RECOVERY] Could not recover ${table} via id index:`, fallbackErr?.message || fallbackErr);
+        }
+      }
+    }
+
+    // Backfill any corrupted/missing emails from tonygists_db.json
+    const jsonDbPath = path.join(process.cwd(), "tonygists_db.json");
+    if (tableNames.includes("emails") && fs.existsSync(jsonDbPath)) {
+      try {
+        const jsonData = JSON.parse(fs.readFileSync(jsonDbPath, "utf8"));
+        const jsonEmails = jsonData?.emails && typeof jsonData.emails === "object" ? Object.entries(jsonData.emails) : [];
+        if (jsonEmails.length > 0) {
+          const insertMissing = dst.prepare(`
+            INSERT OR IGNORE INTO emails (
+              id, from_addr, from_name, to_addr, subject, body, timestamp,
+              read, starred, flagged, folder, previous_folder, labels,
+              owner_id, mailbox_id, attachments, raw_headers, message_id,
+              resend_message_id, deleted, trashed_at, updated_at, status,
+              in_reply_to, references_header, thread_id, cc_addrs, bcc_addrs,
+              reply_to, sent_via
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `);
+          let restoredFromJson = 0;
+          dst.exec("BEGIN IMMEDIATE;");
+          try {
+            for (const [k, rawEm] of jsonEmails as Array<[string, any]>) {
+              const emId = String(rawEm?.id || k || "").trim();
+              if (!emId || recoveredEmailIds.has(emId)) continue;
+              const toStrOrNull = (val: any): string | null => {
+                if (val === undefined || val === null) return null;
+                if (Array.isArray(val)) return val.map((v) => String(v ?? "")).filter(Boolean).join(", ");
+                if (typeof val === "object") return JSON.stringify(val);
+                return String(val);
+              };
+              insertMissing.run(
+                emId,
+                toStrOrNull(rawEm?.from) || "unknown",
+                toStrOrNull(rawEm?.fromName) || "",
+                toStrOrNull(rawEm?.to) || "",
+                toStrOrNull(rawEm?.subject) || "(No Subject)",
+                toStrOrNull(rawEm?.body) || "",
+                Number(rawEm?.timestamp) || Date.now(),
+                rawEm?.read || rawEm?.isRead ? 1 : 0,
+                rawEm?.starred ? 1 : 0,
+                rawEm?.flagged ? 1 : 0,
+                String(rawEm?.folder || "inbox").trim().toLowerCase(),
+                rawEm?.previousFolder ? String(rawEm.previousFolder) : null,
+                JSON.stringify(Array.isArray(rawEm?.labels) ? rawEm.labels : []),
+                toStrOrNull(rawEm?.ownerId || rawEm?.mailboxId) || "",
+                toStrOrNull(rawEm?.mailboxId || rawEm?.ownerId) || "",
+                JSON.stringify(Array.isArray(rawEm?.attachments) ? rawEm.attachments : []),
+                toStrOrNull(rawEm?.rawHeaders),
+                toStrOrNull(rawEm?.messageId),
+                toStrOrNull(rawEm?.resendMessageId),
+                rawEm?.deleted ? 1 : 0,
+                rawEm?.trashedAt ? Number(rawEm.trashedAt) : null,
+                rawEm?.updatedAt ? Number(rawEm.updatedAt) : Number(rawEm?.timestamp) || Date.now(),
+                toStrOrNull(rawEm?.status),
+                toStrOrNull(rawEm?.inReplyTo),
+                Array.isArray(rawEm?.references) ? JSON.stringify(rawEm.references) : toStrOrNull(rawEm?.references),
+                toStrOrNull(rawEm?.threadId),
+                Array.isArray(rawEm?.cc) ? JSON.stringify(rawEm.cc) : toStrOrNull(rawEm?.cc),
+                Array.isArray(rawEm?.bcc) ? JSON.stringify(rawEm.bcc) : toStrOrNull(rawEm.bcc),
+                toStrOrNull(rawEm?.replyTo),
+                toStrOrNull(rawEm?.sentVia)
+              );
+              restoredFromJson++;
+            }
+            dst.exec("COMMIT;");
+          } catch (txErr) {
+            try {
+              dst.exec("ROLLBACK;");
+            } catch {}
+            throw txErr;
+          }
+          if (restoredFromJson > 0) {
+            console.log(`[SQLITE RECOVERY] Restored ${restoredFromJson} corrupted/missing emails from tonygists_db.json`);
+          }
+        }
+      } catch (jsonErr: any) {
+        console.warn("[SQLITE RECOVERY] JSON backfill notice:", jsonErr?.message || jsonErr);
+      }
+    }
+
+    for (const item of masterRows) {
+      if (item.type === "index" && !item.name.startsWith("sqlite_autoindex_")) {
+        try {
+          dst.exec(item.sql);
+        } catch {}
+      }
+    }
+
+    const check = dst.prepare("PRAGMA integrity_check;").all() as Array<{ integrity_check?: string }>;
+    const repairedOk = check.length === 1 && check[0]?.integrity_check === "ok";
+    if (!repairedOk) {
+      throw new Error(`Repaired database failed integrity check: ${JSON.stringify(check)}`);
+    }
+
+    dst.close();
+    dst = null;
+    probe.close();
+    probe = null;
+
+    const backupCorruptPath = `${targetPath}.corrupt.${Date.now()}.bak`;
+    try {
+      fs.renameSync(targetPath, backupCorruptPath);
+    } catch {
+      fs.copyFileSync(targetPath, backupCorruptPath);
+    }
+    for (const suffix of ["-wal", "-shm"]) {
+      if (fs.existsSync(`${targetPath}${suffix}`)) {
+        try {
+          fs.unlinkSync(`${targetPath}${suffix}`);
+        } catch {}
+      }
+    }
+    fs.renameSync(tempPath, targetPath);
+    console.log(`[SQLITE RECOVERY] Successfully repaired SQLite database! Backup kept at ${backupCorruptPath}`);
+  } catch (repairErr: any) {
+    console.error("[SQLITE RECOVERY] Automatic recovery failed:", repairErr?.message || repairErr);
+    try {
+      dst?.close();
+    } catch {}
+    try {
+      probe?.close();
+    } catch {}
+    if (fs.existsSync(tempPath)) {
+      try {
+        fs.unlinkSync(tempPath);
+      } catch {}
+    }
+  }
+}
+
+repairSqliteIfMalformed(dbPath);
+
 export const sqlite = new DatabaseSync(dbPath);
 
-// Enable WAL mode for high concurrency
+// Enable WAL mode & busy timeout for high concurrency
 try {
   sqlite.exec("PRAGMA journal_mode = WAL;");
   sqlite.exec("PRAGMA synchronous = NORMAL;");
+  sqlite.exec("PRAGMA busy_timeout = 5000;");
 } catch (e) {
   // Pragma failure is non-fatal
 }

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { Domain, Mailbox, Alias, MailingList, UserAccount, Activity, Email, AuditLog, AdminNotification, VisitorLog, AnalyticsStats } from "../types";
+import { Domain, Mailbox, Alias, MailingList, UserAccount, Activity, Email, AuditLog, AdminNotification, VisitorLog, AnalyticsStats, PaymentTransactionRecord, PaystackPublicConfig } from "../types";
 import { dbService, getAuthHeaders } from "../dbService";
 import { SecureEmailIframe } from "./MailViewer";
 import { 
@@ -60,7 +60,8 @@ import {
   TrendingUp,
   MapPin,
   Monitor,
-  Network
+  Network,
+  CreditCard
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import CustomDomainsManager from "./CustomDomainsManager";
@@ -81,8 +82,50 @@ export default function AdminConsole({
   currentUserEmail, 
   onClose 
 }: AdminConsoleProps) {
-  const [activeTab, setActiveTab] = useState<"domains" | "custom-domains" | "users" | "aliases" | "groups" | "audit-logs" | "diagnostics" | "superadmin" | "dashboard" | "inbound-debug" | "analytics" | "delivery-troubleshooting">("domains");
+  const [activeTab, setActiveTab] = useState<"domains" | "custom-domains" | "users" | "aliases" | "groups" | "audit-logs" | "diagnostics" | "superadmin" | "dashboard" | "inbound-debug" | "analytics" | "delivery-troubleshooting" | "payments">("domains");
   const [dashboardLoaded, setDashboardLoaded] = useState(false);
+
+  // Admin Payments & Subscriptions State
+  const [adminPayments, setAdminPayments] = useState<PaymentTransactionRecord[]>([]);
+  const [adminPaymentStats, setAdminPaymentStats] = useState<{
+    totalRevenueNgn: number;
+    successCount: number;
+    pendingCount: number;
+    failedCount: number;
+    activePaidUsers: number;
+    totalTransactions: number;
+  } | null>(null);
+  const [adminPaystackConfig, setAdminPaystackConfig] = useState<PaystackPublicConfig | null>(null);
+  const [paymentsLoading, setPaymentsLoading] = useState(false);
+  const [paymentsStatusFilter, setPaymentsStatusFilter] = useState<string>("all");
+  const [paymentsSearch, setPaymentsSearch] = useState<string>("");
+  const [verifyingPaymentRef, setVerifyingPaymentRef] = useState<string | null>(null);
+
+  const fetchAdminPayments = async (statusFilter = paymentsStatusFilter, searchQuery = paymentsSearch) => {
+    setPaymentsLoading(true);
+    try {
+      const qs = new URLSearchParams({
+        status: statusFilter || "all",
+        search: searchQuery || ""
+      });
+      const res = await fetch(`/api/admin/payments?${qs.toString()}`, {
+        headers: getAuthHeaders(),
+        credentials: "include"
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        setAdminPayments(Array.isArray(data.transactions) ? data.transactions : []);
+        setAdminPaymentStats(data.stats || null);
+        setAdminPaystackConfig(data.paystackConfig || null);
+      } else {
+        setErrorMsg(data?.error || `Failed to load payments (HTTP ${res.status}).`);
+      }
+    } catch (err: any) {
+      setErrorMsg("Failed to fetch Paystack transactions: " + (err?.message || err));
+    } finally {
+      setPaymentsLoading(false);
+    }
+  };
   
   // Visitor Analytics State
   const [analyticsData, setAnalyticsData] = useState<AnalyticsStats | null>(null);
@@ -1230,6 +1273,27 @@ export default function AdminConsole({
                 <span>Super Admin</span>
                 <span className="hidden md:inline ml-auto bg-blue-600 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full">
                   HQ
+                </span>
+              </button>
+            )}
+
+            {/* Payments & Billing Management */}
+            {isSuperAdmin && (
+              <button
+                onClick={() => {
+                  setActiveTab("payments");
+                  fetchAdminPayments();
+                }}
+                className={`flex-shrink-0 md:w-full flex items-center gap-2 px-3 py-1.5 rounded text-xs font-semibold transition-all cursor-pointer border border-emerald-200/60 bg-emerald-50/20 ${
+                  activeTab === "payments"
+                    ? "bg-emerald-100 text-emerald-900 font-bold border-emerald-300"
+                    : "text-emerald-700 hover:bg-emerald-50/60"
+                }`}
+              >
+                <CreditCard className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Payments & Billing</span>
+                <span className="hidden md:inline ml-auto bg-emerald-600 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full">
+                  NGN
                 </span>
               </button>
             )}
@@ -5576,6 +5640,244 @@ export default function AdminConsole({
 
               </div>
 
+            </div>
+          )}
+
+          {/* TAB: PAYMENTS & SUBSCRIPTIONS MANAGEMENT (PAYSTACK) */}
+          {activeTab === "payments" && isSuperAdmin && (
+            <div className="space-y-6 max-w-6xl mx-auto">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-extrabold text-gray-900 flex items-center gap-2">
+                    <CreditCard className="w-5 h-5 text-emerald-600" />
+                    Paystack Payments & Subscription Management
+                  </h2>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Real Paystack API transaction ledger, verification audit, and storage subscription expiry tracking
+                  </p>
+                </div>
+                <button
+                  onClick={() => fetchAdminPayments(paymentsStatusFilter, paymentsSearch)}
+                  disabled={paymentsLoading}
+                  className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg flex items-center gap-1.5 shadow-xs cursor-pointer self-start sm:self-auto"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${paymentsLoading ? "animate-spin" : ""}`} />
+                  <span>{paymentsLoading ? "Refreshing..." : "Refresh Ledger"}</span>
+                </button>
+              </div>
+
+              {/* Paystack Gateway Health Banner */}
+              <div
+                className={`p-4 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                  adminPaystackConfig?.configured
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                    : "bg-red-50 border-red-200 text-red-900"
+                }`}
+              >
+                <div className="space-y-1">
+                  <div className="font-extrabold flex items-center gap-2">
+                    {adminPaystackConfig?.configured ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 text-red-600" />
+                    )}
+                    <span>
+                      Paystack Gateway:{" "}
+                      {adminPaystackConfig?.configured
+                        ? adminPaystackConfig.mode === "live"
+                          ? "Connected (LIVE Mode)"
+                          : "Connected (TEST Mode)"
+                        : "Configuration Required"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] opacity-90">
+                    {adminPaystackConfig?.configured
+                      ? `Public Key: ${adminPaystackConfig.publicKeyConfigured ? "Configured" : "Optional/Unset"} · Secret Key: Configured (Server-Only) · Webhook HMAC-SHA512: ${
+                          adminPaystackConfig.webhookSecretConfigured ? "Enabled" : "Disabled"
+                        }`
+                      : adminPaystackConfig?.error ||
+                        "PAYSTACK_SECRET_KEY is not configured. Configure PAYSTACK_PUBLIC_KEY and PAYSTACK_SECRET_KEY in environment secrets."}
+                  </p>
+                </div>
+                <span className="text-[10px] font-mono font-bold px-2.5 py-1 rounded bg-white/80 border border-black/10 shrink-0">
+                  Endpoint: api.paystack.co
+                </span>
+              </div>
+
+              {/* KPI Summary Grid */}
+              <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+                <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-3xs">
+                  <div className="text-[10px] font-bold text-gray-400 uppercase">Verified Revenue</div>
+                  <div className="text-lg font-extrabold text-emerald-700 mt-1">
+                    ₦{(adminPaymentStats?.totalRevenueNgn || 0).toLocaleString()}
+                  </div>
+                </div>
+                <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-3xs">
+                  <div className="text-[10px] font-bold text-gray-400 uppercase">Successful</div>
+                  <div className="text-lg font-extrabold text-gray-900 mt-1">{adminPaymentStats?.successCount || 0}</div>
+                </div>
+                <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-3xs">
+                  <div className="text-[10px] font-bold text-gray-400 uppercase">Pending</div>
+                  <div className="text-lg font-extrabold text-amber-600 mt-1">{adminPaymentStats?.pendingCount || 0}</div>
+                </div>
+                <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-3xs">
+                  <div className="text-[10px] font-bold text-gray-400 uppercase">Failed / Cancelled</div>
+                  <div className="text-lg font-extrabold text-red-600 mt-1">{adminPaymentStats?.failedCount || 0}</div>
+                </div>
+                <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-3xs col-span-2 lg:col-span-1">
+                  <div className="text-[10px] font-bold text-gray-400 uppercase">Active Paid Users</div>
+                  <div className="text-lg font-extrabold text-blue-700 mt-1">{adminPaymentStats?.activePaidUsers || 0}</div>
+                </div>
+              </div>
+
+              {/* Filter & Search Bar */}
+              <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-3xs space-y-4">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                  <div className="relative flex-1 max-w-md">
+                    <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      value={paymentsSearch}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setPaymentsSearch(val);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          fetchAdminPayments(paymentsStatusFilter, paymentsSearch);
+                        }
+                      }}
+                      placeholder="Search by customer email, name, plan, or reference..."
+                      className="w-full pl-9 pr-3 py-1.5 border border-gray-300 rounded-lg text-xs focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {["all", "success", "pending", "failed", "abandoned", "cancelled"].map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => {
+                          setPaymentsStatusFilter(st);
+                          fetchAdminPayments(st, paymentsSearch);
+                        }}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-bold capitalize cursor-pointer border ${
+                          paymentsStatusFilter === st
+                            ? "bg-emerald-600 text-white border-emerald-600"
+                            : "bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100"
+                        }`}
+                      >
+                        {st}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Transactions Table */}
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-gray-200 text-[10px] font-extrabold text-gray-500 uppercase tracking-wider bg-gray-50">
+                        <th className="py-2.5 px-3">Customer</th>
+                        <th className="py-2.5 px-3">Plan</th>
+                        <th className="py-2.5 px-3">Amount Paid</th>
+                        <th className="py-2.5 px-3">Paystack Reference</th>
+                        <th className="py-2.5 px-3">Status</th>
+                        <th className="py-2.5 px-3">Payment Date</th>
+                        <th className="py-2.5 px-3">Subscription Expiry</th>
+                        <th className="py-2.5 px-3 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {adminPayments.length === 0 ? (
+                        <tr>
+                          <td colSpan={8} className="py-10 text-center text-gray-400 text-xs">
+                            {paymentsLoading ? "Loading Paystack transactions..." : "No payment transactions recorded yet."}
+                          </td>
+                        </tr>
+                      ) : (
+                        adminPayments.map((tx) => (
+                          <tr key={tx.reference} className="hover:bg-gray-50/70">
+                            <td className="py-2.5 px-3">
+                              <div className="font-bold text-gray-900">{tx.userName || tx.userEmail}</div>
+                              <div className="text-[11px] text-gray-500 font-mono">{tx.userEmail}</div>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <span className="font-bold text-blue-700">{tx.plan}</span>
+                              <div className="text-[10px] text-gray-400">{tx.storageGb}GB Cap</div>
+                            </td>
+                            <td className="py-2.5 px-3 font-extrabold text-gray-900">
+                              ₦{Number(tx.amountNgn || 0).toLocaleString()}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-[11px] text-gray-600">{tx.reference}</td>
+                            <td className="py-2.5 px-3">
+                              <span
+                                className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                                  tx.status === "success"
+                                    ? "bg-emerald-100 text-emerald-800"
+                                    : tx.status === "pending"
+                                    ? "bg-amber-100 text-amber-800"
+                                    : "bg-red-100 text-red-800"
+                                }`}
+                              >
+                                {tx.status}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 text-gray-600 text-[11px]">
+                              {tx.paidAt
+                                ? new Date(tx.paidAt).toLocaleString()
+                                : new Date(tx.createdAt).toLocaleString()}
+                            </td>
+                            <td className="py-2.5 px-3 text-gray-700 text-[11px]">
+                              {tx.subscriptionExpiresAt ? (
+                                <span className="font-semibold">
+                                  {new Date(tx.subscriptionExpiresAt).toLocaleDateString()}
+                                </span>
+                              ) : (
+                                <span className="text-gray-400">—</span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-right">
+                              {tx.status === "pending" ? (
+                                <button
+                                  type="button"
+                                  disabled={verifyingPaymentRef === tx.reference}
+                                  onClick={async () => {
+                                    setVerifyingPaymentRef(tx.reference);
+                                    try {
+                                      const res = await fetch("/api/admin/payments/verify", {
+                                        method: "POST",
+                                        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+                                        credentials: "include",
+                                        body: JSON.stringify({ reference: tx.reference })
+                                      });
+                                      const data = await res.json().catch(() => ({}));
+                                      if (data?.success) {
+                                        setSuccessMsg(data.message || `Verified ${tx.reference}`);
+                                      } else {
+                                        setErrorMsg(data?.message || `Verification status: ${data?.paymentStatus || "pending"}`);
+                                      }
+                                      await fetchAdminPayments(paymentsStatusFilter, paymentsSearch);
+                                    } finally {
+                                      setVerifyingPaymentRef(null);
+                                    }
+                                  }}
+                                  className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white font-bold text-[10px] rounded cursor-pointer disabled:opacity-50"
+                                >
+                                  {verifyingPaymentRef === tx.reference ? "Checking..." : "Verify Paystack"}
+                                </button>
+                              ) : (
+                                <span className="text-[10px] text-gray-400 font-medium">
+                                  {tx.channel || tx.gatewayResponse || "Recorded"}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             </div>
           )}
 

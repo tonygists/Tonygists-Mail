@@ -115,8 +115,20 @@ import {
   saveInboundWebhookLog,
   getInboundWebhookLogs,
   getAllAliases,
-  getAllMailingLists
+  getAllMailingLists,
+  evaluateUserSubscriptionExpiry,
+  getPublicPaystackConfig,
+  getServerPricingConfig,
+  saveServerPricingConfig,
+  initializePaystackPayment,
+  verifyAndProcessPaystackReference,
+  verifyPaystackWebhookSignature,
+  getPaymentTransactionByReference,
+  getUserPaymentTransactions,
+  getAllPaymentTransactions,
+  formatPaymentTransaction
 } from "./server/database/index";
+import { computeSubscriptionLifecycle, getTrustedPlanCatalog } from "./shared/paystackPlans";
 import bcrypt from "bcryptjs";
 import { uploadToR2, getR2SignedUrl, getR2Object, deleteFromR2, isR2Configured, checkR2Connection, getR2Config } from "./server/r2Storage";
 import { autoRegisterResendWebhook } from "./server/resendWebhookAutoConfig";
@@ -429,6 +441,297 @@ app.post("/api/auth/register", registerUserHandler);
 app.post("/api/auth/logout", logoutUserHandler);
 app.post("/api/auth/password-reset", passwordResetHandler);
 app.post("/api/auth/google/verify", googleVerifyHandler);
+
+// ============================================================================
+// Official Paystack Live Payment & Subscription Routes
+// ============================================================================
+function resolvePaystackCallbackBaseUrl(req: express.Request): string {
+  const originHeader = String(req.headers.origin || "").trim().replace(/\/+$/, "");
+  if (originHeader && /^https?:\/\/[^/\s]+$/i.test(originHeader)) {
+    return originHeader;
+  }
+  const forwardedProto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim();
+  const forwardedHost = String(req.headers["x-forwarded-host"] || "").split(",")[0].trim();
+  const host = forwardedHost || req.get("host");
+  if (host) {
+    const proto = forwardedProto || req.protocol || "https";
+    return `${proto}://${host}`;
+  }
+  const configuredAppUrl = String(process.env.APP_URL || "").trim().replace(/\/+$/, "");
+  if (configuredAppUrl && configuredAppUrl !== "MY_APP_URL" && /^https?:\/\//i.test(configuredAppUrl)) {
+    return configuredAppUrl;
+  }
+  return "http://localhost:3000";
+}
+
+app.get("/api/paystack/config", (_req, res) => {
+  try {
+    const _envPresence = {
+      publicKey: Boolean(process.env.PAYSTACK_PUBLIC_KEY),
+      secretKey: Boolean(process.env.PAYSTACK_SECRET_KEY),
+      webhookSecret: Boolean(process.env.PAYSTACK_WEBHOOK_SECRET)
+    };
+    const config = getPublicPaystackConfig();
+    const pricing = getServerPricingConfig();
+    const plans = getTrustedPlanCatalog(pricing);
+    return res.json({
+      success: true,
+      ...config,
+      envDetected: _envPresence.secretKey,
+      pricing,
+      plans
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      configured: false,
+      error: err?.message || "Failed to read Paystack configuration."
+    });
+  }
+});
+
+app.get("/api/pricing/settings", (_req, res) => {
+  const pricing = getServerPricingConfig();
+  return res.json({ success: true, pricing, plans: getTrustedPlanCatalog(pricing) });
+});
+
+app.post("/api/pricing/settings", async (req, res) => {
+  const isAuthorized = await verifySuperAdminAuthorization(req);
+  if (!isAuthorized) {
+    return res.status(403).json({ success: false, error: "Forbidden: Super Admin privileges required" });
+  }
+  const updated = saveServerPricingConfig(req.body || {});
+  return res.json({ success: true, pricing: updated, plans: getTrustedPlanCatalog(updated) });
+});
+
+app.post("/api/paystack/initialize", async (req, res) => {
+  try {
+    const sessionUser = getCurrentUser(req);
+    if (!sessionUser || !sessionUser.email) {
+      return res.status(401).json({ success: false, error: "Unauthorized: Please sign in before upgrading your plan." });
+    }
+
+    const plan = req.body?.plan;
+    const callbackBaseUrl = resolvePaystackCallbackBaseUrl(req);
+    const result = await initializePaystackPayment({
+      userEmail: sessionUser.email,
+      userName: sessionUser.fullName || sessionUser.name,
+      userId: sessionUser.id || sessionUser.email,
+      plan,
+      callbackBaseUrl
+    });
+
+    if (!result.ok) {
+      return res.status(result.statusCode || 400).json({
+        success: false,
+        error: result.error || "Unable to initialize Paystack transaction."
+      });
+    }
+
+    return res.json({
+      success: true,
+      reference: result.reference,
+      authorization_url: result.authorization_url,
+      access_code: result.access_code,
+      plan: result.plan,
+      amountNgn: result.amountNgn,
+      amountKobo: result.amountKobo,
+      storageGb: result.storageGb
+    });
+  } catch (err: any) {
+    console.error("[PAYSTACK INIT ROUTE ERROR]:", err?.message || err);
+    return res.status(500).json({ success: false, error: err?.message || "Payment initialization failed." });
+  }
+});
+
+app.post("/api/paystack/verify", async (req, res) => {
+  try {
+    const sessionUser = getCurrentUser(req);
+    if (!sessionUser || !sessionUser.email) {
+      return res.status(401).json({ success: false, message: "Unauthorized: Active session required to verify payment." });
+    }
+    const isAdmin = await verifySuperAdminAuthorization(req);
+    const reference = String(req.body?.reference || req.body?.trxref || "").trim();
+    const clientCancelledHint = Boolean(req.body?.cancelled);
+
+    const result = await verifyAndProcessPaystackReference({
+      reference,
+      requestingUserEmail: sessionUser.email,
+      isAdmin,
+      clientCancelledHint
+    });
+
+    return res.status(result.statusCode || 200).json({
+      success: result.ok,
+      alreadyProcessed: Boolean(result.alreadyProcessed),
+      paymentStatus: result.paymentStatus,
+      message: result.message,
+      reason: result.reason,
+      transaction: result.transaction,
+      user: result.user
+    });
+  } catch (err: any) {
+    console.error("[PAYSTACK VERIFY ROUTE ERROR]:", err?.message || err);
+    return res.status(500).json({
+      success: false,
+      paymentStatus: "failed",
+      message: err?.message || "Failed to verify Paystack transaction."
+    });
+  }
+});
+
+app.get("/api/paystack/verify/:reference", async (req, res) => {
+  try {
+    const sessionUser = getCurrentUser(req);
+    if (!sessionUser || !sessionUser.email) {
+      return res.status(401).json({ success: false, message: "Unauthorized: Active session required to verify payment." });
+    }
+    const isAdmin = await verifySuperAdminAuthorization(req);
+    const result = await verifyAndProcessPaystackReference({
+      reference: String(req.params.reference || ""),
+      requestingUserEmail: sessionUser.email,
+      isAdmin
+    });
+
+    return res.status(result.statusCode || 200).json({
+      success: result.ok,
+      alreadyProcessed: Boolean(result.alreadyProcessed),
+      paymentStatus: result.paymentStatus,
+      message: result.message,
+      reason: result.reason,
+      transaction: result.transaction,
+      user: result.user
+    });
+  } catch (err: any) {
+    console.error("[PAYSTACK VERIFY GET ERROR]:", err?.message || err);
+    return res.status(500).json({
+      success: false,
+      paymentStatus: "failed",
+      message: err?.message || "Failed to verify Paystack transaction."
+    });
+  }
+});
+
+app.post("/api/paystack/webhook", async (req: any, res) => {
+  try {
+    const signature = String(req.headers["x-paystack-signature"] || "").trim();
+    const rawBody = req.rawBody || Buffer.from(JSON.stringify(req.body || {}), "utf8");
+
+    if (!verifyPaystackWebhookSignature(rawBody, signature)) {
+      console.warn("[PAYSTACK WEBHOOK] Rejected request due to missing or invalid x-paystack-signature.");
+      return res.status(401).json({ received: false, error: "Invalid Paystack webhook signature" });
+    }
+
+    const payload = typeof req.body === "object" && req.body ? req.body : JSON.parse(rawBody.toString("utf8"));
+    const event = String(payload?.event || "").toLowerCase();
+    const ref = String(payload?.data?.reference || "").trim();
+
+    if (!ref) {
+      return res.status(200).json({ received: true, ignored: "No transaction reference in webhook payload" });
+    }
+
+    if (event === "charge.success") {
+      const result = await verifyAndProcessPaystackReference({
+        reference: ref,
+        isAdmin: true,
+        webhookReceivedAt: Date.now()
+      });
+      return res.status(200).json({
+        received: true,
+        processed: result.ok,
+        alreadyProcessed: Boolean(result.alreadyProcessed),
+        paymentStatus: result.paymentStatus
+      });
+    }
+
+    if (event === "charge.failed") {
+      const tx = getPaymentTransactionByReference(ref);
+      if (tx && tx.status !== "success") {
+        await verifyAndProcessPaystackReference({
+          reference: ref,
+          isAdmin: true,
+          webhookReceivedAt: Date.now()
+        });
+      }
+      return res.status(200).json({ received: true, event });
+    }
+
+    return res.status(200).json({ received: true, event });
+  } catch (err: any) {
+    console.error("[PAYSTACK WEBHOOK ERROR]:", err?.message || err);
+    return res.status(500).json({ received: false, error: err?.message || "Webhook processing failed" });
+  }
+});
+
+app.get("/api/paystack/transactions", (req, res) => {
+  const sessionUser = getCurrentUser(req);
+  if (!sessionUser || !sessionUser.email) {
+    return res.status(401).json({ success: false, error: "Unauthorized" });
+  }
+  const refreshed = evaluateUserSubscriptionExpiry(sessionUser.email);
+  const safeUser = sanitizeUser(refreshed || sessionUser);
+  const transactions = getUserPaymentTransactions(sessionUser.email);
+  return res.json({
+    success: true,
+    transactions,
+    user: safeUser,
+    lifecycle: computeSubscriptionLifecycle(safeUser)
+  });
+});
+
+app.get("/api/admin/payments", async (req, res) => {
+  const isAuthorized = await verifySuperAdminAuthorization(req);
+  if (!isAuthorized) {
+    return res.status(403).json({ success: false, error: "Forbidden: Super Admin privileges required" });
+  }
+  const statusFilter = String(req.query.status || "all");
+  const search = String(req.query.search || "");
+  const allTx = getAllPaymentTransactions({ status: statusFilter, search, limit: 300 });
+  const unfilteredTx = getAllPaymentTransactions({ limit: 500 });
+
+  const totalRevenueNgn = unfilteredTx
+    .filter((t) => t.status === "success")
+    .reduce((sum, t) => sum + Number(t.amountNgn || 0), 0);
+  const successCount = unfilteredTx.filter((t) => t.status === "success").length;
+  const pendingCount = unfilteredTx.filter((t) => t.status === "pending").length;
+  const failedCount = unfilteredTx.filter((t) => ["failed", "abandoned", "cancelled"].includes(t.status)).length;
+  const activePaidUsers = getAllUsers().users.filter(
+    (u) => String(u.plan || "").toLowerCase() !== "free" && u.subscriptionStatus !== "expired"
+  ).length;
+
+  return res.json({
+    success: true,
+    transactions: allTx,
+    stats: {
+      totalRevenueNgn,
+      successCount,
+      pendingCount,
+      failedCount,
+      activePaidUsers,
+      totalTransactions: unfilteredTx.length
+    },
+    paystackConfig: getPublicPaystackConfig()
+  });
+});
+
+app.post("/api/admin/payments/verify", async (req, res) => {
+  const isAuthorized = await verifySuperAdminAuthorization(req);
+  if (!isAuthorized) {
+    return res.status(403).json({ success: false, error: "Forbidden: Super Admin privileges required" });
+  }
+  const reference = String(req.body?.reference || "").trim();
+  const result = await verifyAndProcessPaystackReference({
+    reference,
+    isAdmin: true
+  });
+  return res.status(result.statusCode || 200).json({
+    success: result.ok,
+    paymentStatus: result.paymentStatus,
+    message: result.message,
+    transaction: result.transaction,
+    user: result.user
+  });
+});
 
 // Ensure SQLite users/mailboxes are never missing from localDbEngine
 function ensureSqliteSyncedToLocalDb(colName: string) {

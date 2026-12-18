@@ -5,6 +5,7 @@ import Sidebar from "./components/Sidebar";
 import MailList from "./components/MailList";
 import MailViewer from "./components/MailViewer";
 import AuthGate from "./components/AuthGate";
+import type { PaystackVerificationResultState } from "./components/UpgradeModal";
 
 const Composer = lazy(() => import("./components/Composer"));
 const AdminConsole = lazy(() => import("./components/AdminConsole"));
@@ -31,7 +32,8 @@ import {
   HelpCircle,
   Globe,
   CheckCircle2,
-  AlertTriangle
+  AlertTriangle,
+  CreditCard
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { auth, signOut } from "./firebase";
@@ -61,11 +63,113 @@ export default function App() {
   const currentUser = useMemo(() => dbService.normalizeUser(rawCurrentUser), [rawCurrentUser]);
 
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
+  const [paystackReturnState, setPaystackReturnState] = useState<PaystackVerificationResultState | null>(null);
+  const [pendingPaystackCallback, setPendingPaystackCallback] = useState<{ reference: string; cancelled: boolean } | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const ref = (params.get("reference") || params.get("trxref") || "").trim();
+      const cancelled =
+        params.get("cancelled") === "1" ||
+        params.get("status") === "cancelled" ||
+        params.get("status") === "abandoned";
+      if (ref) {
+        return { reference: ref, cancelled };
+      }
+    } catch {}
+    return null;
+  });
+  const [renewalBannerDismissed, setRenewalBannerDismissed] = useState(false);
   const [showCustomDomainPortal, setShowCustomDomainPortal] = useState(false);
   const [globalSearchQuery, setGlobalSearchQuery] = useState("");
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [isProfileDeleted, setIsProfileDeleted] = useState(false);
   const [isSuspended, setIsSuspended] = useState(false);
+
+  // Verify Paystack payment callback cleanly on return from Paystack checkout
+  useEffect(() => {
+    if (!pendingPaystackCallback || !rawCurrentUser?.email) return;
+
+    const { reference, cancelled } = pendingPaystackCallback;
+    setPendingPaystackCallback(null);
+
+    try {
+      const url = new URL(window.location.href);
+      ["reference", "trxref", "paystack_callback", "cancelled", "status"].forEach((k) => url.searchParams.delete(k));
+      window.history.replaceState({}, document.title, url.pathname + (url.search ? url.search : ""));
+    } catch {}
+
+    let isMounted = true;
+    const verifyReturn = async () => {
+      setPaystackReturnState({
+        status: "verifying",
+        message: "Confirming transaction with Paystack...",
+        reference
+      });
+      setShowUpgradeModal(true);
+
+      try {
+        const res = await fetch("/api/paystack/verify", {
+          method: "POST",
+          headers: getAuthHeaders({ "Content-Type": "application/json" }),
+          credentials: "include",
+          body: JSON.stringify({ reference, cancelled })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!isMounted) return;
+
+        const payStatus = data?.paymentStatus || (data?.success ? "success" : "failed");
+        if (data?.success && payStatus === "success") {
+          if (data.user) {
+            localStorage.setItem("tg_mail_user", JSON.stringify(data.user));
+            setRawCurrentUser(data.user);
+            triggerManualRefresh();
+          }
+          setPaystackReturnState({
+            status: "success",
+            message: data.message || "Payment successful – Subscription activated",
+            reference,
+            plan: data?.transaction?.plan,
+            storageGb: data?.transaction?.storageGb
+          });
+        } else if (payStatus === "cancelled" || payStatus === "abandoned") {
+          setPaystackReturnState({
+            status: "cancelled",
+            message: data?.message || "Payment cancelled – No changes made",
+            reason: data?.reason,
+            reference
+          });
+        } else if (payStatus === "pending") {
+          setPaystackReturnState({
+            status: "pending",
+            message: data?.message || "Payment pending – Awaiting confirmation",
+            reason: data?.reason,
+            reference
+          });
+        } else {
+          setPaystackReturnState({
+            status: "failed",
+            message: data?.message || "Payment failed – Please try again",
+            reason: data?.reason,
+            reference
+          });
+        }
+      } catch (err: any) {
+        if (!isMounted) return;
+        setPaystackReturnState({
+          status: "failed",
+          message: "Payment failed – Please try again",
+          reason: err?.message || "Network error confirming transaction.",
+          reference
+        });
+      }
+    };
+
+    verifyReturn();
+    return () => {
+      isMounted = false;
+    };
+  }, [pendingPaystackCallback, rawCurrentUser?.email]);
 
   useEffect(() => {
     if (rawCurrentUser) {
@@ -1516,6 +1620,50 @@ export default function App() {
         })}
       </div>
 
+      {/* Subscription Pre-Expiry / Expired Notice */}
+      {!renewalBannerDismissed &&
+        currentUser &&
+        currentUser.role !== "super_admin" &&
+        (currentUser.subscriptionStatus === "expiring_soon" || currentUser.subscriptionStatus === "expired") && (
+          <div
+            className={`px-4 py-1.5 border-b text-xs flex items-center justify-between gap-2 flex-shrink-0 ${
+              currentUser.subscriptionStatus === "expired"
+                ? "bg-red-50 border-red-200 text-red-800"
+                : "bg-amber-50 border-amber-200 text-amber-900"
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <CreditCard className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate font-medium">
+                {currentUser.subscriptionStatus === "expired"
+                  ? "Your paid storage subscription has expired. Your account is on the 4GB Free tier — all existing emails remain intact."
+                  : `Your ${currentUser.plan} subscription expires${
+                      currentUser.subscriptionExpiresAt
+                        ? ` on ${new Date(currentUser.subscriptionExpiresAt).toLocaleDateString()}`
+                        : " soon"
+                    }. One-time monthly billing requires manual renewal via Paystack.`}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowUpgradeModal(true)}
+                className="px-2.5 py-0.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] rounded cursor-pointer"
+              >
+                Renew Plan
+              </button>
+              <button
+                type="button"
+                onClick={() => setRenewalBannerDismissed(true)}
+                className="text-current opacity-60 hover:opacity-100 cursor-pointer"
+                aria-label="Dismiss renewal notice"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
       {/* 3. Main Workspace Area */}
       <div className="flex-1 flex overflow-hidden relative">
         
@@ -1571,8 +1719,13 @@ export default function App() {
             toggleLabelFilter={toggleLabelFilter}
             userPlan={currentUser.plan}
             userStorageLimit={currentUser.storageLimit}
+            subscriptionStatus={currentUser.subscriptionStatus}
+            subscriptionExpiresAt={currentUser.subscriptionExpiresAt}
             totalEmailsCount={emails.length}
-            onTriggerUpgrade={() => setShowUpgradeModal(true)}
+            onTriggerUpgrade={() => {
+              setPaystackReturnState(null);
+              setShowUpgradeModal(true);
+            }}
             currentUserEmail={currentUser.email}
           />
         </div>
@@ -1868,15 +2021,20 @@ export default function App() {
         </div>
       )}
 
-      {/* --- SECURE PLAN UPGRADE PAYSTACK MODAL --- */}
+      {/* --- OFFICIAL PAYSTACK UPGRADE & BILLING MODAL --- */}
       {showUpgradeModal && currentUser && (
         <Suspense fallback={null}>
           <UpgradeModal
             user={currentUser}
-            onClose={() => setShowUpgradeModal(false)}
+            initialVerificationResult={paystackReturnState}
+            onClose={() => {
+              setShowUpgradeModal(false);
+              setPaystackReturnState(null);
+            }}
             onUpgradeSuccess={(updatedUser) => {
+              localStorage.setItem("tg_mail_user", JSON.stringify(updatedUser));
               setRawCurrentUser(updatedUser);
-              // Refresh storage indicators
+              triggerManualRefresh();
             }}
           />
         </Suspense>

@@ -20,6 +20,7 @@ import {
 import { Domain, Mailbox, Email, Folder, Label, Alias, MailingList, UserAccount, Activity, CustomDomainRequest, CustomDomainAuditLog, AuditLog, AdminNotification, SYSTEM_FOLDER_IDS, SYSTEM_FOLDER_NAMES, isSystemFolder, getCanonicalFolderId } from "./types";
 import { safeParseJson } from "./lib/safeFetch";
 import { callGeminiApi } from "./lib/geminiClient";
+import { computeSubscriptionLifecycle } from "../shared/paystackPlans";
 
 // Firebase Collections
 const DOMAINS_COL = "domains";
@@ -956,6 +957,10 @@ export const dbService = {
       }
     }
     const emailPrefix = cleanEmail.split("@")[0] || "user";
+    const lifecycle = computeSubscriptionLifecycle({
+      ...user,
+      plan: isSuperAdmin ? "Enterprise" : plan
+    });
     return {
       ...user,
       email: cleanEmail,
@@ -965,7 +970,7 @@ export const dbService = {
       phone: user.phone || "",
       mailboxId: user.mailboxId || cleanEmail,
       plan: isSuperAdmin ? "Enterprise" : plan,
-      storageLimit: isSuperAdmin ? 50 * 1024 * 1024 * 1024 : (typeof storageLimit === "number" ? storageLimit : 4 * 1024 * 1024 * 1024),
+      storageLimit: isSuperAdmin ? Math.max(typeof storageLimit === "number" ? storageLimit : 0, 50 * 1024 * 1024 * 1024) : (typeof storageLimit === "number" ? storageLimit : 4 * 1024 * 1024 * 1024),
       createdAt: user.createdAt || Date.now(),
       status: user.status || (user.disabled ? "suspended" : "active"),
       role: isSuperAdmin ? "super_admin" : (user.role || "user"),
@@ -973,7 +978,15 @@ export const dbService = {
       lastLogin: user.lastLogin || user.createdAt || Date.now(),
       uid: user.uid || cleanEmail,
       avatar: user.avatar || user.photoURL || "",
-      storageUsed: typeof user.storageUsed === "number" ? user.storageUsed : 0
+      storageUsed: typeof user.storageUsed === "number" ? user.storageUsed : 0,
+      subscriptionStatus: lifecycle.subscriptionStatus,
+      subscriptionStartedAt: lifecycle.subscriptionStartedAt,
+      subscriptionExpiresAt: lifecycle.subscriptionExpiresAt,
+      nextRenewalAt: lifecycle.nextRenewalAt,
+      billingCycle: lifecycle.billingCycle,
+      lastPaymentReference: user.lastPaymentReference ?? user.last_payment_reference ?? null,
+      lastPaymentAmountNgn: user.lastPaymentAmountNgn ?? user.last_payment_amount ?? null,
+      lastPaymentDate: user.lastPaymentDate ?? user.last_payment_date ?? null
     };
   },
 
@@ -2159,16 +2172,20 @@ export const dbService = {
     }
   },
 
-  async upgradeUserPlan(email: string, plan: "Professional" | "Enterprise", storageLimit: number) {
-    const cleanEmail = email.trim().toLowerCase();
-    const userRef = doc(db, USERS_COL, cleanEmail);
-    await updateDoc(userRef, { plan, storageLimit });
-    await this.addActivity(cleanEmail, "Upgraded Plan", `Successfully upgraded subscription to ${plan} (${storageLimit / (1024 * 1024 * 1024)}GB storage).`);
+  async upgradeUserPlan(_email: string, _plan: "Professional" | "Enterprise", _storageLimit: number) {
+    throw new Error("Plan upgrades must be completed and verified through the official Paystack payment endpoint.");
   },
 
   // --- Super Admin Management Operations ---
   async getPricingSettings() {
     try {
+      const res = await fetch("/api/pricing/settings", { credentials: "include" });
+      if (res.ok) {
+        const data = await safeParseJson(res);
+        if (data?.pricing) {
+          return data.pricing;
+        }
+      }
       const docSnap = await getDoc(doc(db, "pricing", "current"));
       if (docSnap.exists()) {
         return docSnap.data();
@@ -2190,6 +2207,15 @@ export const dbService = {
     enterprisePrice: number;
     enterpriseStorage: number;
   }) {
+    const res = await fetchWithAuthRetry("/api/pricing/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(settings)
+    });
+    if (!res.ok) {
+      const errData = await safeParseJson(res).catch(() => null);
+      throw new Error(errData?.error || "Failed to save pricing configuration on server.");
+    }
     await setDoc(doc(db, "pricing", "current"), settings);
     await this.addActivity("system@tonygistsmail.name.ng", "Updated Pricing", `Prices and storage caps updated: Prof ₦${settings.professionalPrice} (${settings.professionalStorage}GB), Ent ₦${settings.enterprisePrice} (${settings.enterpriseStorage}GB)`);
   },

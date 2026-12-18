@@ -1,218 +1,283 @@
-import React, { useState } from "react";
-import { UserAccount } from "../types";
-import { dbService } from "../dbService";
-import { 
-  X, 
-  ShieldCheck, 
-  Check, 
-  CreditCard, 
-  Sparkles, 
-  Building2, 
-  Server, 
-  Loader2, 
-  Smartphone, 
-  Lock,
-  ArrowRight
+import React, { useState, useEffect, useCallback } from "react";
+import { PaymentTransactionRecord, PaystackPublicConfig, UserAccount } from "../types";
+import { getAuthHeaders } from "../dbService";
+import {
+  DEFAULT_ADMIN_PRICING,
+  computeSubscriptionLifecycle,
+  getTrustedPlanCatalog
+} from "../../shared/paystackPlans";
+import {
+  X,
+  ShieldCheck,
+  Check,
+  CreditCard,
+  Sparkles,
+  Loader2,
+  AlertTriangle,
+  ExternalLink,
+  Clock,
+  RefreshCw,
+  XCircle,
+  Calendar,
+  Receipt
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
+
+export interface PaystackVerificationResultState {
+  status: "verifying" | "success" | "pending" | "failed" | "cancelled";
+  message: string;
+  reason?: string;
+  reference?: string;
+  plan?: string;
+  storageGb?: number;
+}
 
 interface UpgradeModalProps {
   user: UserAccount;
   onClose: () => void;
   onUpgradeSuccess: (updatedUser: UserAccount) => void;
+  initialVerificationResult?: PaystackVerificationResultState | null;
 }
 
-export default function UpgradeModal({ user, onClose, onUpgradeSuccess }: UpgradeModalProps) {
-  const [selectedPlan, setSelectedPlan] = useState<"Professional" | "Enterprise">("Professional");
-  const [paystackStage, setPaystackStage] = useState<"select" | "paystack_pop" | "processing" | "success">("select");
-  const [paymentMethod, setPaymentMethod] = useState<"card" | "bank" | "ussd">("card");
+export default function UpgradeModal({
+  user,
+  onClose,
+  onUpgradeSuccess,
+  initialVerificationResult = null
+}: UpgradeModalProps) {
+  const [selectedPlan, setSelectedPlan] = useState<"Professional" | "Enterprise">(
+    String(user.plan || "").toLowerCase() === "enterprise" ? "Enterprise" : "Professional"
+  );
+  const [stage, setStage] = useState<
+    "select" | "redirecting" | "verifying" | "success" | "pending" | "failed" | "cancelled"
+  >(initialVerificationResult?.status || "select");
 
-  // Dynamic pricing state
-  const [pricing, setPricing] = useState({
-    professionalPrice: 3500,
-    professionalStorage: 10,
-    enterprisePrice: 10000,
-    enterpriseStorage: 50
-  });
+  const [configLoading, setConfigLoading] = useState(true);
+  const [paystackConfig, setPaystackConfig] = useState<PaystackPublicConfig | null>(null);
+  const [pricing, setPricing] = useState(DEFAULT_ADMIN_PRICING);
+  const [isInitializing, setIsInitializing] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [redirectInfo, setRedirectInfo] = useState<{
+    authorizationUrl: string;
+    reference: string;
+    plan: string;
+    amountNgn: number;
+  } | null>(null);
+  const [verificationState, setVerificationState] = useState<PaystackVerificationResultState | null>(
+    initialVerificationResult
+  );
+  const [userTransactions, setUserTransactions] = useState<PaymentTransactionRecord[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
 
-  // Mock Form State
-  const [cardNumber, setCardNumber] = useState("");
-  const [cardExpiry, setCardExpiry] = useState("");
-  const [cardCVV, setCardCVV] = useState("");
-
-  React.useEffect(() => {
-    dbService.getPricingSettings().then((res: any) => {
-      if (res) {
-        setPricing({
-          professionalPrice: res.professionalPrice ?? 3500,
-          professionalStorage: res.professionalStorage ?? 10,
-          enterprisePrice: res.enterprisePrice ?? 10000,
-          enterpriseStorage: res.enterpriseStorage ?? 50
-        });
-      }
-    });
-  }, []);
-
-  const plans = {
-    Professional: {
-      name: "Professional Plan",
-      storageGB: pricing.professionalStorage,
-      priceUSD: Math.round(pricing.professionalPrice / 700) || 5,
-      priceNGN: pricing.professionalPrice,
-      description: "Ideal for growing creators & professionals",
-      features: [
-        `${pricing.professionalStorage}GB Premium cloud storage`,
-        "Up to 5 verified custom domains",
-        "Unlimited custom email aliases",
-        "TONYGISTS AI SMART ASSIST",
-        "Priority customer support routing"
-      ]
-    },
-    Enterprise: {
-      name: "Enterprise Plan",
-      storageGB: pricing.enterpriseStorage,
-      priceUSD: Math.round(pricing.enterprisePrice / 700) || 15,
-      priceNGN: pricing.enterprisePrice,
-      description: "For complete business workspaces",
-      features: [
-        `${pricing.enterpriseStorage}GB Dedicated cloud storage`,
-        "Unlimited verified custom domains",
-        "Unlimited email aliases & group lists",
-        "TONYGISTS AI SMART ASSIST priority tokens",
-        "Super Admin HQ audit access logs",
-        "24/7 dedicated system engineer support"
-      ]
+  useEffect(() => {
+    if (initialVerificationResult) {
+      setVerificationState(initialVerificationResult);
+      setStage(initialVerificationResult.status);
     }
-  };
+  }, [initialVerificationResult]);
 
-  const handleLaunchPaystack = () => {
-    const paystackKey = (import.meta as any).env.VITE_PAYSTACK_PUBLIC_KEY || "";
-    if (paystackKey && paystackKey.trim() !== "") {
-      setPaystackStage("processing");
-      try {
-        const PaystackPop = (window as any).PaystackPop;
-        if (!PaystackPop) {
-          throw new Error("Paystack Inline SDK is not loaded. Please check your internet connection and verify that script is loaded in head.");
+  const loadConfigAndTransactions = useCallback(async () => {
+    setConfigLoading(true);
+    try {
+      const [cfgRes, txRes] = await Promise.all([
+        fetch("/api/paystack/config", { credentials: "include" }),
+        fetch("/api/paystack/transactions", {
+          headers: getAuthHeaders(),
+          credentials: "include"
+        }).catch(() => null)
+      ]);
+
+      if (cfgRes.ok) {
+        const cfgData = await cfgRes.json();
+        setPaystackConfig({
+          configured: Boolean(cfgData.configured),
+          publicKeyConfigured: Boolean(cfgData.publicKeyConfigured),
+          secretKeyConfigured: Boolean(cfgData.secretKeyConfigured),
+          webhookSecretConfigured: Boolean(cfgData.webhookSecretConfigured),
+          mode: cfgData.mode || "unconfigured",
+          publicKey: cfgData.publicKey,
+          error: cfgData.error
+        });
+        if (cfgData.pricing) {
+          setPricing({
+            professionalPrice: Number(cfgData.pricing.professionalPrice) || 3500,
+            professionalStorage: Number(cfgData.pricing.professionalStorage) || 10,
+            enterprisePrice: Number(cfgData.pricing.enterprisePrice) || 10000,
+            enterpriseStorage: Number(cfgData.pricing.enterpriseStorage) || 50
+          });
         }
-
-        const targetPlan = plans[selectedPlan];
-        const amountInKobo = targetPlan.priceNGN * 100;
-
-        const verifyPaymentOnServer = async (response: any, targetPlan: any) => {
-          try {
-            // Call the secure server-side verification API!
-            const verifyResponse = await fetch("/api/paystack/verify", {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json"
-              },
-              body: JSON.stringify({
-                reference: response.reference,
-                email: user.email,
-                plan: selectedPlan,
-                storageGB: targetPlan.storageGB
-              })
-            });
-
-            const result = await verifyResponse.json();
-            if (!verifyResponse.ok || !result.success) {
-              throw new Error(result.message || "Failed to verify payment securely with the server.");
-            }
-
-            const newLimitBytes = targetPlan.storageGB * 1024 * 1024 * 1024;
-            const updatedUser: UserAccount = {
-              ...user,
-              plan: selectedPlan,
-              storageLimit: newLimitBytes
-            };
-
-            setPaystackStage("success");
-            setTimeout(() => {
-              onUpgradeSuccess(updatedUser);
-              onClose();
-            }, 2200);
-          } catch (err: any) {
-            console.error("Live activation error:", err);
-            alert("Payment confirmed on Paystack, but server verification failed: " + (err.message || err) + "\nPlease email tonygiststv@gmail.com with reference: " + response.reference);
-            setPaystackStage("select");
-          }
-        };
-
-        const handler = PaystackPop.setup({
-          key: paystackKey.trim(),
-          email: user.email,
-          amount: amountInKobo,
-          currency: "NGN",
-          ref: "tg_mail_" + Date.now() + "_" + Math.floor(Math.random() * 10000),
-          callback: function (response: any) {
-            console.log("Live/Test Paystack payment success:", response);
-            verifyPaymentOnServer(response, targetPlan);
-          },
-          onClose: function () {
-            console.log("Paystack Inline Widget closed");
-            setPaystackStage("select");
-          }
+      } else {
+        setPaystackConfig({
+          configured: false,
+          publicKeyConfigured: false,
+          secretKeyConfigured: false,
+          webhookSecretConfigured: false,
+          mode: "unconfigured",
+          error: `Unable to load Paystack gateway status (HTTP ${cfgRes.status}).`
         });
-
-        handler.openIframe();
-      } catch (err: any) {
-        console.error("Paystack SDK Init failed:", err);
-        alert(err.message || "Failed to initialize Live Paystack Checkout.");
-        setPaystackStage("select");
       }
-    } else {
-      setPaystackStage("paystack_pop");
+
+      if (txRes && txRes.ok) {
+        const txData = await txRes.json().catch(() => null);
+        if (Array.isArray(txData?.transactions)) {
+          setUserTransactions(txData.transactions);
+        }
+        if (txData?.user) {
+          onUpgradeSuccess(txData.user);
+        }
+      }
+    } catch (err: any) {
+      setPaystackConfig({
+        configured: false,
+        publicKeyConfigured: false,
+        secretKeyConfigured: false,
+        webhookSecretConfigured: false,
+        mode: "unconfigured",
+        error: err?.message || "Network error loading Paystack payment gateway."
+      });
+    } finally {
+      setConfigLoading(false);
+    }
+  }, [onUpgradeSuccess]);
+
+  useEffect(() => {
+    loadConfigAndTransactions();
+  }, [loadConfigAndTransactions]);
+
+  const plans = getTrustedPlanCatalog(pricing);
+  const currentLifecycle = computeSubscriptionLifecycle(user);
+  const currentLimitGB = Math.round((Number(user.storageLimit || 4 * 1024 * 1024 * 1024) / (1024 * 1024 * 1024)) * 100) / 100;
+
+  const handleLaunchPaystack = async () => {
+    if (isInitializing) return;
+    setActionError(null);
+    setIsInitializing(true);
+
+    try {
+      const response = await fetch("/api/paystack/initialize", {
+        method: "POST",
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+        credentials: "include",
+        body: JSON.stringify({ plan: selectedPlan })
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data?.success || !data?.authorization_url) {
+        throw new Error(data?.error || data?.message || `Paystack initialization failed (HTTP ${response.status}).`);
+      }
+
+      setRedirectInfo({
+        authorizationUrl: data.authorization_url,
+        reference: data.reference,
+        plan: data.plan || selectedPlan,
+        amountNgn: data.amountNgn || plans[selectedPlan].priceNGN
+      });
+      setStage("redirecting");
+
+      // Redirect browser to official Paystack checkout page
+      try {
+        window.location.assign(data.authorization_url);
+      } catch {
+        // Fallback manual link remains visible in redirecting state
+      }
+    } catch (err: any) {
+      setActionError(err?.message || "Could not initialize Paystack checkout.");
+    } finally {
+      setIsInitializing(false);
     }
   };
 
-  const handleSimulatePayment = () => {
-    setPaystackStage("processing");
-    setTimeout(async () => {
-      try {
-        const targetPlan = plans[selectedPlan];
-        const newLimitBytes = targetPlan.storageGB * 1024 * 1024 * 1024;
-        
-        // Save in database
-        await dbService.upgradeUserPlan(user.email, selectedPlan, newLimitBytes);
+  const handleReverifyReference = async (reference: string) => {
+    if (!reference) return;
+    setActionError(null);
+    setStage("verifying");
+    setVerificationState({
+      status: "verifying",
+      message: "Confirming transaction with Paystack...",
+      reference
+    });
 
-        // Update local object
-        const updatedUser: UserAccount = {
-          ...user,
-          plan: selectedPlan,
-          storageLimit: newLimitBytes
-        };
-        
-        setPaystackStage("success");
-        setTimeout(() => {
-          onUpgradeSuccess(updatedUser);
-          onClose();
-        }, 2200);
+    try {
+      const res = await fetch("/api/paystack/verify", {
+        method: "POST",
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+        credentials: "include",
+        body: JSON.stringify({ reference })
+      });
+      const data = await res.json().catch(() => ({}));
+      const payStatus: "success" | "pending" | "failed" | "abandoned" | "cancelled" =
+        data?.paymentStatus || (data?.success ? "success" : "failed");
 
-      } catch (err) {
-        console.error("Upgrade error:", err);
-        setPaystackStage("select");
+      if (data?.success && payStatus === "success") {
+        setVerificationState({
+          status: "success",
+          message: data.message || "Payment successful – Subscription activated",
+          reference,
+          plan: data?.transaction?.plan,
+          storageGb: data?.transaction?.storageGb
+        });
+        setStage("success");
+        if (data.user) {
+          onUpgradeSuccess(data.user);
+        }
+        await loadConfigAndTransactions();
+      } else if (payStatus === "cancelled" || payStatus === "abandoned") {
+        setVerificationState({
+          status: "cancelled",
+          message: data?.message || "Payment cancelled – No changes made",
+          reason: data?.reason,
+          reference
+        });
+        setStage("cancelled");
+      } else if (payStatus === "pending") {
+        setVerificationState({
+          status: "pending",
+          message: data?.message || "Payment pending – Awaiting confirmation",
+          reason: data?.reason,
+          reference
+        });
+        setStage("pending");
+      } else {
+        setVerificationState({
+          status: "failed",
+          message: data?.message || "Payment failed – Please try again",
+          reason: data?.reason,
+          reference
+        });
+        setStage("failed");
       }
-    }, 2000);
+    } catch (err: any) {
+      setVerificationState({
+        status: "failed",
+        message: "Payment failed – Please try again",
+        reason: err?.message || "Network error during verification.",
+        reference
+      });
+      setStage("failed");
+    }
   };
 
   return (
-    <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto select-none font-sans">
-      <div className="bg-white rounded-2xl border border-gray-200 shadow-2xl w-full max-w-lg overflow-hidden relative flex flex-col my-8">
-        
+    <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto font-sans">
+      <div className="bg-white rounded-2xl border border-gray-200 shadow-2xl w-full max-w-lg overflow-hidden relative flex flex-col my-8 max-h-[92vh]">
         {/* Header */}
         <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/50 flex-shrink-0">
           <div className="flex items-center gap-2">
-            <div className="p-1 bg-blue-100 text-blue-700 rounded">
+            <div className="p-1.5 bg-blue-100 text-blue-700 rounded-lg">
               <Sparkles className="w-4 h-4 text-blue-600" />
             </div>
             <div>
-              <span className="text-xs font-extrabold text-gray-900">Upgrade Storage Plan</span>
-              <p className="text-[9px] text-gray-400 mt-0.5">Scale your storage cap and unlock advanced custom routing controls</p>
+              <span className="text-xs font-extrabold text-gray-900">Tonygists Storage & Plan Billing</span>
+              <p className="text-[10px] text-gray-500 mt-0.5">
+                Official Paystack gateway · One-time monthly payment
+              </p>
             </div>
           </div>
-          <button 
+          <button
+            type="button"
             onClick={onClose}
             className="p-1 text-gray-400 hover:text-gray-700 rounded-full transition-colors cursor-pointer"
+            aria-label="Close upgrade modal"
           >
             <X className="w-4 h-4" />
           </button>
@@ -220,9 +285,8 @@ export default function UpgradeModal({ user, onClose, onUpgradeSuccess }: Upgrad
 
         <div className="p-5 flex-1 overflow-y-auto space-y-4">
           <AnimatePresence mode="wait">
-            
             {/* STAGE 1: PLAN SELECTION */}
-            {paystackStage === "select" && (
+            {stage === "select" && (
               <motion.div
                 key="select"
                 initial={{ opacity: 0, y: 10 }}
@@ -230,13 +294,42 @@ export default function UpgradeModal({ user, onClose, onUpgradeSuccess }: Upgrad
                 exit={{ opacity: 0, y: -10 }}
                 className="space-y-4"
               >
-                {/* Current limit state indicator */}
-                <div className="p-3 bg-blue-50/50 border border-blue-100 rounded-xl text-xs flex items-center justify-between">
-                  <div>
-                    <span className="text-blue-800 font-bold">Your Current Plan:</span>
-                    <p className="text-[10px] text-blue-600 mt-0.5">Active default 4GB mail storage cap (Free Tier)</p>
+                {/* Current plan state indicator */}
+                <div className="p-3 bg-blue-50/70 border border-blue-100 rounded-xl text-xs space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <span className="text-blue-900 font-bold">
+                        Current Plan: {currentLifecycle.plan}
+                      </span>
+                      <p className="text-[10px] text-blue-700 mt-0.5">
+                        {currentLifecycle.plan === "Free"
+                          ? currentLifecycle.isExpired
+                            ? "Previous paid subscription expired · Returned to Free 4GB tier"
+                            : "Active default 4GB mail storage cap (Free Tier)"
+                          : currentLifecycle.isExpiringSoon && currentLifecycle.daysRemaining !== null
+                          ? `Expires in ${currentLifecycle.daysRemaining} day(s) — renew manually to keep ${currentLimitGB}GB`
+                          : "Active workspace subscription · Manual monthly renewal"}
+                      </p>
+                    </div>
+                    <span className="bg-blue-600 text-white font-mono font-bold px-2.5 py-0.5 text-[10px] rounded-full shrink-0">
+                      {currentLimitGB.toFixed(currentLimitGB % 1 === 0 ? 0 : 2)} GB Limit
+                    </span>
                   </div>
-                  <span className="bg-blue-600 text-white font-mono font-bold px-2.5 py-0.5 text-[10px] rounded-full">4.00 GB Limit</span>
+                  {currentLifecycle.subscriptionExpiresAt && (
+                    <div className="flex items-center gap-1.5 text-[10px] text-blue-800 pt-1 border-t border-blue-100/80">
+                      <Calendar className="w-3 h-3" />
+                      <span>
+                        {currentLifecycle.isExpired ? "Expired on:" : "Next renewal / expiry date:"}{" "}
+                        <strong>
+                          {new Date(currentLifecycle.subscriptionExpiresAt).toLocaleDateString(undefined, {
+                            year: "numeric",
+                            month: "short",
+                            day: "numeric"
+                          })}
+                        </strong>
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Plan toggle cards */}
@@ -246,20 +339,28 @@ export default function UpgradeModal({ user, onClose, onUpgradeSuccess }: Upgrad
                     onClick={() => setSelectedPlan("Professional")}
                     className={`p-4 rounded-xl border-2 transition-all cursor-pointer relative overflow-hidden ${
                       selectedPlan === "Professional"
-                        ? "border-blue-600 bg-blue-50/10 shadow-sm"
+                        ? "border-blue-600 bg-blue-50/15 shadow-sm"
                         : "border-gray-200 hover:border-gray-300"
                     }`}
                   >
                     <div className="flex items-center justify-between mb-1">
                       <span className="text-xs font-bold text-gray-900">{plans.Professional.name}</span>
-                      {selectedPlan === "Professional" && <div className="w-4 h-4 bg-blue-600 text-white rounded-full flex items-center justify-center text-[10px]"><Check className="w-3 h-3" /></div>}
+                      {selectedPlan === "Professional" && (
+                        <div className="w-4 h-4 bg-blue-600 text-white rounded-full flex items-center justify-center text-[10px]">
+                          <Check className="w-3 h-3" />
+                        </div>
+                      )}
                     </div>
                     <div className="flex items-baseline gap-1 mt-1.5">
-                      <span className="text-base font-extrabold text-blue-700">₦{plans.Professional.priceNGN.toLocaleString()}</span>
-                      <span className="text-[9px] text-gray-400 font-medium">/ month</span>
+                      <span className="text-base font-extrabold text-blue-700">
+                        ₦{plans.Professional.priceNGN.toLocaleString()}
+                      </span>
+                      <span className="text-[10px] text-gray-500 font-medium">/ month</span>
                     </div>
-                    <p className="text-[10px] text-gray-400 mt-1 leading-tight">{plans.Professional.description}</p>
-                    <span className="inline-block mt-2 bg-blue-50 text-blue-700 text-[9px] font-bold px-2 py-0.5 rounded font-mono">10GB STORAGE</span>
+                    <p className="text-[10px] text-gray-500 mt-1 leading-tight">{plans.Professional.description}</p>
+                    <span className="inline-block mt-2 bg-blue-50 text-blue-700 text-[9px] font-bold px-2 py-0.5 rounded font-mono">
+                      {plans.Professional.storageGB}GB STORAGE
+                    </span>
                   </div>
 
                   {/* Enterprise */}
@@ -267,29 +368,39 @@ export default function UpgradeModal({ user, onClose, onUpgradeSuccess }: Upgrad
                     onClick={() => setSelectedPlan("Enterprise")}
                     className={`p-4 rounded-xl border-2 transition-all cursor-pointer relative overflow-hidden ${
                       selectedPlan === "Enterprise"
-                        ? "border-blue-600 bg-blue-50/10 shadow-sm"
+                        ? "border-blue-600 bg-blue-50/15 shadow-sm"
                         : "border-gray-200 hover:border-gray-300"
                     }`}
                   >
                     <div className="flex items-center justify-between mb-1">
                       <span className="text-xs font-bold text-gray-900">{plans.Enterprise.name}</span>
-                      {selectedPlan === "Enterprise" && <div className="w-4 h-4 bg-blue-600 text-white rounded-full flex items-center justify-center text-[10px]"><Check className="w-3 h-3" /></div>}
+                      {selectedPlan === "Enterprise" && (
+                        <div className="w-4 h-4 bg-blue-600 text-white rounded-full flex items-center justify-center text-[10px]">
+                          <Check className="w-3 h-3" />
+                        </div>
+                      )}
                     </div>
                     <div className="flex items-baseline gap-1 mt-1.5">
-                      <span className="text-base font-extrabold text-blue-700">₦{plans.Enterprise.priceNGN.toLocaleString()}</span>
-                      <span className="text-[9px] text-gray-400 font-medium">/ month</span>
+                      <span className="text-base font-extrabold text-blue-700">
+                        ₦{plans.Enterprise.priceNGN.toLocaleString()}
+                      </span>
+                      <span className="text-[10px] text-gray-500 font-medium">/ month</span>
                     </div>
-                    <p className="text-[10px] text-gray-400 mt-1 leading-tight">{plans.Enterprise.description}</p>
-                    <span className="inline-block mt-2 bg-indigo-50 text-indigo-700 text-[9px] font-bold px-2 py-0.5 rounded font-mono">50GB STORAGE</span>
+                    <p className="text-[10px] text-gray-500 mt-1 leading-tight">{plans.Enterprise.description}</p>
+                    <span className="inline-block mt-2 bg-indigo-50 text-indigo-700 text-[9px] font-bold px-2 py-0.5 rounded font-mono">
+                      {plans.Enterprise.storageGB}GB STORAGE
+                    </span>
                   </div>
                 </div>
 
                 {/* Features detail list */}
                 <div className="space-y-2 pt-1">
-                  <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">Features included in your upgrade</span>
+                  <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">
+                    Features included in {plans[selectedPlan].name}
+                  </span>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                     {plans[selectedPlan].features.map((feat) => (
-                      <div key={feat} className="flex items-start gap-1.5 text-xs text-gray-600">
+                      <div key={feat} className="flex items-start gap-1.5 text-xs text-gray-700">
                         <Check className="w-3.5 h-3.5 text-emerald-500 mt-0.5 flex-shrink-0" />
                         <span className="leading-tight">{feat}</span>
                       </div>
@@ -297,208 +408,308 @@ export default function UpgradeModal({ user, onClose, onUpgradeSuccess }: Upgrad
                   </div>
                 </div>
 
-                {/* Paystack status message */}
-                {(import.meta as any).env.VITE_PAYSTACK_PUBLIC_KEY ? (
-                  <div className="p-2.5 bg-emerald-50 border border-emerald-100 rounded-lg text-[10px] text-emerald-800 flex items-center gap-1.5 leading-normal mt-2">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse flex-shrink-0" />
-                    <span><strong>Live Paystack Connected</strong>. Clicking below will launch the official Paystack secure checkout overlay.</span>
+                {/* Official Paystack Connection Status */}
+                {configLoading ? (
+                  <div className="p-2.5 bg-gray-50 border border-gray-200 rounded-lg text-[11px] text-gray-600 flex items-center gap-2">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                    <span>Checking Paystack gateway configuration...</span>
+                  </div>
+                ) : paystackConfig?.configured ? (
+                  <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-[11px] text-emerald-800 flex items-start gap-2 leading-normal">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 mt-1.5 flex-shrink-0" />
+                    <span>
+                      <strong>
+                        Official Paystack Checkout ({paystackConfig.mode === "live" ? "Live Mode" : "Test Mode"})
+                      </strong>
+                      . You will be redirected securely to Paystack to complete payment. No card details are stored on Tonygists Mail. One-time monthly payment (no automatic recurring debit).
+                    </span>
                   </div>
                 ) : (
-                  <div className="p-2.5 bg-amber-50 border border-amber-100 rounded-lg text-[10px] text-amber-800 flex items-center gap-1.5 leading-normal mt-2">
-                    <span className="w-2 h-2 rounded-full bg-amber-500 flex-shrink-0" />
-                    <span><strong>Paystack Sandbox Mode</strong>. No live key found in settings. Click below to use the built-in interactive simulated sandbox. To go live, add <code>VITE_PAYSTACK_PUBLIC_KEY</code> to environment variables.</span>
+                  <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-[11px] text-red-800 flex items-start gap-2 leading-normal">
+                    <AlertTriangle className="w-4 h-4 text-red-600 mt-0.5 flex-shrink-0" />
+                    <div>
+                      <strong>Paystack Gateway Not Ready:</strong>{" "}
+                      {paystackConfig?.error ||
+                        "PAYSTACK_SECRET_KEY is missing or invalid in server environment settings."}
+                    </div>
                   </div>
                 )}
 
-                {/* Upgrade Button */}
+                {actionError && (
+                  <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-red-600 mt-0.5 flex-shrink-0" />
+                    <span>{actionError}</span>
+                  </div>
+                )}
+
+                {/* Upgrade / Renew Button */}
                 <button
+                  type="button"
                   onClick={handleLaunchPaystack}
-                  className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md transition-colors flex items-center justify-center gap-1.5 mt-4 cursor-pointer"
+                  disabled={configLoading || isInitializing || !paystackConfig?.configured}
+                  className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl shadow-md transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <CreditCard className="w-4 h-4" />
-                  <span>Secure Upgrade via Paystack (₦{plans[selectedPlan].priceNGN.toLocaleString()})</span>
+                  {isInitializing ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Initializing Paystack Checkout...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CreditCard className="w-4 h-4" />
+                      <span>
+                        Secure Upgrade via Paystack (₦{plans[selectedPlan].priceNGN.toLocaleString()})
+                      </span>
+                    </>
+                  )}
                 </button>
+
+                {/* User Payment History Toggle */}
+                {userTransactions.length > 0 && (
+                  <div className="pt-2 border-t border-gray-100">
+                    <button
+                      type="button"
+                      onClick={() => setShowHistory(!showHistory)}
+                      className="text-[11px] font-bold text-gray-600 hover:text-blue-700 flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Receipt className="w-3.5 h-3.5" />
+                      <span>
+                        {showHistory ? "Hide" : "View"} Your Payment History ({userTransactions.length})
+                      </span>
+                    </button>
+
+                    {showHistory && (
+                      <div className="mt-2 space-y-1.5 max-h-40 overflow-y-auto">
+                        {userTransactions.map((tx) => (
+                          <div
+                            key={tx.reference}
+                            className="p-2 rounded-lg border border-gray-100 bg-gray-50/70 flex items-center justify-between gap-2 text-[10px]"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-bold text-gray-800 truncate">
+                                {tx.plan} · ₦{Number(tx.amountNgn || 0).toLocaleString()}
+                              </div>
+                              <div className="text-gray-500 font-mono truncate">{tx.reference}</div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span
+                                className={`px-2 py-0.5 rounded font-bold uppercase ${
+                                  tx.status === "success"
+                                    ? "bg-emerald-100 text-emerald-700"
+                                    : tx.status === "pending"
+                                    ? "bg-amber-100 text-amber-700"
+                                    : "bg-red-100 text-red-700"
+                                }`}
+                              >
+                                {tx.status}
+                              </span>
+                              {tx.status === "pending" && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleReverifyReference(tx.reference)}
+                                  className="px-2 py-0.5 bg-blue-600 text-white rounded font-bold hover:bg-blue-700 cursor-pointer"
+                                >
+                                  Verify
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </motion.div>
             )}
 
-            {/* STAGE 2: PAYSTACK POPUP SIMULATOR */}
-            {paystackStage === "paystack_pop" && (
+            {/* STAGE 2: REDIRECTING TO OFFICIAL PAYSTACK */}
+            {stage === "redirecting" && redirectInfo && (
               <motion.div
-                key="paystack_pop"
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0 }}
-                className="bg-gray-50 rounded-xl border border-gray-200 overflow-hidden shadow-lg p-5"
-              >
-                {/* Paystack header banner */}
-                <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
-                  <div className="flex items-center gap-1.5">
-                    <div className="w-5 h-5 rounded bg-emerald-500 flex items-center justify-center text-white font-bold text-xs">P</div>
-                    <span className="text-xs font-bold text-gray-900 tracking-tight">paystack</span>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-[10px] font-bold text-gray-400 font-mono">SECURE SECURE CHECKOUT</span>
-                    <div className="text-xs font-extrabold text-emerald-600">₦{plans[selectedPlan].priceNGN.toLocaleString()}</div>
-                  </div>
-                </div>
-
-                {/* Paystack Navigation tabs */}
-                <div className="flex bg-white rounded border border-gray-200 mb-4 text-[10px] font-bold">
-                  <button
-                    onClick={() => setPaymentMethod("card")}
-                    className={`flex-1 py-1.5 text-center cursor-pointer flex items-center justify-center gap-1 border-r border-gray-200 ${
-                      paymentMethod === "card" ? "bg-emerald-50/50 text-emerald-700 font-extrabold" : "text-gray-500 hover:bg-gray-100"
-                    }`}
-                  >
-                    <CreditCard className="w-3.5 h-3.5 text-emerald-600" /> Card
-                  </button>
-                  <button
-                    onClick={() => setPaymentMethod("bank")}
-                    className={`flex-1 py-1.5 text-center cursor-pointer flex items-center justify-center gap-1 border-r border-gray-200 ${
-                      paymentMethod === "bank" ? "bg-emerald-50/50 text-emerald-700 font-extrabold" : "text-gray-500 hover:bg-gray-100"
-                    }`}
-                  >
-                    <Building2 className="w-3.5 h-3.5 text-emerald-600" /> Bank
-                  </button>
-                  <button
-                    onClick={() => setPaymentMethod("ussd")}
-                    className={`flex-1 py-1.5 text-center cursor-pointer flex items-center justify-center gap-1 ${
-                      paymentMethod === "ussd" ? "bg-emerald-50/50 text-emerald-700 font-extrabold" : "text-gray-500 hover:bg-gray-100"
-                    }`}
-                  >
-                    <Smartphone className="w-3.5 h-3.5 text-emerald-600" /> USSD
-                  </button>
-                </div>
-
-                <div className="space-y-4">
-                  {paymentMethod === "card" && (
-                    <div className="space-y-3.5">
-                      <div className="space-y-1">
-                        <label className="block text-[9px] font-bold text-gray-500 uppercase">Card Number</label>
-                        <input
-                          type="text"
-                          value={cardNumber}
-                          onChange={(e) => setCardNumber(e.target.value.replace(/\D/g, "").substring(0, 16))}
-                          placeholder="4012 3456 7890 1234"
-                          className="w-full px-3 py-1.5 border border-gray-300 rounded text-xs font-mono bg-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                        />
-                      </div>
-                      
-                      <div className="grid grid-cols-2 gap-3">
-                        <div className="space-y-1">
-                          <label className="block text-[9px] font-bold text-gray-500 uppercase">Expiry Date</label>
-                          <input
-                            type="text"
-                            value={cardExpiry}
-                            onChange={(e) => setCardExpiry(e.target.value.substring(0, 5))}
-                            placeholder="MM / YY"
-                            className="w-full px-3 py-1.5 border border-gray-300 rounded text-xs font-mono bg-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="block text-[9px] font-bold text-gray-500 uppercase">CVV Number</label>
-                          <input
-                            type="text"
-                            value={cardCVV}
-                            onChange={(e) => setCardCVV(e.target.value.replace(/\D/g, "").substring(0, 3))}
-                            placeholder="123"
-                            className="w-full px-3 py-1.5 border border-gray-300 rounded text-xs font-mono bg-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {paymentMethod === "bank" && (
-                    <div className="space-y-3 p-3 bg-white border border-gray-200 rounded text-center">
-                      <span className="text-[10px] font-bold text-gray-500 uppercase block mb-1">Choose Bank Provider</span>
-                      <select className="w-full px-3 py-1.5 border border-gray-300 rounded text-xs bg-white focus:outline-none focus:ring-1 focus:ring-emerald-500">
-                        <option>Access Bank Nigeria</option>
-                        <option>Guaranty Trust Bank (GTB)</option>
-                        <option>Zenith Bank Plc</option>
-                        <option>United Bank for Africa (UBA)</option>
-                        <option>Kuda Microfinance Bank</option>
-                      </select>
-                      <p className="text-[9px] text-gray-400 mt-2">Authenticates safely utilizing a secure callback direct transfer.</p>
-                    </div>
-                  )}
-
-                  {paymentMethod === "ussd" && (
-                    <div className="space-y-3 p-3 bg-white border border-gray-200 rounded text-center">
-                      <span className="text-[10px] font-bold text-gray-500 uppercase block mb-1">Choose USSD Code</span>
-                      <div className="bg-gray-50 font-mono text-emerald-800 text-sm font-bold p-2 rounded">
-                        *737*1*2*₦{plans[selectedPlan].priceNGN.toLocaleString()}#
-                      </div>
-                      <p className="text-[9px] text-gray-400">Dial this secure code from your linked SIM card to complete authentication.</p>
-                    </div>
-                  )}
-
-                  {/* Submit pay */}
-                  <div className="pt-4 border-t border-gray-200 space-y-2">
-                    <button
-                      onClick={handleSimulatePayment}
-                      className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-2xs"
-                    >
-                      <span>Simulate Pay ₦{plans[selectedPlan].priceNGN.toLocaleString()}</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      onClick={() => setPaystackStage("select")}
-                      className="w-full text-center text-[10px] text-gray-400 hover:text-gray-600 font-semibold"
-                    >
-                      Cancel Payment
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-center gap-1 text-[8px] text-gray-400 font-medium mt-4">
-                  <Lock className="w-3 h-3 text-emerald-600" />
-                  <span>Secured by Paystack PCI-DSS compliance.</span>
-                </div>
-              </motion.div>
-            )}
-
-            {/* STAGE 3: PROCESSING SPINNER */}
-            {paystackStage === "processing" && (
-              <motion.div
-                key="processing"
+                key="redirecting"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="py-12 text-center space-y-4"
+                className="py-8 text-center space-y-4"
               >
                 <Loader2 className="w-8 h-8 text-emerald-600 animate-spin mx-auto" />
-                <div>
-                  <h3 className="text-sm font-bold text-gray-800">Processing Paystack Checkout...</h3>
-                  <p className="text-xs text-gray-400 mt-1">Contacting Central CBN Switch Engine to authorize funds release</p>
+                <div className="space-y-1">
+                  <h3 className="text-sm font-bold text-gray-900">Redirecting to Official Paystack Checkout...</h3>
+                  <p className="text-xs text-gray-500">
+                    Plan: <strong>{redirectInfo.plan}</strong> · ₦{redirectInfo.amountNgn.toLocaleString()}
+                  </p>
+                  <p className="text-[11px] font-mono text-gray-400">Ref: {redirectInfo.reference}</p>
+                </div>
+                <div className="pt-2 space-y-2">
+                  <a
+                    href={redirectInfo.authorizationUrl}
+                    target="_top"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-sm transition-colors"
+                  >
+                    <span>Open Paystack Checkout Now</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => handleReverifyReference(redirectInfo.reference)}
+                      className="text-[11px] text-blue-600 hover:underline font-semibold cursor-pointer mt-2"
+                    >
+                      Already completed payment? Verify status
+                    </button>
+                  </div>
                 </div>
               </motion.div>
             )}
 
-            {/* STAGE 4: SUCCESS CONGRATULATIONS */}
-            {paystackStage === "success" && (
+            {/* STAGE 3: VERIFYING */}
+            {stage === "verifying" && (
+              <motion.div
+                key="verifying"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className="py-10 text-center space-y-4"
+              >
+                <Loader2 className="w-8 h-8 text-emerald-600 animate-spin mx-auto" />
+                <div>
+                  <h3 className="text-sm font-bold text-gray-800">Verifying Paystack Transaction...</h3>
+                  <p className="text-xs text-gray-500 mt-1">
+                    {verificationState?.message || "Confirming payment authenticity with Paystack servers."}
+                  </p>
+                  {verificationState?.reference && (
+                    <p className="text-[11px] font-mono text-gray-400 mt-1">Ref: {verificationState.reference}</p>
+                  )}
+                </div>
+              </motion.div>
+            )}
+
+            {/* STAGE 4: SUCCESS */}
+            {stage === "success" && (
               <motion.div
                 key="success"
                 initial={{ opacity: 0, scale: 0.95 }}
                 animate={{ opacity: 1, scale: 1 }}
-                className="py-8 text-center space-y-4"
+                className="py-6 text-center space-y-4"
               >
                 <div className="w-12 h-12 bg-emerald-100 text-emerald-700 rounded-full flex items-center justify-center mx-auto shadow-sm">
                   <ShieldCheck className="w-7 h-7 text-emerald-600" />
                 </div>
-                <div>
-                  <h3 className="text-base font-extrabold text-gray-900">Payment Successfully Confirmed!</h3>
-                  <p className="text-xs text-emerald-700 font-medium mt-1">
-                    Congratulations! Your workspace has been upgraded to <strong>{plans[selectedPlan].name}</strong>.
+                <div className="space-y-1">
+                  <h3 className="text-base font-extrabold text-gray-900">
+                    {verificationState?.message || "Payment successful – Subscription activated"}
+                  </h3>
+                  <p className="text-xs text-emerald-700 font-medium">
+                    Your workspace is active on{" "}
+                    <strong>{verificationState?.plan || currentLifecycle.plan} Plan</strong> (
+                    <strong>{verificationState?.storageGb || currentLimitGB}GB</strong> storage).
                   </p>
-                  <p className="text-[10px] text-gray-400 mt-1">Your new storage ceiling of <strong>{plans[selectedPlan].storageGB}GB</strong> has been fully provisioned.</p>
+                  {verificationState?.reference && (
+                    <p className="text-[11px] text-gray-400 font-mono">Reference: {verificationState.reference}</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl cursor-pointer"
+                >
+                  Continue to Mailbox
+                </button>
+              </motion.div>
+            )}
+
+            {/* STAGE 5: PENDING */}
+            {stage === "pending" && (
+              <motion.div
+                key="pending"
+                initial={{ opacity: 0, scale: 0.95 }}
+                animate={{ opacity: 1, scale: 1 }}
+                className="py-6 text-center space-y-4"
+              >
+                <div className="w-12 h-12 bg-amber-100 text-amber-700 rounded-full flex items-center justify-center mx-auto">
+                  <Clock className="w-7 h-7 text-amber-600" />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-base font-extrabold text-gray-900">
+                    {verificationState?.message || "Payment pending – Awaiting confirmation"}
+                  </h3>
+                  {verificationState?.reason && (
+                    <p className="text-xs text-gray-600">{verificationState.reason}</p>
+                  )}
+                  {verificationState?.reference && (
+                    <p className="text-[11px] text-gray-400 font-mono">Reference: {verificationState.reference}</p>
+                  )}
+                </div>
+                <div className="flex items-center justify-center gap-2">
+                  {verificationState?.reference && (
+                    <button
+                      type="button"
+                      onClick={() => handleReverifyReference(verificationState.reference!)}
+                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Re-check Status</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setStage("select")}
+                    className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-xs rounded-xl cursor-pointer"
+                  >
+                    Back to Plans
+                  </button>
                 </div>
               </motion.div>
             )}
 
+            {/* STAGE 6: FAILED / CANCELLED */}
+            {(stage === "failed" || stage === "cancelled") && (
+              <motion.div
+                key={stage}
+                initial={{ opacity: 0, scale: 0.95 }}
+                animate={{ opacity: 1, scale: 1 }}
+                className="py-6 text-center space-y-4"
+              >
+                <div className="w-12 h-12 bg-red-100 text-red-700 rounded-full flex items-center justify-center mx-auto">
+                  <XCircle className="w-7 h-7 text-red-600" />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-base font-extrabold text-gray-900">
+                    {verificationState?.message ||
+                      (stage === "cancelled"
+                        ? "Payment cancelled – No changes made"
+                        : "Payment failed – Please try again")}
+                  </h3>
+                  {verificationState?.reason && (
+                    <p className="text-xs text-gray-600">{verificationState.reason}</p>
+                  )}
+                  {verificationState?.reference && (
+                    <p className="text-[11px] text-gray-400 font-mono">Reference: {verificationState.reference}</p>
+                  )}
+                </div>
+                <div className="flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVerificationState(null);
+                      setStage("select");
+                    }}
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl cursor-pointer"
+                  >
+                    Try Again
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-xs rounded-xl cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </motion.div>
+            )}
           </AnimatePresence>
         </div>
-
       </div>
     </div>
   );

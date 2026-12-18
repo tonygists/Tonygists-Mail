@@ -1,5 +1,6 @@
 import { sqlite } from "./database.js";
 import { executeSetDoc, executeUpdateDoc, executeDeleteDoc } from "../../src/lib/localDbEngine.js";
+import { computeSubscriptionLifecycle, FREE_PLAN_STORAGE_BYTES } from "../../shared/paystackPlans.js";
 
 export interface DbUser {
   id: string;
@@ -22,26 +23,49 @@ export interface DbUser {
   profile_data?: string | null;
   reset_token?: string | null;
   reset_expires?: number | null;
+  subscription_status?: string | null;
+  subscription_started_at?: number | null;
+  subscription_expires_at?: number | null;
+  next_renewal_at?: number | null;
+  billing_cycle?: string | null;
+  last_payment_reference?: string | null;
+  last_payment_amount?: number | null;
+  last_payment_date?: number | null;
 }
 
 export function sanitizeUser(user: any) {
   if (!user) return null;
   const { password_hash, reset_token, reset_expires, ...rest } = user;
+  const cleanEmail = String(rest.email || rest.id || "").trim().toLowerCase();
+  const isSuperAdmin =
+    cleanEmail === "tonygiststv@gmail.com" ||
+    cleanEmail === "tonygists@gmail.com" ||
+    cleanEmail === "tonygists2@gmail.com" ||
+    rest.role === "super_admin";
+  const lifecycle = computeSubscriptionLifecycle(rest);
   return {
     ...rest,
     // Convert snake_case db columns to existing camelCase frontend format
     fullName: rest.full_name || rest.fullName || rest.name || "User",
     name: rest.name || rest.full_name || rest.fullName || "User",
     mailboxId: rest.mailbox_id || rest.mailboxId || `${rest.email?.split("@")[0]}@tonygistsmail.name.ng`,
-    storageLimit: rest.storage_limit ?? rest.storageLimit ?? 4 * 1024 * 1024 * 1024,
+    storageLimit: isSuperAdmin ? Math.max(Number(rest.storage_limit ?? rest.storageLimit ?? 0), 50 * 1024 * 1024 * 1024) : (rest.storage_limit ?? rest.storageLimit ?? FREE_PLAN_STORAGE_BYTES),
     storageUsed: rest.storage_used ?? rest.storageUsed ?? 0,
     emailVerified: rest.email_verified === 1 || rest.emailVerified === true,
     lastLogin: rest.last_login ?? rest.lastLogin ?? rest.created_at ?? rest.createdAt ?? Date.now(),
     createdAt: rest.created_at ?? rest.createdAt ?? Date.now(),
     disabled: rest.disabled === 1 || rest.disabled === true || rest.status === "suspended",
     status: rest.status || (rest.disabled ? "suspended" : "active"),
-    role: rest.role || "user",
-    plan: rest.plan || "free"
+    role: isSuperAdmin ? "super_admin" : (rest.role || "user"),
+    plan: isSuperAdmin ? "Enterprise" : (rest.plan || "Free"),
+    subscriptionStatus: lifecycle.subscriptionStatus,
+    subscriptionStartedAt: lifecycle.subscriptionStartedAt,
+    subscriptionExpiresAt: lifecycle.subscriptionExpiresAt,
+    nextRenewalAt: lifecycle.nextRenewalAt,
+    billingCycle: lifecycle.billingCycle,
+    lastPaymentReference: rest.last_payment_reference ?? rest.lastPaymentReference ?? null,
+    lastPaymentAmountNgn: rest.last_payment_amount ?? rest.lastPaymentAmountNgn ?? null,
+    lastPaymentDate: rest.last_payment_date ?? rest.lastPaymentDate ?? null
   };
 }
 
@@ -175,7 +199,23 @@ export function updateUser(emailOrId: string, updates: Partial<DbUser>): DbUser 
     reset_token: "reset_token",
     resetToken: "reset_token",
     reset_expires: "reset_expires",
-    resetExpires: "reset_expires"
+    resetExpires: "reset_expires",
+    subscription_status: "subscription_status",
+    subscriptionStatus: "subscription_status",
+    subscription_started_at: "subscription_started_at",
+    subscriptionStartedAt: "subscription_started_at",
+    subscription_expires_at: "subscription_expires_at",
+    subscriptionExpiresAt: "subscription_expires_at",
+    next_renewal_at: "next_renewal_at",
+    nextRenewalAt: "next_renewal_at",
+    billing_cycle: "billing_cycle",
+    billingCycle: "billing_cycle",
+    last_payment_reference: "last_payment_reference",
+    lastPaymentReference: "last_payment_reference",
+    last_payment_amount: "last_payment_amount",
+    lastPaymentAmountNgn: "last_payment_amount",
+    last_payment_date: "last_payment_date",
+    lastPaymentDate: "last_payment_date"
   };
 
   for (const [k, v] of Object.entries(updates)) {
@@ -209,8 +249,34 @@ export function updateUser(emailOrId: string, updates: Partial<DbUser>): DbUser 
     if (updates.role) jsonUpdates.role = updates.role;
     if (updates.status) jsonUpdates.status = updates.status;
     if (updates.plan) jsonUpdates.plan = updates.plan;
-    if (updates.storage_limit !== undefined) jsonUpdates.storageLimit = updates.storage_limit;
+    if (updates.storage_limit !== undefined || (updates as any).storageLimit !== undefined) {
+      jsonUpdates.storageLimit = updates.storage_limit ?? (updates as any).storageLimit;
+    }
     if (updates.storage_used !== undefined) jsonUpdates.storageUsed = updates.storage_used;
+    if (updates.subscription_status || (updates as any).subscriptionStatus) {
+      jsonUpdates.subscriptionStatus = updates.subscription_status || (updates as any).subscriptionStatus;
+    }
+    if (updates.subscription_started_at !== undefined || (updates as any).subscriptionStartedAt !== undefined) {
+      jsonUpdates.subscriptionStartedAt = updates.subscription_started_at ?? (updates as any).subscriptionStartedAt;
+    }
+    if (updates.subscription_expires_at !== undefined || (updates as any).subscriptionExpiresAt !== undefined) {
+      jsonUpdates.subscriptionExpiresAt = updates.subscription_expires_at ?? (updates as any).subscriptionExpiresAt;
+    }
+    if (updates.next_renewal_at !== undefined || (updates as any).nextRenewalAt !== undefined) {
+      jsonUpdates.nextRenewalAt = updates.next_renewal_at ?? (updates as any).nextRenewalAt;
+    }
+    if (updates.billing_cycle || (updates as any).billingCycle) {
+      jsonUpdates.billingCycle = updates.billing_cycle || (updates as any).billingCycle;
+    }
+    if (updates.last_payment_reference !== undefined || (updates as any).lastPaymentReference !== undefined) {
+      jsonUpdates.lastPaymentReference = updates.last_payment_reference ?? (updates as any).lastPaymentReference;
+    }
+    if (updates.last_payment_amount !== undefined || (updates as any).lastPaymentAmountNgn !== undefined) {
+      jsonUpdates.lastPaymentAmountNgn = updates.last_payment_amount ?? (updates as any).lastPaymentAmountNgn;
+    }
+    if (updates.last_payment_date !== undefined || (updates as any).lastPaymentDate !== undefined) {
+      jsonUpdates.lastPaymentDate = updates.last_payment_date ?? (updates as any).lastPaymentDate;
+    }
     if (updates.email_verified !== undefined || (updates as any).emailVerified !== undefined) {
       jsonUpdates.emailVerified = (updates as any).emailVerified !== undefined ? !!(updates as any).emailVerified : updates.email_verified === 1;
     }
@@ -229,6 +295,35 @@ export function updateUser(emailOrId: string, updates: Partial<DbUser>): DbUser 
   }
 
   return findUserById(existing.id);
+}
+
+/**
+ * Evaluates subscription expiration non-destructively.
+ * Never modifies or deletes mailboxes, emails, folders, labels, aliases, or domains.
+ */
+export function evaluateUserSubscriptionExpiry(emailOrId: string): DbUser | null {
+  const existing = findUserByEmail(emailOrId) || findUserById(emailOrId);
+  if (!existing) return null;
+
+  const cleanEmail = String(existing.email || "").trim().toLowerCase();
+  const isSuperAdmin =
+    cleanEmail === "tonygiststv@gmail.com" ||
+    cleanEmail === "tonygists@gmail.com" ||
+    cleanEmail === "tonygists2@gmail.com" ||
+    existing.role === "super_admin";
+
+  if (isSuperAdmin) return existing;
+
+  const lifecycle = computeSubscriptionLifecycle(existing);
+  if (lifecycle.isExpired && String(existing.plan || "").toLowerCase() !== "free") {
+    return updateUser(existing.id, {
+      plan: "Free",
+      storage_limit: FREE_PLAN_STORAGE_BYTES,
+      subscription_status: "expired"
+    });
+  }
+
+  return existing;
 }
 
 export function deleteUser(emailOrId: string): boolean {

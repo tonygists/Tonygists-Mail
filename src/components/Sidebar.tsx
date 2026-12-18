@@ -44,6 +44,8 @@ interface SidebarProps {
   toggleLabelFilter: (labelName: string) => void;
   userPlan: "Free" | "Professional" | "Enterprise";
   userStorageLimit: number;
+  subscriptionStatus?: string;
+  subscriptionExpiresAt?: number | null;
   totalEmailsCount: number;
   onTriggerUpgrade: () => void;
   currentUserEmail: string;
@@ -66,6 +68,8 @@ export default function Sidebar({
   toggleLabelFilter,
   userPlan,
   userStorageLimit,
+  subscriptionStatus,
+  subscriptionExpiresAt,
   totalEmailsCount,
   onTriggerUpgrade,
   currentUserEmail
@@ -545,7 +549,11 @@ export default function Sidebar({
               onClick={onTriggerUpgrade}
               className="text-blue-600 hover:text-blue-800 font-extrabold hover:underline cursor-pointer flex items-center gap-0.5"
             >
-              [Upgrade]
+              {subscriptionStatus === "expiring_soon" || subscriptionStatus === "expired"
+                ? "[Renew]"
+                : userPlan === "Free"
+                ? "[Upgrade]"
+                : "[Manage]"}
             </button>
           </div>
 
@@ -565,6 +573,22 @@ export default function Sidebar({
               {((148 * 1024 * 1024 + totalEmailsCount * 8 * 1024 * 1024) / (1024 * 1024 * 1024)).toFixed(2)} GB / {(userStorageLimit / (1024 * 1024 * 1024)).toFixed(0)} GB
             </span>
           </div>
+
+          {subscriptionExpiresAt && (userPlan !== "Free" || subscriptionStatus === "expired") && (
+            <div
+              className={`text-center text-[9px] font-semibold px-1 ${
+                subscriptionStatus === "expired"
+                  ? "text-red-600"
+                  : subscriptionStatus === "expiring_soon"
+                  ? "text-amber-600"
+                  : "text-gray-500"
+              }`}
+            >
+              {subscriptionStatus === "expired"
+                ? `Plan expired ${new Date(subscriptionExpiresAt).toLocaleDateString()}`
+                : `Renews manually · Exp ${new Date(subscriptionExpiresAt).toLocaleDateString()}`}
+            </div>
+          )}
 
           <div className="text-center text-[10px] text-gray-400 font-bold tracking-tight">
             Tonygists Mail Workplace

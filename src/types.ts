@@ -178,6 +178,47 @@ export interface UserAccount {
   storageUsed?: number;
   mailboxSize?: number | string;
   disabled?: boolean;
+  subscriptionStatus?: "free" | "active" | "expiring_soon" | "expired" | "pending" | "cancelled";
+  subscriptionStartedAt?: number | null;
+  subscriptionExpiresAt?: number | null;
+  nextRenewalAt?: number | null;
+  billingCycle?: "one_time_monthly" | "recurring_monthly" | string | null;
+  lastPaymentReference?: string | null;
+  lastPaymentAmountNgn?: number | null;
+  lastPaymentDate?: number | null;
+}
+
+export interface PaymentTransactionRecord {
+  id: string;
+  reference: string;
+  userEmail: string;
+  userName: string;
+  plan: "Professional" | "Enterprise";
+  amountKobo: number;
+  amountNgn: number;
+  currency: string;
+  storageGb: number;
+  status: "pending" | "success" | "failed" | "abandoned" | "cancelled";
+  paystackStatus?: string;
+  channel?: string;
+  gatewayResponse?: string;
+  paidAt?: number | null;
+  createdAt: number;
+  updatedAt: number;
+  verifiedAt?: number | null;
+  subscriptionStartedAt?: number | null;
+  subscriptionExpiresAt?: number | null;
+  webhookReceivedAt?: number | null;
+}
+
+export interface PaystackPublicConfig {
+  configured: boolean;
+  publicKeyConfigured: boolean;
+  secretKeyConfigured: boolean;
+  webhookSecretConfigured: boolean;
+  mode: "live" | "test" | "mismatch" | "unconfigured";
+  publicKey?: string;
+  error?: string;
 }
 
 export interface AuditLog {

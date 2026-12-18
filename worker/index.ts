@@ -8,6 +8,8 @@
 import bcrypt from "bcryptjs";
 import dbJson from "../tonygists_db.json" assert { type: "json" };
 import { executeTonygistsAiEngine, getAiProviderDiagnostics, AiExecutionResult } from "../server/aiProviderEngine";
+import { computeSubscriptionLifecycle, FREE_PLAN_STORAGE_BYTES } from "../shared/paystackPlans";
+import { handlePaystackWorkerRoute, evaluateWorkerUserSubscriptionExpiry } from "./paystackEdge";
 
 export interface Env {
   ASSETS?: { fetch: (request: Request) => Promise<Response> };
@@ -50,6 +52,10 @@ export interface Env {
   CEREBRAS_API_KEY?: string;
   HF_TOKEN?: string;
   HUGGINGFACE_TOKEN?: string;
+  PAYSTACK_PUBLIC_KEY?: string;
+  VITE_PAYSTACK_PUBLIC_KEY?: string;
+  PAYSTACK_SECRET_KEY?: string;
+  PAYSTACK_WEBHOOK_SECRET?: string;
 }
 
 function cleanWorkerSecret(val?: string): string {
@@ -248,7 +254,7 @@ export function corsPreflightResponse(): Response {
     headers: {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization, x-session-token, x-user-email, svix-id, svix-timestamp, svix-signature",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization, x-session-token, x-user-email, svix-id, svix-timestamp, svix-signature, x-paystack-signature",
       "Access-Control-Max-Age": "86400"
     }
   });
@@ -377,7 +383,9 @@ const inMemoryEdgeDb: Record<string, Record<string, any>> = {
     }
   },
   sessions: {},
-  resetTokens: {}
+  resetTokens: {},
+  payment_transactions: {},
+  settings: {}
 };
 
 function sanitizeUser(user: any) {
@@ -400,6 +408,7 @@ function sanitizeUser(user: any) {
     rest.role === "super_admin";
   const defaultMb = cleanEmail.includes("@") ? `${cleanEmail.split("@")[0]}@tonygistsmail.name.ng` : cleanEmail;
   const mailboxId = String(rest.mailbox_id || rest.mailboxId || rest.customEmail || defaultMb).trim().toLowerCase();
+  const lifecycle = computeSubscriptionLifecycle(rest);
   return {
     ...rest,
     id: rest.id || cleanEmail,
@@ -411,7 +420,9 @@ function sanitizeUser(user: any) {
     mailboxId,
     customEmail: rest.customEmail || mailboxId,
     domain: rest.domain || (cleanEmail.includes("@") ? cleanEmail.split("@")[1] : "tonygistsmail.name.ng"),
-    storageLimit: isSuper ? 50 * 1024 * 1024 * 1024 : (rest.storage_limit ?? rest.storageLimit ?? 4 * 1024 * 1024 * 1024),
+    storageLimit: isSuper
+      ? Math.max(Number(rest.storage_limit ?? rest.storageLimit ?? 0), 50 * 1024 * 1024 * 1024)
+      : (rest.storage_limit ?? rest.storageLimit ?? FREE_PLAN_STORAGE_BYTES),
     storageUsed: rest.storage_used ?? rest.storageUsed ?? 0,
     emailVerified: rest.email_verified === 1 || rest.emailVerified === true || (rest.email_verified === undefined && rest.emailVerified !== false),
     lastLogin: rest.last_login ?? rest.lastLogin ?? rest.created_at ?? rest.createdAt ?? Date.now(),
@@ -419,7 +430,15 @@ function sanitizeUser(user: any) {
     disabled: rest.disabled === 1 || rest.disabled === true || rest.status === "suspended",
     status: (rest.disabled === 1 || rest.disabled === true || rest.status === "suspended") ? "suspended" : (rest.status || "active"),
     role: isSuper ? "super_admin" : (rest.role || "user"),
-    plan: isSuper ? "Enterprise" : (rest.plan || "Free")
+    plan: isSuper ? "Enterprise" : (rest.plan || "Free"),
+    subscriptionStatus: lifecycle.subscriptionStatus,
+    subscriptionStartedAt: lifecycle.subscriptionStartedAt,
+    subscriptionExpiresAt: lifecycle.subscriptionExpiresAt,
+    nextRenewalAt: lifecycle.nextRenewalAt,
+    billingCycle: lifecycle.billingCycle,
+    lastPaymentReference: rest.last_payment_reference ?? rest.lastPaymentReference ?? null,
+    lastPaymentAmountNgn: rest.last_payment_amount ?? rest.lastPaymentAmountNgn ?? null,
+    lastPaymentDate: rest.last_payment_date ?? rest.lastPaymentDate ?? null
   };
 }
 
@@ -769,7 +788,51 @@ const D1_CORE_TABLES_SQL: string[] = [
     id TEXT PRIMARY KEY,
     data_json TEXT NOT NULL,
     updated_at INTEGER
-  )`
+  )`,
+  `CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS payment_transactions (
+    id TEXT PRIMARY KEY,
+    reference TEXT UNIQUE NOT NULL,
+    user_email TEXT NOT NULL,
+    user_name TEXT,
+    plan TEXT NOT NULL,
+    amount_kobo INTEGER NOT NULL,
+    amount_ngn INTEGER NOT NULL,
+    currency TEXT DEFAULT 'NGN',
+    storage_gb INTEGER NOT NULL,
+    status TEXT DEFAULT 'pending',
+    paystack_status TEXT,
+    authorization_url TEXT,
+    access_code TEXT,
+    channel TEXT,
+    gateway_response TEXT,
+    paid_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    verified_at INTEGER,
+    subscription_started_at INTEGER,
+    subscription_expires_at INTEGER,
+    webhook_received_at INTEGER,
+    raw_metadata TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_payment_tx_ref ON payment_transactions(reference)`,
+  `CREATE INDEX IF NOT EXISTS idx_payment_tx_email ON payment_transactions(user_email)`,
+  `CREATE INDEX IF NOT EXISTS idx_payment_tx_status ON payment_transactions(status)`,
+  `CREATE INDEX IF NOT EXISTS idx_payment_tx_created ON payment_transactions(created_at DESC)`
+];
+
+const D1_USER_SUBSCRIPTION_ALTERS: string[] = [
+  "ALTER TABLE users ADD COLUMN subscription_status TEXT DEFAULT 'free'",
+  "ALTER TABLE users ADD COLUMN subscription_started_at INTEGER",
+  "ALTER TABLE users ADD COLUMN subscription_expires_at INTEGER",
+  "ALTER TABLE users ADD COLUMN next_renewal_at INTEGER",
+  "ALTER TABLE users ADD COLUMN billing_cycle TEXT DEFAULT 'one_time_monthly'",
+  "ALTER TABLE users ADD COLUMN last_payment_reference TEXT",
+  "ALTER TABLE users ADD COLUMN last_payment_amount INTEGER",
+  "ALTER TABLE users ADD COLUMN last_payment_date INTEGER"
 ];
 
 export async function ensureD1TablesReady(env: Env): Promise<void> {
@@ -778,6 +841,9 @@ export async function ensureD1TablesReady(env: Env): Promise<void> {
     if (typeof env.DB.batch === "function") {
       try {
         await env.DB.batch(D1_CORE_TABLES_SQL.map(sql => env.DB.prepare(sql)));
+        for (const alterSql of D1_USER_SUBSCRIPTION_ALTERS) {
+          await env.DB.prepare(alterSql).run().catch(() => {});
+        }
         d1TablesReady = true;
         d1EmailUserStatesReady = true;
         return;
@@ -789,6 +855,9 @@ export async function ensureD1TablesReady(env: Env): Promise<void> {
       await env.DB.prepare(sql).run().catch((err: any) => {
         console.warn("[D1 TABLE INIT NOTE]:", err?.message || err);
       });
+    }
+    for (const alterSql of D1_USER_SUBSCRIPTION_ALTERS) {
+      await env.DB.prepare(alterSql).run().catch(() => {});
     }
     d1TablesReady = true;
     d1EmailUserStatesReady = true;
@@ -1386,6 +1455,86 @@ async function persistLocalDbRecordToD1(env: Env, colName: string, id: string, r
     }
   } catch (e) {
     console.warn(`[D1 LOCAL-DB SYNC WARN] Failed persisting ${colName}/${id}:`, e);
+  }
+}
+
+async function persistUserSubscriptionToD1(env: Env, user: any): Promise<void> {
+  if (!env.DB || !user || !user.email) return;
+  const cleanEmail = String(user.email).trim().toLowerCase();
+  const now = Date.now();
+  try {
+    const res: any = await env.DB.prepare(
+      `UPDATE users
+       SET plan = ?,
+           storage_limit = ?,
+           subscription_status = ?,
+           subscription_started_at = ?,
+           subscription_expires_at = ?,
+           next_renewal_at = ?,
+           billing_cycle = ?,
+           last_payment_reference = ?,
+           last_payment_amount = ?,
+           last_payment_date = ?,
+           updated_at = ?
+       WHERE LOWER(email) = ?`
+    )
+      .bind(
+        user.plan || "Free",
+        Number(user.storage_limit ?? user.storageLimit ?? FREE_PLAN_STORAGE_BYTES),
+        user.subscription_status ?? user.subscriptionStatus ?? "active",
+        user.subscription_started_at ?? user.subscriptionStartedAt ?? null,
+        user.subscription_expires_at ?? user.subscriptionExpiresAt ?? null,
+        user.next_renewal_at ?? user.nextRenewalAt ?? null,
+        user.billing_cycle ?? user.billingCycle ?? "one_time_monthly",
+        user.last_payment_reference ?? user.lastPaymentReference ?? null,
+        user.last_payment_amount ?? user.lastPaymentAmountNgn ?? null,
+        user.last_payment_date ?? user.lastPaymentDate ?? null,
+        now,
+        cleanEmail
+      )
+      .run();
+
+    const changes = Number(res?.meta?.changes ?? res?.changes ?? 0);
+    if (changes === 0) {
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO users (
+          id, email, password_hash, full_name, name, phone, mailbox_id, plan, storage_limit,
+          storage_used, role, status, disabled, email_verified, last_login, created_at, updated_at,
+          subscription_status, subscription_started_at, subscription_expires_at, next_renewal_at,
+          billing_cycle, last_payment_reference, last_payment_amount, last_payment_date
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          user.id || cleanEmail,
+          cleanEmail,
+          user.password_hash || null,
+          user.fullName || user.full_name || user.name || cleanEmail.split("@")[0],
+          user.name || user.fullName || user.full_name || cleanEmail.split("@")[0],
+          user.phone || "",
+          user.mailboxId || user.mailbox_id || `${cleanEmail.split("@")[0]}@tonygistsmail.name.ng`,
+          user.plan || "Free",
+          Number(user.storage_limit ?? user.storageLimit ?? FREE_PLAN_STORAGE_BYTES),
+          Number(user.storage_used ?? user.storageUsed ?? 0),
+          user.role || "user",
+          user.status || "active",
+          user.disabled ? 1 : 0,
+          user.emailVerified === false ? 0 : 1,
+          user.lastLogin || user.last_login || now,
+          user.createdAt || user.created_at || now,
+          now,
+          user.subscription_status ?? user.subscriptionStatus ?? "active",
+          user.subscription_started_at ?? user.subscriptionStartedAt ?? null,
+          user.subscription_expires_at ?? user.subscriptionExpiresAt ?? null,
+          user.next_renewal_at ?? user.nextRenewalAt ?? null,
+          user.billing_cycle ?? user.billingCycle ?? "one_time_monthly",
+          user.last_payment_reference ?? user.lastPaymentReference ?? null,
+          user.last_payment_amount ?? user.lastPaymentAmountNgn ?? null,
+          user.last_payment_date ?? user.lastPaymentDate ?? null
+        )
+        .run();
+    }
+  } catch (e) {
+    console.warn(`[D1 SUBSCRIPTION PERSIST WARN] Failed updating ${cleanEmail}:`, e);
   }
 }
 
@@ -2962,7 +3111,45 @@ export async function handleRequest(request: Request, rawEnv: Env, ctx?: any): P
     if (user.disabled || user.status === "suspended") {
       return jsonResponse({ authenticated: false, error: "Account suspended by administrator" }, 403);
     }
-    return jsonResponse({ authenticated: true, user: sanitizeUser(user) });
+    const evaluated = await evaluateWorkerUserSubscriptionExpiry(
+      user,
+      env,
+      inMemoryEdgeDb,
+      (em: string, u?: any) => KNOWN_SUPER_ADMINS.has(em) || u?.role === "super_admin" || u?.role === "admin",
+      persistUserSubscriptionToD1
+    );
+    return jsonResponse({ authenticated: true, user: sanitizeUser(evaluated || user) });
+  }
+
+  // --------------------------------------------------------------------------
+  // 2B. Official Paystack Payments & Subscriptions (/api/paystack/*, /api/admin/payments*, /api/pricing/settings)
+  // --------------------------------------------------------------------------
+  if (
+    path.startsWith("/api/paystack/") ||
+    path === "/api/admin/payments" ||
+    path === "/api/admin/payments/verify" ||
+    path === "/api/pricing/settings"
+  ) {
+    if (env.DB) {
+      await ensureD1TablesReady(env);
+    }
+    const paystackResp = await handlePaystackWorkerRoute({
+      request,
+      path,
+      method,
+      url,
+      env,
+      inMemoryEdgeDb,
+      getAuthenticatedUser,
+      isSuperAdminEmail: (email: string, u?: any) => {
+        const clean = String(email || "").trim().toLowerCase();
+        return KNOWN_SUPER_ADMINS.has(clean) || u?.role === "super_admin" || u?.role === "admin";
+      },
+      sanitizeUser,
+      persistUserToD1: persistUserSubscriptionToD1,
+      jsonResponse
+    });
+    if (paystackResp) return paystackResp;
   }
 
   // POST /api/auth/login: Genuine credential verification via bcrypt

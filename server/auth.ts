@@ -6,6 +6,7 @@ import {
   createUser,
   updateUser,
   sanitizeUser,
+  evaluateUserSubscriptionExpiry,
   createSession,
   validateSession,
   destroySession,
@@ -461,7 +462,8 @@ export async function getMeHandler(req: Request, res: Response) {
     if (!user) {
       return res.status(401).json({ authenticated: false });
     }
-    return res.json({ authenticated: true, user });
+    const evaluated = evaluateUserSubscriptionExpiry(user.email);
+    return res.json({ authenticated: true, user: evaluated ? sanitizeUser(evaluated) : user });
   } catch (error: any) {
     return res.status(500).json({ error: "Failed to check session" });
   }

@@ -180,45 +180,44 @@ export default function Sidebar({
   ];
 
   return (
-    <div id="zoho-sidebar" className="w-full h-full bg-white text-gray-700 flex flex-row select-none">
-      {/* 1. Left Extreme Utility Strip (Zoho Ecosystem panel) - Custom Navy Dark background as requested */}
-      <div className="w-14 lg:w-16 bg-[#2c3e50] flex flex-col items-center py-4 justify-between flex-shrink-0 text-gray-300">
+    <div id="tonygists-sidebar" className="w-full h-full bg-white text-gray-700 flex flex-row select-none">
+      {/* 1. Left Extreme Utility Strip (Workspace navigation rail) */}
+      <div className="w-14 lg:w-16 bg-[#2e1065] flex flex-col items-center py-4 justify-between flex-shrink-0 text-violet-200">
         <div className="flex flex-col gap-5 items-center w-full">
           {/* Main Logo Container */}
           <div className="flex flex-col items-center gap-1">
-            <div className="grid grid-cols-2 gap-0.5 w-8 h-8 p-1.5 bg-blue-600 rounded">
-              <div className="bg-white rounded-xs opacity-90"></div>
-              <div className="bg-white rounded-xs opacity-60"></div>
-              <div className="bg-white rounded-xs opacity-60"></div>
-              <div className="bg-white rounded-xs opacity-30"></div>
-            </div>
-            <span className="text-[9px] font-bold tracking-tight text-blue-200 leading-none">Tonygists</span>
+            <img
+              src="/logo.jpg"
+              alt="Tonygists Mail"
+              className="w-8 h-8 rounded-lg object-cover border border-amber-400/40 shadow-sm"
+            />
+            <span className="text-[9px] font-bold tracking-tight text-amber-200 leading-none">Tonygists</span>
           </div>
 
-          <hr className="w-8 border-gray-600/30" />
+          <hr className="w-8 border-violet-300/20" />
 
           {/* Apps panel */}
           <div className="flex flex-col gap-3 items-center w-full">
-            <button className="p-2 bg-blue-500/25 text-blue-300 rounded-lg cursor-pointer" title="Mail">
+            <button className="p-2 bg-violet-500/25 text-amber-300 rounded-lg cursor-pointer" title="Mail">
               <Mail className="w-5 h-5" />
             </button>
             <button 
               onClick={onOpenSettings}
-              className="p-2 text-gray-400 hover:bg-white/5 hover:text-white rounded-lg transition-colors cursor-pointer animate-pulse-slow" 
+              className="p-2 text-violet-200/80 hover:bg-white/10 hover:text-white rounded-lg transition-colors cursor-pointer" 
               title="Mailbox Preferences & Sync"
             >
               <Settings className="w-5 h-5" />
             </button>
-            <button className="p-2 text-gray-400 hover:bg-white/5 hover:text-white rounded-lg transition-colors cursor-pointer" title="Calendar (Simulated)">
+            <button className="p-2 text-violet-200/60 hover:bg-white/10 hover:text-white rounded-lg transition-colors cursor-pointer" title="Calendar">
               <Calendar className="w-5 h-5" />
             </button>
-            <button className="p-2 text-gray-400 hover:bg-white/5 hover:text-white rounded-lg transition-colors cursor-pointer" title="Tasks (Simulated)">
+            <button className="p-2 text-violet-200/60 hover:bg-white/10 hover:text-white rounded-lg transition-colors cursor-pointer" title="Tasks">
               <CheckSquare className="w-5 h-5" />
             </button>
-            <button className="p-2 text-gray-400 hover:bg-white/5 hover:text-white rounded-lg transition-colors cursor-pointer" title="Contacts (Simulated)">
+            <button className="p-2 text-violet-200/60 hover:bg-white/10 hover:text-white rounded-lg transition-colors cursor-pointer" title="Contacts">
               <Users className="w-5 h-5" />
             </button>
-            <button className="p-2 text-gray-400 hover:bg-white/5 hover:text-white rounded-lg transition-colors cursor-pointer" title="Notes (Simulated)">
+            <button className="p-2 text-violet-200/60 hover:bg-white/10 hover:text-white rounded-lg transition-colors cursor-pointer" title="Notes">
               <BookOpen className="w-5 h-5" />
             </button>
           </div>
@@ -227,7 +226,7 @@ export default function Sidebar({
         {/* Console indicator */}
         <button 
           onClick={onOpenAdmin}
-          className="p-2 text-emerald-400 hover:bg-white/5 rounded-lg transition-colors group" 
+          className="p-2 text-amber-300 hover:bg-white/10 rounded-lg transition-colors group cursor-pointer" 
           title="Admin Control Panel"
         >
           <FileCode2 className="w-5 h-5 group-hover:scale-105 transition-transform" />
@@ -270,7 +269,7 @@ export default function Sidebar({
           {/* New Mail Compose Trigger */}
           <button
             onClick={onOpenCompose}
-            className="w-full py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm rounded-md shadow-2xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full py-1.5 bg-violet-800 hover:bg-violet-700 text-white font-semibold text-sm rounded-md shadow-2xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
           >
             <Plus className="w-4 h-4" /> New Mail
           </button>
@@ -279,9 +278,9 @@ export default function Sidebar({
           {onOpenCustomDomainPortal && (
             <button
               onClick={onOpenCustomDomainPortal}
-              className="w-full py-1.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white font-bold text-xs rounded-md shadow-2xs transition-all flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full py-1.5 bg-gradient-to-r from-violet-900 to-purple-700 hover:from-violet-800 hover:to-purple-600 text-white font-bold text-xs rounded-md shadow-2xs transition-all flex items-center justify-center gap-2 cursor-pointer"
             >
-              <Globe className="w-3.5 h-3.5 animate-pulse" /> Custom Domains & Services
+              <Globe className="w-3.5 h-3.5 text-amber-300" /> Custom Domains & Services
             </button>
           )}
 
@@ -311,14 +310,14 @@ export default function Sidebar({
                   }}
                   className={`w-full flex items-center gap-2.5 px-3 py-1.5 rounded-md text-sm transition-colors cursor-pointer ${
                     isSelected
-                      ? "bg-blue-50 text-blue-700 font-semibold"
+                      ? "bg-violet-50 text-violet-900 font-semibold"
                       : "hover:bg-gray-100 text-gray-600 hover:text-gray-950"
                   }`}
                 >
-                  <IconComp className={`w-4 h-4 ${isSelected ? "text-blue-600" : "text-gray-400"}`} />
+                  <IconComp className={`w-4 h-4 ${isSelected ? "text-violet-700" : "text-gray-400"}`} />
                   <span>{folder.label}</span>
                   {folder.badge !== undefined && folder.badge > 0 && (
-                    <span className="ml-auto text-[10px] bg-blue-200 text-blue-800 px-1.5 rounded-full font-bold">
+                    <span className="ml-auto text-[10px] bg-violet-200 text-violet-900 px-1.5 rounded-full font-bold">
                       {folder.badge}
                     </span>
                   )}
@@ -542,12 +541,12 @@ export default function Sidebar({
         {/* Disk Space Meter & Upgrade Options */}
         <div className="p-3 border-t border-gray-100 bg-white space-y-2 flex-shrink-0">
           <div className="flex items-center justify-between text-[10px] font-bold text-gray-500 px-1">
-            <span className="uppercase text-[9px] font-extrabold tracking-wider bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded border border-blue-200">
+            <span className="uppercase text-[9px] font-extrabold tracking-wider bg-violet-50 text-violet-800 px-1.5 py-0.5 rounded border border-violet-200">
               {userPlan} Space
             </span>
             <button
               onClick={onTriggerUpgrade}
-              className="text-blue-600 hover:text-blue-800 font-extrabold hover:underline cursor-pointer flex items-center gap-0.5"
+              className="text-amber-700 hover:text-amber-800 font-extrabold hover:underline cursor-pointer flex items-center gap-0.5"
             >
               {subscriptionStatus === "expiring_soon" || subscriptionStatus === "expired"
                 ? "[Renew]"
@@ -560,7 +559,7 @@ export default function Sidebar({
           <div className="flex items-center space-x-2 text-[10px] text-gray-500 px-1">
             <div className="w-full bg-gray-200 h-1.5 rounded-full overflow-hidden">
               <div 
-                className="bg-blue-600 h-1.5 rounded-full transition-all duration-500"
+                className="bg-violet-700 h-1.5 rounded-full transition-all duration-500"
                 style={{ 
                   width: `${Math.min(
                     100, 
@@ -590,8 +589,9 @@ export default function Sidebar({
             </div>
           )}
 
-          <div className="text-center text-[10px] text-gray-400 font-bold tracking-tight">
-            Tonygists Mail Workplace
+          <div className="text-center leading-tight pt-0.5">
+            <div className="text-[10px] text-violet-900 font-bold tracking-tight">Tonygists Mail</div>
+            <div className="text-[9px] text-gray-400">Tonygists Media and Tech Hub</div>
           </div>
         </div>
       </div>

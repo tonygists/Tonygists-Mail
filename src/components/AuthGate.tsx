@@ -27,14 +27,40 @@ import {
   EyeOff
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
+import PublicInfoModal, { PublicPageKey } from "./PublicInfoModal";
 
 interface AuthGateProps {
   onSuccess: (user: UserAccount) => void;
 }
 
+function getInitialPublicPage(): PublicPageKey | null {
+  if (typeof window === "undefined") return null;
+  const p = window.location.pathname.replace(/\/+$/, "").toLowerCase();
+  if (p === "/about") return "about";
+  if (p === "/privacy") return "privacy";
+  if (p === "/terms") return "terms";
+  if (p === "/contact") return "contact";
+  return null;
+}
+
 export default function AuthGate({ onSuccess }: AuthGateProps) {
   const [step, setStep] = useState<"choose" | "setup_profile">("choose");
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  const [activePublicPage, setActivePublicPage] = useState<PublicPageKey | null>(() => getInitialPublicPage());
+
+  const openPublicPage = (page: PublicPageKey) => {
+    setActivePublicPage(page);
+    try {
+      window.history.pushState({}, "", `/${page}`);
+    } catch {}
+  };
+
+  const closePublicPage = () => {
+    setActivePublicPage(null);
+    try {
+      window.history.pushState({}, "", "/");
+    } catch {}
+  };
   
   // Inputs
   const [email, setEmail] = useState("");
@@ -704,74 +730,149 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
     }
   };
 
-  return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-950 p-4 sm:p-6 select-none font-sans relative overflow-y-auto py-12">
-      {/* Background decoration */}
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(234,179,8,0.08),transparent_45%)]" />
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_bottom_left,rgba(59,130,246,0.05),transparent_45%)]" />
-      
-      <div className="absolute top-4 left-4 flex items-center gap-2 z-10">
-        <img 
-          src="/logo.jpg" 
-          className="w-8 h-8 rounded-lg object-cover shadow-sm border border-slate-800" 
-          alt="TonyGists Mail logo" 
-        />
-        <span className="font-extrabold text-sm text-white tracking-tight">TonyGists Mail Workplace</span>
-      </div>
+  if (activePublicPage) {
+    return (
+      <PublicInfoModal
+        page={activePublicPage}
+        onSelectPage={openPublicPage}
+        onClose={closePublicPage}
+        standalone
+      />
+    );
+  }
 
-      <div className="w-full max-w-lg bg-white border border-gray-200 shadow-xl rounded-2xl overflow-hidden relative">
-        <div className="p-6 sm:p-8 space-y-6">
-          
+  return (
+    <div className="min-h-screen flex flex-col justify-between bg-slate-50 font-sans relative overflow-y-auto">
+      {/* Subtle violet & gold ambient backdrop */}
+      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(109,40,217,0.09),transparent_50%)]" />
+      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_bottom_left,rgba(217,119,6,0.07),transparent_50%)]" />
+
+      {/* Top Navigation */}
+      <header className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <img
+            src="/logo.jpg"
+            className="w-8 h-8 rounded-lg object-cover border border-violet-200"
+            alt="Tonygists Mail"
+            referrerPolicy="no-referrer"
+          />
+          <span className="font-extrabold text-base text-violet-950 tracking-tight whitespace-nowrap">
+            Tonygists Mail
+          </span>
+        </div>
+
+        <nav className="hidden sm:flex items-center gap-6 text-sm font-medium text-slate-600">
+          <button type="button" onClick={() => openPublicPage("about")} className="hover:text-violet-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer">About</button>
+          <button type="button" onClick={() => openPublicPage("privacy")} className="hover:text-violet-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer">Privacy</button>
+          <button type="button" onClick={() => openPublicPage("terms")} className="hover:text-violet-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer">Terms</button>
+          <button type="button" onClick={() => openPublicPage("contact")} className="hover:text-violet-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer">Contact</button>
+        </nav>
+
+        <button
+          type="button"
+          onClick={() => {
+            setShowResetForm(false);
+            setErrorMsg("");
+            setAuthMode(authMode === "signin" ? "signup" : "signin");
+          }}
+          className="px-4 py-2 text-xs font-semibold text-violet-900 bg-white hover:bg-violet-50 border border-violet-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          {authMode === "signin" ? "Create Account" : "Sign In"}
+        </button>
+      </header>
+
+      {/* Main Content */}
+      <main className="relative z-10 flex-1 flex items-center justify-center px-4 py-8 sm:py-12">
+        <div className="w-full max-w-5xl grid lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+          {/* Brand Storytelling Column */}
+          <div className="hidden lg:flex lg:col-span-6 flex-col space-y-6 pr-4">
+            <div className="space-y-4">
+              <p className="text-xs font-semibold text-amber-700 tracking-wide">
+                Tonygists Media and Tech Hub
+              </p>
+              <h1 className="text-4xl xl:text-5xl font-extrabold text-violet-950 tracking-tight leading-[1.1] text-balance">
+                Your Messages. Your Connections. Your Digital World.
+              </h1>
+              <p className="text-base text-slate-600 leading-relaxed max-w-md">
+                Tonygists Mail is a modern email and digital communication platform designed to make sending, receiving and managing electronic messages simple, convenient and efficient.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4 pt-4 border-t border-slate-200 max-w-md text-sm text-slate-700">
+              <div className="space-y-1">
+                <div className="font-semibold text-violet-950">Organized Inbox</div>
+                <p className="text-xs text-slate-500">Folders, labels, search, drafts, spam and trash management.</p>
+              </div>
+              <div className="space-y-1">
+                <div className="font-semibold text-violet-950">Desktop & Mobile</div>
+                <p className="text-xs text-slate-500">Clean browser-based access across phones, tablets and computers.</p>
+              </div>
+            </div>
+          </div>
+
+          {/* Auth Card */}
+          <div className="lg:col-span-6 w-full max-w-lg mx-auto bg-white border border-slate-200 shadow-xl shadow-violet-950/5 rounded-2xl overflow-hidden relative">
+            <div className="h-1 bg-gradient-to-r from-violet-900 via-violet-600 to-amber-500" />
+            <div className="p-6 sm:p-8 space-y-6">
+
           <AnimatePresence mode="wait">
-            
-            {/* STEP 1: GMAIL SIGN IN OR SIGN UP */}
+
+            {/* STEP 1: SIGN IN OR SIGN UP */}
             {step === "choose" && (
               <motion.div
                 key="choose"
-                initial={{ opacity: 0, y: 15 }}
+                initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -15 }}
-                className="space-y-6"
+                exit={{ opacity: 0, y: -12 }}
+                transition={{ duration: 0.2 }}
+                className="space-y-5"
               >
                 <div className="text-center space-y-2">
                   <div className="inline-flex justify-center mb-1">
-                    <img 
-                      src="/logo.jpg" 
-                      className="w-20 h-20 rounded-2xl object-cover shadow-lg border border-slate-200 animate-fade-in" 
-                      alt="TonyGists Mail" 
+                    <img
+                      src="/logo.jpg"
+                      className="w-16 h-16 rounded-2xl object-cover shadow-md border border-violet-100"
+                      alt="Tonygists Mail"
+                      referrerPolicy="no-referrer"
                     />
                   </div>
-                  <h1 className="text-xl font-black text-slate-900 tracking-tight">TonyGists Mail Workplace</h1>
+                  <h2 className="text-xl font-extrabold text-violet-950 tracking-tight">
+                    {showResetForm ? "Reset Your Password" : "Tonygists Mail"}
+                  </h2>
                   <p className="text-xs text-slate-500 leading-relaxed max-w-sm mx-auto">
-                    Secure, high-speed custom enterprise email hosting powered by TonyGists Media and Tech Hub.
+                    {showResetForm
+                      ? "Recover access to your Tonygists Mail account."
+                      : "Your Messages. Your Connections. Your Digital World."}
                   </p>
                 </div>
 
                 {/* Mode Selector Tabs */}
-                <div className="flex border-b border-slate-200">
-                  <button
-                    type="button"
-                    onClick={() => { setAuthMode("signin"); setErrorMsg(""); }}
-                    className={`flex-1 pb-3 text-sm font-extrabold border-b-2 transition-all cursor-pointer ${
-                      authMode === "signin" 
-                        ? "border-amber-500 text-slate-900 font-black" 
-                        : "border-transparent text-slate-400 hover:text-slate-600"
-                    }`}
-                  >
-                    Sign In Mode
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setAuthMode("signup"); setErrorMsg(""); }}
-                    className={`flex-1 pb-3 text-sm font-extrabold border-b-2 transition-all cursor-pointer ${
-                      authMode === "signup" 
-                        ? "border-amber-500 text-slate-900 font-black" 
-                        : "border-transparent text-slate-400 hover:text-slate-600"
-                    }`}
-                  >
-                    Sign Up Mode
-                  </button>
-                </div>
+                {!showResetForm && (
+                  <div className="flex border-b border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => { setAuthMode("signin"); setErrorMsg(""); }}
+                      className={`flex-1 pb-3 text-sm font-bold border-b-2 transition-colors cursor-pointer ${
+                        authMode === "signin"
+                          ? "border-amber-500 text-violet-950"
+                          : "border-transparent text-slate-400 hover:text-violet-700"
+                      }`}
+                    >
+                      Sign In
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setAuthMode("signup"); setErrorMsg(""); }}
+                      className={`flex-1 pb-3 text-sm font-bold border-b-2 transition-colors cursor-pointer ${
+                        authMode === "signup"
+                          ? "border-amber-500 text-violet-950"
+                          : "border-transparent text-slate-400 hover:text-violet-700"
+                      }`}
+                    >
+                      Create Account
+                    </button>
+                  </div>
+                )}
 
                  {errorMsg && (
                   <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg flex flex-col gap-2 font-medium">
@@ -784,7 +885,7 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                         href="https://tonygistsmail.name.ng"
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="self-start inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white rounded-md font-bold text-xs hover:bg-blue-700 transition shadow-sm"
+                        className="self-start inline-flex items-center gap-1.5 px-3 py-1.5 bg-violet-900 text-white rounded-md font-bold text-xs hover:bg-violet-800 transition shadow-sm"
                       >
                         <Globe className="w-3.5 h-3.5" /> Open https://tonygistsmail.name.ng in New Tab
                       </a>
@@ -808,7 +909,7 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                         type="button"
                         onClick={() => { setResetMode("request"); setErrorMsg(""); }}
                         className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                          resetMode === "request" ? "bg-white text-blue-700 shadow-xs" : "text-slate-500 hover:text-slate-800"
+                          resetMode === "request" ? "bg-white text-violet-900 shadow-xs" : "text-slate-500 hover:text-slate-800"
                         }`}
                       >
                         Request Link
@@ -817,7 +918,7 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                         type="button"
                         onClick={() => { setResetMode("submit"); setErrorMsg(""); }}
                         className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                          resetMode === "submit" ? "bg-white text-blue-700 shadow-xs" : "text-slate-500 hover:text-slate-800"
+                          resetMode === "submit" ? "bg-white text-violet-900 shadow-xs" : "text-slate-500 hover:text-slate-800"
                         }`}
                       >
                         Enter Reset Token
@@ -838,7 +939,7 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                               value={resetEmail}
                               onChange={(e) => setResetEmail(e.target.value)}
                               placeholder="e.g. user@domain.com"
-                              className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium"
+                              className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-violet-600/20 focus:border-violet-700 bg-white text-slate-800 transition-all font-medium"
                             />
                           </div>
                         </div>
@@ -847,7 +948,7 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                           <button
                             type="submit"
                             disabled={isSubmitting}
-                            className="w-full py-3 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 disabled:bg-blue-300 text-white font-extrabold text-xs rounded-full uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 shadow-sm"
+                            className="w-full py-3 bg-violet-900 hover:bg-violet-800 active:bg-violet-950 disabled:bg-violet-300 text-white font-extrabold text-xs rounded-xl uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 shadow-sm"
                           >
                             {isSubmitting ? "Sending Reset Link..." : "Send Reset Link"}
                           </button>
@@ -867,7 +968,7 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                               value={resetToken}
                               onChange={(e) => setResetToken(e.target.value)}
                               placeholder="Enter your reset token"
-                              className="w-full pl-10 pr-4 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium font-mono text-xs"
+                              className="w-full pl-10 pr-4 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-violet-600/20 focus:border-violet-700 bg-white text-slate-800 transition-all font-medium font-mono text-xs"
                             />
                           </div>
                         </div>
@@ -884,7 +985,7 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                               value={newPassword}
                               onChange={(e) => setNewPassword(e.target.value)}
                               placeholder="••••••••"
-                              className="w-full pl-10 pr-10 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium"
+                              className="w-full pl-10 pr-10 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-violet-600/20 focus:border-violet-700 bg-white text-slate-800 transition-all font-medium"
                             />
                             <button
                               type="button"
@@ -909,7 +1010,7 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                               value={confirmNewPassword}
                               onChange={(e) => setConfirmNewPassword(e.target.value)}
                               placeholder="••••••••"
-                              className="w-full pl-10 pr-10 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium"
+                              className="w-full pl-10 pr-10 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-violet-600/20 focus:border-violet-700 bg-white text-slate-800 transition-all font-medium"
                             />
                             <button
                               type="button"
@@ -926,7 +1027,7 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                           <button
                             type="submit"
                             disabled={isSubmitting}
-                            className="w-full py-3 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 disabled:bg-blue-300 text-white font-extrabold text-xs rounded-full uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 shadow-sm"
+                            className="w-full py-3 bg-violet-900 hover:bg-violet-800 active:bg-violet-950 disabled:bg-violet-300 text-white font-extrabold text-xs rounded-xl uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 shadow-sm"
                           >
                             {isSubmitting ? "Updating Password..." : "Update Password"}
                           </button>
@@ -942,7 +1043,7 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                           setErrorMsg("");
                           setSuccessMsg("");
                         }}
-                        className="text-xs text-blue-600 hover:text-blue-700 font-bold transition-all cursor-pointer"
+                        className="text-xs text-violet-800 hover:text-violet-950 font-bold transition-all cursor-pointer"
                       >
                         ← Back to Sign In
                       </button>
@@ -998,7 +1099,7 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                               value={name}
                               onChange={(e) => setName(e.target.value)}
                               placeholder="e.g. John Doe"
-                              className="w-full pl-10 pr-4 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium shadow-3xs"
+                              className="w-full pl-10 pr-4 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-violet-600/20 focus:border-violet-700 bg-white text-slate-800 transition-all font-medium shadow-3xs"
                             />
                           </div>
                         </div>
@@ -1017,7 +1118,7 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                             value={email}
                             onChange={(e) => setEmail(e.target.value)}
                             placeholder="e.g. user@domain.com"
-                            className="w-full pl-10 pr-4 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium shadow-3xs"
+                            className="w-full pl-10 pr-4 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-violet-600/20 focus:border-violet-700 bg-white text-slate-800 transition-all font-medium shadow-3xs"
                           />
                         </div>
                       </div>
@@ -1037,7 +1138,7 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                                 setErrorMsg("");
                                 setSuccessMsg("");
                               }}
-                              className="text-[11px] text-blue-600 hover:text-blue-700 font-bold transition-all cursor-pointer"
+                              className="text-[11px] text-violet-800 hover:text-violet-950 font-bold transition-all cursor-pointer"
                             >
                               Forgot Password?
                             </button>
@@ -1051,7 +1152,7 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
                             placeholder="••••••••"
-                            className="w-full pl-10 pr-10 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium shadow-3xs"
+                            className="w-full pl-10 pr-10 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-violet-600/20 focus:border-violet-700 bg-white text-slate-800 transition-all font-medium shadow-3xs"
                           />
                           <button
                             type="button"
@@ -1078,7 +1179,7 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                               value={confirmPassword}
                               onChange={(e) => setConfirmPassword(e.target.value)}
                               placeholder="••••••••"
-                              className="w-full pl-10 pr-10 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium shadow-3xs"
+                              className="w-full pl-10 pr-10 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-violet-600/20 focus:border-violet-700 bg-white text-slate-800 transition-all font-medium shadow-3xs"
                             />
                             <button
                               type="button"
@@ -1106,18 +1207,18 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                               value={phone}
                               onChange={(e) => setPhone(e.target.value)}
                               placeholder="e.g. +2348030000001"
-                              className="w-full pl-10 pr-4 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium shadow-3xs"
+                              className="w-full pl-10 pr-4 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-violet-600/20 focus:border-violet-700 bg-white text-slate-800 transition-all font-medium shadow-3xs"
                             />
                           </div>
                         </div>
                       )}
 
-                      {/* Action Button */}
+                      {/* Primary Action Button */}
                       <div className="pt-2">
                         <button
                           type="submit"
                           disabled={isSubmitting}
-                          className="w-full py-3.5 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 disabled:bg-blue-300 text-white font-extrabold text-xs rounded-full uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 shadow-md hover:shadow-lg"
+                          className="w-full py-3.5 bg-violet-900 hover:bg-violet-800 active:bg-violet-950 disabled:bg-violet-300 text-white font-bold text-xs rounded-xl uppercase tracking-wider transition-colors cursor-pointer flex items-center justify-center gap-2 shadow-sm"
                         >
                           {isSubmitting ? (
                             <span>Processing...</span>
@@ -1129,10 +1230,10 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                         </button>
                       </div>
 
-                      {/* Security and privacy reassurance */}
-                      <div className="pt-3 border-t border-gray-100 flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
-                        <Lock className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Secure 256-bit encrypted authentication & private mailboxes</span>
+                      {/* Brand ownership reassurance */}
+                      <div className="pt-3 border-t border-slate-100 flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
+                        <Lock className="w-3.5 h-3.5 text-violet-700" />
+                        <span>Account sign-in & session protection · Tonygists Media and Tech Hub</span>
                       </div>
                     </form>
                   </div>
@@ -1151,14 +1252,15 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
               >
                 <div className="text-center">
                   <div className="inline-flex justify-center mb-3">
-                    <img 
-                      src="/logo.jpg" 
-                      className="w-16 h-16 rounded-2xl object-cover shadow-sm border border-slate-200/50" 
-                      alt="TonyGists Mail" 
+                    <img
+                      src="/logo.jpg"
+                      className="w-16 h-16 rounded-2xl object-cover shadow-sm border border-violet-200/70"
+                      alt="Tonygists Mail"
+                      referrerPolicy="no-referrer"
                     />
                   </div>
-                  <h1 className="text-xl font-bold text-slate-900 tracking-tight">Initialize Your Custom Mailbox</h1>
-                  <p className="text-xs text-slate-400 mt-1 font-normal leading-relaxed">Claim your custom workspace email address with 4GB default storage.</p>
+                  <h1 className="text-xl font-bold text-violet-950 tracking-tight">Set Up Your Mailbox</h1>
+                  <p className="text-xs text-slate-500 mt-1 font-normal leading-relaxed">Choose your Tonygists Mail address with 4GB starting storage.</p>
                 </div>
 
                 {errorMsg && (
@@ -1178,7 +1280,7 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       placeholder="e.g. Favour Tony"
-                      className="w-full px-4 py-3 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all font-medium shadow-3xs"
+                      className="w-full px-4 py-3 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-violet-600/20 focus:border-violet-700 bg-white text-slate-800 transition-all font-medium shadow-3xs"
                     />
                   </div>
 
@@ -1408,8 +1510,25 @@ export default function AuthGate({ onSuccess }: AuthGateProps) {
 
           </AnimatePresence>
 
+            </div>
+          </div>
         </div>
-      </div>
+      </main>
+
+      {/* Public Footer */}
+      <footer className="relative z-10 w-full border-t border-slate-200 bg-white/90 py-5 px-4 sm:px-6">
+        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+          <div className="text-center sm:text-left">
+            © {new Date().getFullYear()} Tonygists Media and Tech Hub. All rights reserved.
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-4 sm:gap-5">
+            <button type="button" onClick={() => openPublicPage("about")} className="hover:text-violet-800 transition-colors cursor-pointer">About</button>
+            <button type="button" onClick={() => openPublicPage("privacy")} className="hover:text-violet-800 transition-colors cursor-pointer">Privacy Policy</button>
+            <button type="button" onClick={() => openPublicPage("terms")} className="hover:text-violet-800 transition-colors cursor-pointer">Terms of Service</button>
+            <button type="button" onClick={() => openPublicPage("contact")} className="hover:text-violet-800 transition-colors cursor-pointer">Contact</button>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }

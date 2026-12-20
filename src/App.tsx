@@ -5,6 +5,7 @@ import Sidebar from "./components/Sidebar";
 import MailList from "./components/MailList";
 import MailViewer from "./components/MailViewer";
 import AuthGate from "./components/AuthGate";
+import PublicInfoModal, { PublicPageKey } from "./components/PublicInfoModal";
 import type { PaystackVerificationResultState } from "./components/UpgradeModal";
 
 const Composer = lazy(() => import("./components/Composer"));
@@ -81,6 +82,7 @@ export default function App() {
   });
   const [renewalBannerDismissed, setRenewalBannerDismissed] = useState(false);
   const [showCustomDomainPortal, setShowCustomDomainPortal] = useState(false);
+  const [publicInfoPage, setPublicInfoPage] = useState<PublicPageKey | null>(null);
   const [globalSearchQuery, setGlobalSearchQuery] = useState("");
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [isProfileDeleted, setIsProfileDeleted] = useState(false);
@@ -1431,9 +1433,8 @@ export default function App() {
               className="w-5.5 h-5.5 rounded object-cover shadow-xs border border-gray-200 shrink-0" 
               alt="logo" 
             />
-            <span className="text-xs sm:text-sm font-extrabold text-gray-950 tracking-tight flex items-center gap-1 whitespace-nowrap">
+            <span className="text-xs sm:text-sm font-extrabold text-violet-950 tracking-tight whitespace-nowrap">
               Tonygists Mail
-              <span className="text-[8px] font-extrabold px-1.5 py-0.2 bg-blue-50 text-blue-700 rounded-full border border-blue-100 hidden sm:inline-block uppercase tracking-wider whitespace-nowrap">Workplace</span>
             </span>
           </div>
         </div>
@@ -1464,10 +1465,10 @@ export default function App() {
           {/* Custom Domain Request Module Button */}
           <button
             onClick={() => setShowCustomDomainPortal(true)}
-            className="flex items-center gap-1 px-2 sm:px-2.5 py-1 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-extrabold text-[10px] sm:text-[11px] rounded border border-blue-600 transition-all shadow-3xs cursor-pointer uppercase tracking-wider whitespace-nowrap shrink-0"
-            title="Request Custom Domain or CBT Portal"
+            className="flex items-center gap-1 px-2 sm:px-2.5 py-1 bg-gradient-to-r from-violet-900 to-purple-700 hover:from-violet-800 hover:to-purple-600 text-white font-extrabold text-[10px] sm:text-[11px] rounded border border-violet-800 transition-all shadow-3xs cursor-pointer uppercase tracking-wider whitespace-nowrap shrink-0"
+            title="Request Custom Domain or Portal"
           >
-            <Globe className="w-3.5 h-3.5 animate-pulse shrink-0" />
+            <Globe className="w-3.5 h-3.5 text-amber-300 shrink-0" />
             <span className="hidden xl:inline">Request Domain</span>
           </button>
 
@@ -1555,6 +1556,16 @@ export default function App() {
 
                     <div className="pt-2 border-t border-gray-100 flex flex-col gap-1.5">
                       <button
+                        onClick={() => {
+                          setShowProfileMenu(false);
+                          setPublicInfoPage("about");
+                        }}
+                        className="w-full flex items-center justify-center gap-1.5 py-2 px-3 bg-violet-50 hover:bg-violet-100 text-violet-900 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                      >
+                        <HelpCircle className="w-3.5 h-3.5 text-violet-700" />
+                        About &amp; Legal
+                      </button>
+                      <button
                         onClick={handleLogout}
                         className="w-full flex items-center justify-center gap-1.5 py-2 px-3 bg-red-50 hover:bg-red-100 active:bg-red-200 text-red-600 hover:text-red-700 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-3xs hover:shadow-2xs"
                       >
@@ -1578,7 +1589,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* 2. Multiple workspace tab bar (Replicating Zoho Mail's tab system) */}
+      {/* 2. Workspace tab bar */}
       <div className="h-8 bg-gray-100 border-b border-gray-200 px-3 sm:px-4 flex items-center gap-1 overflow-x-auto flex-shrink-0 z-5 select-none scrollbar-none">
         {tabs.map((tab) => {
           const isActive = activeTabId === tab.id;
@@ -2048,6 +2059,15 @@ export default function App() {
             onClose={() => setShowCustomDomainPortal(false)}
           />
         </Suspense>
+      )}
+
+      {/* --- ABOUT, PRIVACY, TERMS & CONTACT MODAL --- */}
+      {publicInfoPage && (
+        <PublicInfoModal
+          page={publicInfoPage}
+          onSelectPage={setPublicInfoPage}
+          onClose={() => setPublicInfoPage(null)}
+        />
       )}
 
       {/* --- IN-APP CONFIRMATION DIALOG MODAL --- */}

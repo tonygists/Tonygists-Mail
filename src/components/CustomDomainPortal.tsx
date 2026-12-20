@@ -163,7 +163,7 @@ export default function CustomDomainPortal({ currentUserEmail, onClose }: Custom
       const formatted = parts.split(" ").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ").trim();
       setFormData(prev => ({
         ...prev,
-        fullName: prev.fullName || formatted || "TonyGists User",
+        fullName: prev.fullName || formatted || "Tonygists Mail User",
         email: currentUserEmail
       }));
     }
@@ -500,7 +500,7 @@ export default function CustomDomainPortal({ currentUserEmail, onClose }: Custom
         selectedReqForModal.email,
         selectedReqForModal.fullName,
         `Update on your Custom Domain Request (${selectedReqForModal.requestId})`,
-        `<p>New message from TonyGists Support:</p><blockquote>${newMsg.text}</blockquote>`,
+        `<p>New message from Tonygists Mail Support:</p><blockquote>${newMsg.text}</blockquote>`,
         selectedReqForModal.requestId,
         selectedReqForModal.status
       );
@@ -636,11 +636,11 @@ export default function CustomDomainPortal({ currentUserEmail, onClose }: Custom
     printWin.document.write(`
       <html>
         <head>
-          <title>TonyGists Custom Domain Request - ${req.requestId}</title>
+          <title>Tonygists Mail Custom Domain Request - ${req.requestId}</title>
           <style>
             body { font-family: Arial, sans-serif; padding: 30px; color: #333; line-height: 1.6; }
-            .header { border-bottom: 2px solid #2563eb; padding-bottom: 15px; margin-bottom: 20px; }
-            h1 { color: #1e3a8a; margin: 0; font-size: 22px; }
+            .header { border-bottom: 2px solid #4c1d95; padding-bottom: 15px; margin-bottom: 20px; }
+            h1 { color: #2e1065; margin: 0; font-size: 22px; }
             .badge { display: inline-block; padding: 4px 10px; border-radius: 4px; font-weight: bold; font-size: 12px; background: #e0f2fe; color: #0369a1; }
             .section { margin-top: 20px; border-bottom: 1px solid #eee; padding-bottom: 15px; }
             .label { font-weight: bold; color: #555; width: 180px; display: inline-block; }
@@ -768,17 +768,14 @@ export default function CustomDomainPortal({ currentUserEmail, onClose }: Custom
       {/* Portal Header */}
       <div className={`px-4 sm:px-6 py-3.5 border-b flex items-center justify-between shrink-0 shadow-xs ${theme === "dark" ? "bg-gray-900 border-gray-800" : "bg-white border-gray-200"}`}>
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-700 flex items-center justify-center text-white shadow-md">
-            <Globe className="w-6 h-6 animate-pulse" />
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-violet-900 to-purple-700 flex items-center justify-center text-amber-300 shadow-md">
+            <Globe className="w-6 h-6" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-base sm:text-lg font-black tracking-tight bg-gradient-to-r from-blue-600 to-indigo-600 bg-clip-text text-transparent">
-                TonyGists Custom Domain & Service Portal
+              <h1 className="text-base sm:text-lg font-black tracking-tight bg-gradient-to-r from-violet-900 to-purple-700 bg-clip-text text-transparent">
+                Tonygists Custom Domain &amp; Service Portal
               </h1>
-              <span className="px-2 py-0.5 text-[10px] font-extrabold bg-blue-100 text-blue-800 rounded-full uppercase tracking-wider">
-                v2.4
-              </span>
             </div>
             <p className="text-xs text-gray-500 hidden sm:block">
               Request, track, and manage custom domains, CBT portals, school systems, and business email hosting.
@@ -868,7 +865,7 @@ export default function CustomDomainPortal({ currentUserEmail, onClose }: Custom
                   Application Submitted Successfully!
                 </h2>
                 <p className="text-sm text-gray-500 mt-2 max-w-lg mx-auto">
-                  Your request has been securely registered in the TonyGists platform. A confirmation notification has been sent to your email.
+                  Your request has been registered in the Tonygists Mail platform. A confirmation notification has been sent to your email.
                 </p>
 
                 <div className="mt-6 p-4 rounded-xl bg-blue-50/60 dark:bg-gray-800 border border-blue-200 dark:border-gray-700 max-w-md mx-auto text-left space-y-2 text-xs">
@@ -1398,7 +1395,7 @@ export default function CustomDomainPortal({ currentUserEmail, onClose }: Custom
                             className="w-5 h-5 text-blue-600 rounded mt-0.5"
                           />
                           <span className="text-xs font-bold text-gray-800 dark:text-gray-200">
-                            I agree to the TonyGists Terms and Conditions, Domain Registration Policies, and certify that all submitted credentials and supporting documents are accurate.
+                            I agree to the Tonygists Mail Terms and Conditions, Domain Registration Policies, and certify that all submitted credentials and supporting documents are accurate.
                           </span>
                         </label>
                       </div>

@@ -1045,9 +1045,9 @@ const tryGenerateMeetingInvitationHtml = (data: any): string | null => {
   </div>
   
   <div style="background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 20px; text-align: center; font-size: 11px; color: #94a3b8; line-height: 1.5;">
-    This is an automated meeting invitation from Tonygists Mail Workspace.<br>
+    This is an automated meeting invitation from Tonygists Mail.<br>
     Please ensure you have configured your local timezone before joining.<br>
-    &copy; 2026 TonyGists Mail. All rights reserved. Nigeria's Secure Workspace.
+    &copy; 2026 Tonygists Mail &middot; Tonygists Media and Tech Hub. All rights reserved.
   </div>
 </div>
 `;

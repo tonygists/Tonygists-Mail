@@ -787,7 +787,7 @@ export default function MailList({
                     })}
                   </div>
 
-                  {/* Quick Zoho Hover Actions */}
+                  {/* Quick Hover Actions */}
                   <div className="flex items-center gap-1 bg-white group-hover:opacity-100 opacity-0 transition-opacity absolute right-3 bottom-2 px-1 rounded shadow-sm border border-gray-200">
                     <button
                       onClick={(e) => {

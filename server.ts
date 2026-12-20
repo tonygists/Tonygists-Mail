@@ -1854,7 +1854,7 @@ function getResendApiKeyForDomain(senderDomainOrEmail?: string): string | null {
 function getResendClient(senderDomainOrEmail?: string): Resend {
   const apiKey = getResendApiKeyForDomain(senderDomainOrEmail);
   if (!apiKey) {
-    throw new Error("RESEND_API_KEY environment variable is not set for this domain. Please add it to your environment / AI Studio Secrets.");
+    throw new Error("RESEND_API_KEY environment variable is not set for this domain. Please add it to your server environment configuration.");
   }
 
   if (!resendClientsByApiKey[apiKey]) {
@@ -3083,7 +3083,7 @@ app.post("/api/mail/send-external", async (req, res) => {
       return res.status(503).json({
         success: false,
         error: "RESEND_API_KEY_MISSING",
-        message: "Real external delivery requires a Resend API key configured in AI Studio Secrets."
+        message: "Real external delivery requires a configured Resend API key on the server."
       });
     }
 
@@ -3092,7 +3092,7 @@ app.post("/api/mail/send-external", async (req, res) => {
                           cleanFrom.startsWith("welcome@") ||
                           cleanFrom.startsWith("no-reply@");
 
-    const safeFromName = (fromName || (isSystemEmail ? "TonyGists Mail" : "Tonygists Mail User")).replace(/["\r\n<>]/g, "").trim();
+    const safeFromName = (fromName || (isSystemEmail ? "Tonygists Mail" : "Tonygists Mail User")).replace(/["\r\n<>]/g, "").trim();
     let finalFrom = `${safeFromName} <${cleanFrom}>`;
     if (!isSystemEmail && !isAllowedMailDomain(senderDomain)) {
       const rewrittenLocal = cleanFrom.replace("@", "=");
@@ -3602,22 +3602,22 @@ app.post("/api/mailboxes/provision", async (req, res) => {
     const welcomeEmail = {
       id: welcomeEmailId,
       from: "no-reply@tonygistsmail.name.ng",
-      fromName: "TonyGists Mail",
+      fromName: "Tonygists Mail",
       to: mailboxId,
-      subject: "Welcome to TonyGists Mail - Your workspace custom domain mailbox is active!",
+      subject: "Welcome to Tonygists Mail - Your custom domain mailbox is active!",
       body: `<div style="background-color: #f8fafc; padding: 32px 16px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; min-height: 100%;">
             <div style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.05), 0 8px 10px -6px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; border-top: 5px solid #10b981;">
               
               <!-- Header Section -->
-              <div style="padding: 24px 32px; background-color: #0f172a; text-align: left; border-bottom: 1px solid #e2e8f0;">
+              <div style="padding: 24px 32px; background-color: #2e1065; text-align: left; border-bottom: 1px solid #e2e8f0;">
                 <table style="border-collapse: collapse; border: none; width: 100%;">
                   <tr>
                     <td style="width: 48px; padding: 0; vertical-align: middle;">
-                      <img src="${logoUrl}" style="width: 44px; height: 44px; border-radius: 10px; object-fit: cover; display: block; border: 1.5px solid rgba(255, 255, 255, 0.15);" alt="TonyGists Logo" />
+                      <img src="${logoUrl}" style="width: 44px; height: 44px; border-radius: 10px; object-fit: cover; display: block; border: 1.5px solid rgba(255, 255, 255, 0.15);" alt="Tonygists Mail Logo" />
                     </td>
                     <td style="padding: 0 0 0 12px; vertical-align: middle;">
-                      <div style="font-size: 16px; font-weight: 800; color: #ffffff; letter-spacing: -0.3px; line-height: 1.2;">TonyGists Mail</div>
-                      <div style="font-size: 10px; font-weight: 700; color: #10b981; text-transform: uppercase; letter-spacing: 1px; margin-top: 1px;">Mailbox Provisioner</div>
+                      <div style="font-size: 16px; font-weight: 800; color: #ffffff; letter-spacing: -0.3px; line-height: 1.2;">Tonygists Mail</div>
+                      <div style="font-size: 10px; font-weight: 700; color: #fbbf24; text-transform: uppercase; letter-spacing: 1px; margin-top: 1px;">Mailbox Provisioner</div>
                     </td>
                   </tr>
                 </table>
@@ -3625,7 +3625,7 @@ app.post("/api/mailboxes/provision", async (req, res) => {
 
               <!-- Main Content Section -->
               <div style="padding: 32px;">
-                <h2 style="margin-top: 0; margin-bottom: 12px; font-size: 18px; font-weight: 800; color: #0f172a; letter-spacing: -0.4px;">Welcome to TonyGists Mail, ${fullName}!</h2>
+                <h2 style="margin-top: 0; margin-bottom: 12px; font-size: 18px; font-weight: 800; color: #0f172a; letter-spacing: -0.4px;">Welcome to Tonygists Mail, ${fullName}!</h2>
                 <p style="margin-top: 0; margin-bottom: 20px; font-size: 14px; color: #475569; line-height: 1.6;">Congratulations! Your personal custom mailbox has been successfully configured and is fully ready to send and receive professional messages under your custom domain:</p>
                 
                 <!-- Information Card -->
@@ -3653,13 +3653,13 @@ app.post("/api/mailboxes/provision", async (req, res) => {
                 <!-- Footer Sign-off -->
                 <div style="border-top: 1px solid #f1f5f9; padding-top: 20px; font-size: 13px; color: #64748b; line-height: 1.5;">
                   Best regards,<br>
-                  <strong style="color: #0f172a;">The TonyGists Mail Workplace Team</strong>
+                  <strong style="color: #0f172a;">The Tonygists Mail Team</strong>
                 </div>
               </div>
 
               <!-- Extra Bottom Card Footer -->
               <div style="background-color: #f8fafc; padding: 16px 32px; border-top: 1px solid #f1f5f9; text-align: center; font-size: 11px; color: #94a3b8;">
-                &copy; 2026 TonyGists Mail Workplace. All rights reserved.
+                &copy; 2026 Tonygists Mail &middot; Tonygists Media and Tech Hub. All rights reserved.
               </div>
             </div>
           </div>`,
@@ -8796,7 +8796,7 @@ app.get("/api/r2/download", async (req, res) => {
     if (!isR2Configured()) {
       return res.status(503).json({
         success: false,
-        error: "Cloudflare R2 storage is not configured. Please supply R2 credentials in AI Studio Secrets."
+        error: "Object storage is not configured. Please supply storage credentials in the server environment."
       });
     }
 
@@ -10284,7 +10284,7 @@ function getMetaForPath(pathname: string) {
     const post = BLOG_POSTS.find(p => p.slug === slug);
     if (post) {
       return {
-        title: `${post.title} – TonyGists Mail Blog`,
+        title: `${post.title} | Tonygists Mail`,
         description: post.description,
         keywords: post.keywords,
         titleHeading: post.title,
@@ -10294,17 +10294,17 @@ function getMetaForPath(pathname: string) {
           "@type": "BlogPosting",
           "headline": post.title,
           "description": post.description,
-          "datePublished": "2026-06-28T02:00:00Z",
+          "datePublished": post.date,
           "author": {
-            "@type": "Person",
-            "name": post.author
+            "@type": "Organization",
+            "name": "Tonygists Media and Tech Hub"
           },
           "publisher": {
             "@type": "Organization",
-            "name": "TonyGists Mail",
+            "name": "Tonygists Media and Tech Hub",
             "logo": {
               "@type": "ImageObject",
-              "url": "https://www.tonygistsmail.name.ng/logo.jpg"
+              "url": `${SEO_CONFIG.baseUrl}/logo.jpg`
             }
           }
         }
@@ -10314,15 +10314,15 @@ function getMetaForPath(pathname: string) {
   
   if (pathname === "/blog") {
     return {
-      title: "TonyGists Mail Blog – Guides, Security Tips & Mail Hosting Guides",
-      description: "Read the latest guides, cybersecurity tips, and tutorials about custom domain business email hosting, academic email platforms, and more.",
-      keywords: "TonyGists Mail Blog, Business Email Guide, Email Security Tips, Custom Domain Email",
-      titleHeading: "TonyGists Mail Educational Resource & Blog",
-      subheading: "Expert articles, technical guides, and tutorials on email communication and digital marketing.",
+      title: "Guides & Updates | Tonygists Mail",
+      description: "Product guides and tips for managing email, attachments, folders, and custom domain addresses with Tonygists Mail.",
+      keywords: "Tonygists Mail guides, email management tips, digital communication",
+      titleHeading: "Tonygists Mail Guides & Updates",
+      subheading: "Practical guides for everyday email organization and communication.",
       schema: {
         "@context": "https://schema.org",
         "@type": "Blog",
-        "name": "TonyGists Mail Blog",
+        "name": "Tonygists Mail Guides",
         "url": `${SEO_CONFIG.baseUrl}/blog`
       }
     };
@@ -10330,41 +10330,41 @@ function getMetaForPath(pathname: string) {
 
   if (pathname === "/about") {
     return {
-      title: "About TonyGists Mail – Nigeria's Secure Email Hosting Platform",
-      description: "Learn more about the vision, cybersecurity architecture, and dedicated engineering team behind TonyGists Mail—Nigeria's custom brand workspace.",
-      keywords: "About TonyGists Mail, Secure Mail Team, Nigerian Email Platform, Workspace Vision",
-      titleHeading: "About TonyGists Mail",
-      subheading: "Built with passion to empower African startups, schools, and corporate groups.",
+      title: "About Tonygists Mail | Tonygists Media and Tech Hub",
+      description: "Tonygists Mail is a digital email and communication platform developed under Tonygists Media and Tech Hub to simplify everyday messaging.",
+      keywords: "About Tonygists Mail, Tonygists Media and Tech Hub, digital email platform",
+      titleHeading: "About Tonygists Mail",
+      subheading: "Your Messages. Your Connections. Your Digital World.",
       schema: {
         "@context": "https://schema.org",
         "@type": "AboutPage",
-        "name": "About TonyGists Mail"
+        "name": "About Tonygists Mail"
       }
     };
   }
 
   if (pathname === "/contact") {
     return {
-      title: "Contact Support Team – TonyGists Mail Nigeria",
-      description: "Get in touch with our expert email technical support team. Resolve configuration queries, request enterprise pricing, and report security bugs.",
-      keywords: "Contact TonyGists Mail, Email Support, Tech Support Nigeria, Corporate Pricing Inquiry",
-      titleHeading: "Contact TonyGists Mail Support",
-      subheading: "We are available 24/7 to solve your communication challenges.",
+      title: "Contact Tonygists Mail | Tonygists Media and Tech Hub",
+      description: "Reach the Tonygists Mail team for account questions, support requests, and general inquiries.",
+      keywords: "Contact Tonygists Mail, email support, Tonygists Media and Tech Hub",
+      titleHeading: "Contact Tonygists Mail",
+      subheading: "Reach us at tonygists@gmail.com for product help and inquiries.",
       schema: {
         "@context": "https://schema.org",
         "@type": "ContactPage",
-        "name": "Contact Support Team"
+        "name": "Contact Tonygists Mail"
       }
     };
   }
 
   if (pathname === "/privacy") {
     return {
-      title: "Privacy Policy – TonyGists Mail",
-      description: "Our complete commitment to your personal data security. Learn why we do not track your mailbox, mine your messages, or sell metadata.",
-      keywords: "Privacy Policy, Mail Security Policy, GDPR Compliance, Data Safety Nigeria",
+      title: "Privacy Policy | Tonygists Mail",
+      description: "Read how Tonygists Mail handles account data, mailbox messages, authentication, and subscription payments.",
+      keywords: "Tonygists Mail Privacy Policy, account data, email privacy",
       titleHeading: "Privacy Policy",
-      subheading: "Zero data mining. Zero tracking. Your inbox is completely private.",
+      subheading: "Clear details on how information is handled inside Tonygists Mail.",
       schema: {
         "@context": "https://schema.org",
         "@type": "WebPage",
@@ -10375,11 +10375,11 @@ function getMetaForPath(pathname: string) {
 
   if (pathname === "/terms") {
     return {
-      title: "Terms of Service – TonyGists Mail Workplace",
-      description: "The official terms and conditions for using our secure webmail services, custom domain mail hosting, and administrative panels.",
-      keywords: "Terms of Service, User Agreement, SLA Agreement, Email Hosting Policy",
+      title: "Terms of Service | Tonygists Mail",
+      description: "Terms and conditions governing use of Tonygists Mail accounts, messaging, custom domains, and optional storage plans.",
+      keywords: "Tonygists Mail Terms of Service, user agreement, acceptable use",
       titleHeading: "Terms of Service",
-      subheading: "Our official operational boundaries, uptime SLAs, and user responsibilities.",
+      subheading: "Responsible use guidelines and account terms for Tonygists Mail.",
       schema: {
         "@context": "https://schema.org",
         "@type": "WebPage",
@@ -10390,40 +10390,40 @@ function getMetaForPath(pathname: string) {
 
   if (pathname === "/support") {
     return {
-      title: "Help Center & Support Center – TonyGists Mail",
-      description: "Browse guides, search knowledge base, find IMAP/SMTP port credentials, and fix custom domain MX verification errors.",
-      keywords: "Support Center, Help Center, IMAP Configuration guide, MX setup errors",
-      titleHeading: "Support Center",
-      subheading: "Find quick guides, tutorials, and configurations for your custom mail client.",
+      title: "Help & Support | Tonygists Mail",
+      description: "Get help using your Tonygists Mail inbox, folders, attachments, account settings, and custom domain addresses.",
+      keywords: "Tonygists Mail support, help center, email setup",
+      titleHeading: "Help & Support",
+      subheading: "Practical guidance for getting the most out of Tonygists Mail.",
       schema: {
         "@context": "https://schema.org",
         "@type": "WebPage",
-        "name": "Support Center"
+        "name": "Help & Support"
       }
     };
   }
 
   if (pathname === "/seo-dashboard") {
     return {
-      title: "Continuous SEO Monitoring Admin Dashboard – TonyGists Mail",
-      description: "Analyze crawl errors, broken links, metadata health, sitemap status, page speed indexes, and keyword rankings in real-time.",
-      keywords: "SEO Dashboard, Crawler Audit, Core Web Vitals Analyzer, Search Console Monitoring",
-      titleHeading: "Continuous SEO Dashboard",
-      subheading: "Active SEO diagnostic suite and indexing reports for search engines.",
+      title: "SEO Overview | Tonygists Mail",
+      description: "Internal search metadata and sitemap status overview for Tonygists Mail.",
+      keywords: "Tonygists Mail SEO",
+      titleHeading: "SEO Overview",
+      subheading: "Metadata and sitemap status.",
       schema: {
         "@context": "https://schema.org",
         "@type": "WebPage",
-        "name": "SEO Monitoring Dashboard"
+        "name": "SEO Overview"
       }
     };
   }
 
   return LANDING_PAGES["/"] || {
-    title: "TonyGists Mail – Free Secure Email Service | Custom Business Email",
-    description: "TonyGists Mail is a secure email platform offering free email accounts, custom domain email hosting, and webmail access.",
-    keywords: "TonyGists Mail, Secure Email, Webmail",
-    titleHeading: "Secure Custom Email Platform",
-    subheading: "Nigeria's premier workspace.",
+    title: "Tonygists Mail | Modern Email and Digital Communication",
+    description: "Discover Tonygists Mail, a modern digital email platform designed to make managing messages and staying connected simple and convenient.",
+    keywords: "Tonygists Mail, modern email, digital communication, Tonygists Media and Tech Hub",
+    titleHeading: "Tonygists Mail",
+    subheading: "Your Messages. Your Connections. Your Digital World.",
     schema: {}
   };
 }
@@ -10503,9 +10503,9 @@ Allow: /
 Disallow: /api/
 Disallow: /workspace
 
-Sitemap: https://www.tonygistsmail.name.ng/sitemap-index.xml
-Sitemap: https://www.tonygistsmail.name.ng/sitemap.xml
-Sitemap: https://www.tonygistsmail.name.ng/rss.xml`);
+Sitemap: ${SEO_CONFIG.baseUrl}/sitemap-index.xml
+Sitemap: ${SEO_CONFIG.baseUrl}/sitemap.xml
+Sitemap: ${SEO_CONFIG.baseUrl}/rss.xml`);
 });
 
 // Sitemap Index Handler
@@ -10514,16 +10514,13 @@ app.get("/sitemap-index.xml", (req, res) => {
   res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <sitemap>
-    <loc>https://www.tonygistsmail.name.ng/sitemap.xml</loc>
+    <loc>${SEO_CONFIG.baseUrl}/sitemap.xml</loc>
   </sitemap>
   <sitemap>
-    <loc>https://www.tonygistsmail.name.ng/sitemap-images.xml</loc>
+    <loc>${SEO_CONFIG.baseUrl}/sitemap-images.xml</loc>
   </sitemap>
   <sitemap>
-    <loc>https://www.tonygistsmail.name.ng/sitemap-news.xml</loc>
-  </sitemap>
-  <sitemap>
-    <loc>https://www.tonygistsmail.name.ng/sitemap-videos.xml</loc>
+    <loc>${SEO_CONFIG.baseUrl}/sitemap-news.xml</loc>
   </sitemap>
 </sitemapindex>`);
 });
@@ -10535,44 +10532,31 @@ app.get("/sitemap.xml", (req, res) => {
   let urls = "";
   const staticPaths = [
     "",
-    "/free-email",
-    "/business-email",
-    "/custom-domain-email",
-    "/create-email-account",
-    "/email-hosting",
-    "/secure-email",
-    "/private-email",
-    "/webmail",
-    "/mail-app",
-    "/cloud-email",
-    "/email-for-schools",
-    "/email-for-businesses",
-    "/email-for-organizations",
-    "/blog",
     "/about",
-    "/contact",
     "/privacy",
     "/terms",
-    "/support",
-    "/seo-dashboard"
+    "/contact",
+    "/webmail",
+    "/free-email",
+    "/blog"
   ];
   
   staticPaths.forEach(p => {
-    const priority = p === "" ? "1.0" : "0.9";
+    const priority = p === "" ? "1.0" : "0.8";
     urls += `  <url>
-    <loc>https://www.tonygistsmail.name.ng${p}</loc>
+    <loc>${SEO_CONFIG.baseUrl}${p || "/"}</loc>
     <lastmod>${new Date().toISOString().split("T")[0]}</lastmod>
-    <changefreq>daily</changefreq>
+    <changefreq>weekly</changefreq>
     <priority>${priority}</priority>
   </url>\n`;
   });
   
   BLOG_POSTS.forEach(post => {
     urls += `  <url>
-    <loc>https://www.tonygistsmail.name.ng/blog/${post.slug}</loc>
+    <loc>${SEO_CONFIG.baseUrl}/blog/${post.slug}</loc>
     <lastmod>${new Date(post.date).toISOString().split("T")[0]}</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
   </url>\n`;
   });
   
@@ -10588,11 +10572,11 @@ app.get("/sitemap-images.xml", (req, res) => {
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
-    <loc>https://www.tonygistsmail.name.ng/</loc>
+    <loc>${SEO_CONFIG.baseUrl}/</loc>
     <image:image>
-      <image:loc>https://www.tonygistsmail.name.ng/logo.jpg</image:loc>
-      <image:title>TonyGists Mail - High Fidelity Workplace Logo</image:title>
-      <image:caption>Nigeria's leading secure custom domain business email hosting solution.</image:caption>
+      <image:loc>${SEO_CONFIG.baseUrl}/logo.jpg</image:loc>
+      <image:title>Tonygists Mail Logo</image:title>
+      <image:caption>Tonygists Mail — modern email and digital communication by Tonygists Media and Tech Hub.</image:caption>
     </image:image>
   </url>
 </urlset>`);
@@ -10601,18 +10585,19 @@ app.get("/sitemap-images.xml", (req, res) => {
 // News Sitemap Handler
 app.get("/sitemap-news.xml", (req, res) => {
   res.type("application/xml");
+  const latestPost = BLOG_POSTS[0];
   res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
         xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">
   <url>
-    <loc>https://www.tonygistsmail.name.ng/blog/why-choose-tonygists-mail</loc>
+    <loc>${SEO_CONFIG.baseUrl}/blog/${latestPost?.slug || ""}</loc>
     <news:news>
       <news:publication>
-        <news:name>TonyGists Mail News</news:name>
+        <news:name>Tonygists Mail</news:name>
         <news:language>en</news:language>
       </news:publication>
-      <news:publication_date>2026-06-28T02:00:00Z</news:publication_date>
-      <news:title>Why Choose TonyGists Mail Instead of Other Email Providers</news:title>
+      <news:publication_date>${latestPost?.date || "2026-06-28"}</news:publication_date>
+      <news:title>${latestPost?.title || "Tonygists Mail"}</news:title>
     </news:news>
   </url>
 </urlset>`);
@@ -10624,16 +10609,6 @@ app.get("/sitemap-videos.xml", (req, res) => {
   res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
         xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
-  <url>
-    <loc>https://www.tonygistsmail.name.ng/</loc>
-    <video:video>
-      <video:thumbnail_loc>https://www.tonygistsmail.name.ng/logo.jpg</video:thumbnail_loc>
-      <video:title>TonyGists Mail Introduction Guide</video:title>
-      <video:description>An interactive walk-through of the TonyGists secure workplace webmail, catch-all routing configurations, and SMTP setups.</video:description>
-      <video:content_loc>https://www.tonygistsmail.name.ng/assets/intro.mp4</video:content_loc>
-      <video:publication_date>2026-06-28T02:00:00Z</video:publication_date>
-    </video:video>
-  </url>
 </urlset>`);
 });
 
@@ -10641,10 +10616,13 @@ app.get("/sitemap-videos.xml", (req, res) => {
 function renderPageHtml(indexPath: string, reqPath: string): string {
   let html = fs.readFileSync(indexPath, "utf8");
   const seo: any = getMetaForPath(reqPath);
-  const canonicalUrl = `${SEO_CONFIG.baseUrl}${reqPath}`;
+  const canonicalUrl = `${SEO_CONFIG.baseUrl}${reqPath === "/" ? "/" : reqPath}`;
   
   const faqSchema = getFAQSchema();
   const breadcrumbSchema = getBreadcrumbSchema(reqPath);
+  const gaSnippet = SEO_CONFIG.googleAnalyticsId
+    ? `\n  <script async src="https://www.googletagmanager.com/gtag/js?id=${SEO_CONFIG.googleAnalyticsId}"></script>\n  <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${SEO_CONFIG.googleAnalyticsId}');</script>`
+    : "";
   
   const headInjection = `
   <title>${seo.title}</title>
@@ -10652,7 +10630,7 @@ function renderPageHtml(indexPath: string, reqPath: string): string {
   <meta name="keywords" content="${seo.keywords}" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
   <link rel="canonical" href="${canonicalUrl}" />
-  <link rel="alternate" type="application/rss+xml" title="TonyGists Mail Blog RSS" href="${SEO_CONFIG.baseUrl}/rss.xml" />
+  <link rel="alternate" type="application/rss+xml" title="Tonygists Mail Updates RSS" href="${SEO_CONFIG.baseUrl}/rss.xml" />
   
   <!-- Open Graph / Facebook -->
   <meta property="og:title" content="${seo.title}" />
@@ -10660,7 +10638,7 @@ function renderPageHtml(indexPath: string, reqPath: string): string {
   <meta property="og:image" content="${SEO_CONFIG.baseUrl}/logo.jpg" />
   <meta property="og:url" content="${canonicalUrl}" />
   <meta property="og:type" content="website" />
-  <meta property="og:site_name" content="TonyGists Mail" />
+  <meta property="og:site_name" content="Tonygists Mail" />
   <meta property="og:locale" content="en_US" />
 
   <!-- Twitter -->
@@ -10669,28 +10647,13 @@ function renderPageHtml(indexPath: string, reqPath: string): string {
   <meta name="twitter:description" content="${seo.description}" />
   <meta name="twitter:image" content="${SEO_CONFIG.baseUrl}/logo.jpg" />
 
-  <!-- Multi-Engine Search Console Verification -->
-  <meta name="google-site-verification" content="google_search_console_verification_placeholder_tonygistsmail" />
-  <meta name="msvalidate.01" content="bing_webmaster_tools_verification_placeholder_tonygistsmail" />
-  <meta name="yandex-verification" content="yandex_webmaster_verification_placeholder_tonygistsmail" />
-  <meta name="baidu-site-verification" content="baidu_verification_placeholder_tonygistsmail" />
-
   <!-- Rich Result Schemas (JSON-LD) -->
   <script type="application/ld+json">${JSON.stringify(seo.schema || {})}</script>
   <script type="application/ld+json">${JSON.stringify(getOrgSchema())}</script>
   <script type="application/ld+json">${JSON.stringify(getWebSiteSchema())}</script>
   <script type="application/ld+json">${JSON.stringify(getSoftwareAppSchema())}</script>
   <script type="application/ld+json">${JSON.stringify(faqSchema)}</script>
-  <script type="application/ld+json">${JSON.stringify(breadcrumbSchema)}</script>
-
-  <!-- Google Analytics 4 -->
-  <script async src="https://www.googletagmanager.com/gtag/js?id=${SEO_CONFIG.googleAnalyticsId}"></script>
-  <script>
-    window.dataLayer = window.dataLayer || [];
-    function gtag(){dataLayer.push(arguments);}
-    gtag('js', new Date());
-    gtag('config', '${SEO_CONFIG.googleAnalyticsId}');
-  </script>`;
+  <script type="application/ld+json">${JSON.stringify(breadcrumbSchema)}</script>${gaSnippet}`;
 
   // Build semantic pre-rendered HTML snapshot inside <div id="root">
   const bodySnapshot = `
@@ -10698,22 +10661,12 @@ function renderPageHtml(indexPath: string, reqPath: string): string {
       <header>
         <nav aria-label="Main Navigation">
           <a href="/">Home</a> | 
-          <a href="/free-email">Free Email</a> | 
-          <a href="/business-email">Business Email</a> | 
-          <a href="/custom-domain-email">Custom Domain Email</a> | 
-          <a href="/email-hosting">Email Hosting</a> | 
-          <a href="/secure-email">Secure Email</a> | 
-          <a href="/private-email">Private Email</a> | 
-          <a href="/webmail">Webmail Client</a> | 
-          <a href="/mail-app">Mobile Mail App</a> | 
-          <a href="/cloud-email">Cloud Email</a> | 
-          <a href="/email-for-schools">Email for Schools</a> | 
-          <a href="/email-for-businesses">Email for Businesses</a> | 
-          <a href="/email-for-organizations">Email for NGOs</a> | 
-          <a href="/blog">Blog & Guides</a> | 
-          <a href="/about">About Us</a> | 
-          <a href="/contact">Contact Support</a> | 
-          <a href="/support">Help Center</a>
+          <a href="/about">About</a> | 
+          <a href="/privacy">Privacy Policy</a> | 
+          <a href="/terms">Terms of Service</a> | 
+          <a href="/contact">Contact</a> | 
+          <a href="/webmail">Webmail</a> | 
+          <a href="/free-email">Free Email</a>
         </nav>
         <h1>${seo.titleHeading || seo.title}</h1>
         <p>${seo.subheading || seo.description}</p>
@@ -10728,7 +10681,7 @@ function renderPageHtml(indexPath: string, reqPath: string): string {
         </section>
       </main>
       <footer>
-        <p>&copy; 2026 TonyGists Mail. All rights reserved. Nigeria's Secure Business & Personal Email Platform.</p>
+        <p>&copy; 2026 Tonygists Media and Tech Hub. All rights reserved. Tonygists Mail &middot; ${SEO_CONFIG.baseUrl}</p>
       </footer>
     </div>`;
 

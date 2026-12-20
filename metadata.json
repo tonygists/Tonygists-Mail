@@ -1,6 +1,6 @@
 {
   "name": "Tonygists Mail",
-  "description": "A professional Zoho-style email application allowing users to create custom email addresses and simulate rich mail management, composed with AI assistance.",
+  "description": "Tonygists Mail is a modern email and digital communication platform by Tonygists Media and Tech Hub for sending, receiving, and organizing electronic messages.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

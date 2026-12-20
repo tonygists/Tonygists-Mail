@@ -1133,7 +1133,7 @@ export const dbService = {
             id: "tony@tonygistsmail.name.ng",
             name: "Tony Gists",
             domain: "tonygistsmail.name.ng",
-            avatarColor: "#007eff", // Zoho Blue
+            avatarColor: "#007eff",
             createdAt: Date.now()
           };
           const tonyMailbox2: Mailbox = {
@@ -1501,7 +1501,7 @@ export const dbService = {
     const welcomeEmail: Email = {
       id: `${Date.now()}-welcome`,
       from: "no-reply@tonygistsmail.name.ng",
-      fromName: "TonyGists Mail",
+      fromName: "Tonygists Mail",
       to: emailAddress,
       subject: `Your custom domain mailbox ${emailAddress} is active!`,
       body: `<div style="background-color: #f8fafc; padding: 32px 16px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; min-height: 100%;">
@@ -1512,10 +1512,10 @@ export const dbService = {
                 <table style="border-collapse: collapse; border: none; width: 100%;">
                   <tr>
                     <td style="width: 48px; padding: 0; vertical-align: middle;">
-                      <img src="${getLogoUrl()}" style="width: 44px; height: 44px; border-radius: 10px; object-fit: cover; display: block; border: 1.5px solid rgba(255, 255, 255, 0.15);" alt="TonyGists Logo" />
+                      <img src="${getLogoUrl()}" style="width: 44px; height: 44px; border-radius: 10px; object-fit: cover; display: block; border: 1.5px solid rgba(255, 255, 255, 0.15);" alt="Tonygists Mail Logo" />
                     </td>
                     <td style="padding: 0 0 0 12px; vertical-align: middle;">
-                      <div style="font-size: 16px; font-weight: 800; color: #ffffff; letter-spacing: -0.3px; line-height: 1.2;">TonyGists Mail</div>
+                      <div style="font-size: 16px; font-weight: 800; color: #ffffff; letter-spacing: -0.3px; line-height: 1.2;">Tonygists Mail</div>
                       <div style="font-size: 10px; font-weight: 700; color: #10b981; text-transform: uppercase; letter-spacing: 1px; margin-top: 1px;">Mailbox Provisioner</div>
                     </td>
                   </tr>
@@ -1552,13 +1552,13 @@ export const dbService = {
                 <!-- Footer Sign-off -->
                 <div style="border-top: 1px solid #f1f5f9; padding-top: 20px; font-size: 13px; color: #64748b; line-height: 1.5;">
                   Best regards,<br>
-                  <strong style="color: #0f172a;">The Tonygists Mail Workplace Team</strong>
+                  <strong style="color: #0f172a;">The Tonygists Mail Team</strong>
                 </div>
               </div>
 
               <!-- Extra Bottom Card Footer -->
               <div style="background-color: #f8fafc; padding: 16px 32px; border-top: 1px solid #f1f5f9; text-align: center; font-size: 11px; color: #94a3b8;">
-                &copy; 2026 TonyGists Mail Workplace. All rights reserved.
+                &copy; 2026 Tonygists Mail &middot; Tonygists Media and Tech Hub. All rights reserved.
               </div>
             </div>
           </div>`,
@@ -1834,10 +1834,10 @@ export const dbService = {
       const emailIdPrefix = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
       const isLogin = type === "login";
       const from = "no-reply@tonygistsmail.name.ng";
-      const fromName = "TonyGists Mail";
+      const fromName = "Tonygists Mail";
       const subject = isLogin 
         ? "Security Notification: Successful Sign-In detected"
-        : "Welcome to your Tonygists Mail Workplace!";
+        : "Welcome to Tonygists Mail!";
       
       const timeStr = new Date().toLocaleString("en-US", { timeZone: "Africa/Lagos" }) + " (WAT)";
       
@@ -1850,10 +1850,10 @@ export const dbService = {
                 <table style="border-collapse: collapse; border: none; width: 100%;">
                   <tr>
                     <td style="width: 48px; padding: 0; vertical-align: middle;">
-                      <img src="${getLogoUrl()}" style="width: 44px; height: 44px; border-radius: 10px; object-fit: cover; display: block; border: 1.5px solid rgba(255, 255, 255, 0.15);" alt="TonyGists Logo" />
+                      <img src="${getLogoUrl()}" style="width: 44px; height: 44px; border-radius: 10px; object-fit: cover; display: block; border: 1.5px solid rgba(255, 255, 255, 0.15);" alt="Tonygists Mail Logo" />
                     </td>
                     <td style="padding: 0 0 0 12px; vertical-align: middle;">
-                      <div style="font-size: 16px; font-weight: 800; color: #ffffff; letter-spacing: -0.3px; line-height: 1.2;">TonyGists Mail</div>
+                      <div style="font-size: 16px; font-weight: 800; color: #ffffff; letter-spacing: -0.3px; line-height: 1.2;">Tonygists Mail</div>
                       <div style="font-size: 10px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px; margin-top: 1px;">Security Center</div>
                     </td>
                   </tr>
@@ -1900,7 +1900,7 @@ export const dbService = {
 
               <!-- Extra Bottom Card Footer -->
               <div style="background-color: #f8fafc; padding: 16px 32px; border-top: 1px solid #f1f5f9; text-align: center; font-size: 11px; color: #94a3b8;">
-                &copy; 2026 TonyGists Mail Workplace. All rights reserved.
+                &copy; 2026 Tonygists Mail &middot; Tonygists Media and Tech Hub. All rights reserved.
               </div>
             </div>
           </div>`
@@ -1912,11 +1912,11 @@ export const dbService = {
                 <table style="border-collapse: collapse; border: none; width: 100%;">
                   <tr>
                     <td style="width: 48px; padding: 0; vertical-align: middle;">
-                      <img src="${getLogoUrl()}" style="width: 44px; height: 44px; border-radius: 10px; object-fit: cover; display: block; border: 1.5px solid rgba(255, 255, 255, 0.15);" alt="TonyGists Logo" />
+                      <img src="${getLogoUrl()}" style="width: 44px; height: 44px; border-radius: 10px; object-fit: cover; display: block; border: 1.5px solid rgba(255, 255, 255, 0.15);" alt="Tonygists Mail Logo" />
                     </td>
                     <td style="padding: 0 0 0 12px; vertical-align: middle;">
-                      <div style="font-size: 16px; font-weight: 800; color: #ffffff; letter-spacing: -0.3px; line-height: 1.2;">TonyGists Mail</div>
-                      <div style="font-size: 10px; font-weight: 700; color: #f59e0b; text-transform: uppercase; letter-spacing: 1px; margin-top: 1px;">Workplace Onboarding</div>
+                      <div style="font-size: 16px; font-weight: 800; color: #ffffff; letter-spacing: -0.3px; line-height: 1.2;">Tonygists Mail</div>
+                      <div style="font-size: 10px; font-weight: 700; color: #f59e0b; text-transform: uppercase; letter-spacing: 1px; margin-top: 1px;">Onboarding</div>
                     </td>
                   </tr>
                 </table>
@@ -1925,7 +1925,7 @@ export const dbService = {
               <!-- Main Content Section -->
               <div style="padding: 32px;">
                 <h2 style="margin-top: 0; margin-bottom: 12px; font-size: 18px; font-weight: 800; color: #0f172a; letter-spacing: -0.4px;">Hello ${name},</h2>
-                <p style="margin-top: 0; margin-bottom: 20px; font-size: 14px; color: #475569; line-height: 1.6;">Welcome to <strong>Tonygists Mail Workplace</strong>! Your professional suite and personal workspace are now active and ready. Here are your registration and workspace details:</p>
+                <p style="margin-top: 0; margin-bottom: 20px; font-size: 14px; color: #475569; line-height: 1.6;">Welcome to <strong>Tonygists Mail</strong>! Your personal email account and workspace are now active and ready. Here are your registration details:</p>
                 
                 <!-- Information Card -->
                 <div style="background-color: #f8fafc; border-radius: 12px; padding: 20px; border: 1px solid #f1f5f9; margin-bottom: 24px;">
@@ -1957,13 +1957,13 @@ export const dbService = {
                 <!-- Footer Sign-off -->
                 <div style="border-top: 1px solid #f1f5f9; padding-top: 20px; font-size: 13px; color: #64748b; line-height: 1.5;">
                   Best regards,<br>
-                  <strong style="color: #0f172a;">The Tonygists Mail Workplace Onboarding Team</strong>
+                  <strong style="color: #0f172a;">The Tonygists Mail Team</strong>
                 </div>
               </div>
 
               <!-- Extra Bottom Card Footer -->
               <div style="background-color: #f8fafc; padding: 16px 32px; border-top: 1px solid #f1f5f9; text-align: center; font-size: 11px; color: #94a3b8;">
-                &copy; 2026 TonyGists Mail Workplace. All rights reserved.
+                &copy; 2026 Tonygists Mail &middot; Tonygists Media and Tech Hub. All rights reserved.
               </div>
             </div>
           </div>`;

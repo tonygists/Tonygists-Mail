@@ -5,6 +5,7 @@ import Sidebar from "./components/Sidebar";
 import MailList from "./components/MailList";
 import MailViewer from "./components/MailViewer";
 import AuthGate from "./components/AuthGate";
+import GreetingBanner from "./components/GreetingBanner";
 import PublicInfoModal, { PublicPageKey } from "./components/PublicInfoModal";
 import type { PaystackVerificationResultState } from "./components/UpgradeModal";
 
@@ -1674,6 +1675,15 @@ export default function App() {
             </div>
           </div>
         )}
+
+      {/* Dynamic Greeting, Date, Live Clock & Timezone Card */}
+      {activeTabId === "mail" && (
+        <GreetingBanner
+          user={currentUser}
+          activeMailbox={activeMailbox}
+          className={currentMobilePanel === "viewer" && selectedEmail ? "hidden md:block" : ""}
+        />
+      )}
 
       {/* 3. Main Workspace Area */}
       <div className="flex-1 flex overflow-hidden relative">

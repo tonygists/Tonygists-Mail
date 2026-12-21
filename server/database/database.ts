@@ -288,6 +288,28 @@ function repairSqliteIfMalformed(targetPath: string) {
         fs.unlinkSync(tempPath);
       } catch {}
     }
+
+    // Quarantine unrecoverable corrupt/truncated database so the server can
+    // cleanly rebuild from tonygists_db.json instead of crash-looping on boot.
+    try {
+      const backupCorruptPath = `${targetPath}.corrupt.${Date.now()}.bak`;
+      try {
+        fs.renameSync(targetPath, backupCorruptPath);
+      } catch {
+        fs.copyFileSync(targetPath, backupCorruptPath);
+        fs.unlinkSync(targetPath);
+      }
+      for (const suffix of ["-wal", "-shm"]) {
+        if (fs.existsSync(`${targetPath}${suffix}`)) {
+          try {
+            fs.unlinkSync(`${targetPath}${suffix}`);
+          } catch {}
+        }
+      }
+      console.warn(`[SQLITE RECOVERY] Quarantined unrecoverable database to ${backupCorruptPath}; rebuilding fresh SQLite database from JSON backup.`);
+    } catch (quarantineErr: any) {
+      console.error("[SQLITE RECOVERY] Failed to quarantine corrupt database:", quarantineErr?.message || quarantineErr);
+    }
   }
 }
 
@@ -295,10 +317,11 @@ repairSqliteIfMalformed(dbPath);
 
 export const sqlite = new DatabaseSync(dbPath);
 
-// Enable WAL mode & busy timeout for high concurrency
+// Use single-file DELETE journal mode with FULL sync + busy timeout so container
+// snapshots/restarts cannot leave a truncated database or orphaned WAL sidecar.
 try {
-  sqlite.exec("PRAGMA journal_mode = WAL;");
-  sqlite.exec("PRAGMA synchronous = NORMAL;");
+  sqlite.exec("PRAGMA journal_mode = DELETE;");
+  sqlite.exec("PRAGMA synchronous = FULL;");
   sqlite.exec("PRAGMA busy_timeout = 5000;");
 } catch (e) {
   // Pragma failure is non-fatal
@@ -680,13 +703,17 @@ export function seedInitialDataIfNeeded() {
         }
       }
 
-      // Seed domains
-      if (data.domains && typeof data.domains === "object") {
+      // Seed domains (support both data.domains and data.custom_domains)
+      const domainEntries: Array<[string, any]> = [
+        ...(data.domains && typeof data.domains === "object" ? Object.entries(data.domains) : []),
+        ...(data.custom_domains && typeof data.custom_domains === "object" ? Object.entries(data.custom_domains) : [])
+      ];
+      if (domainEntries.length > 0) {
         const insertDomain = sqlite.prepare(`
           INSERT OR REPLACE INTO domains (id, verified, mx_configured, spf_configured, dkim_configured, dmarc_configured, created_at, provider)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         `);
-        for (const [id, d] of Object.entries(data.domains) as [string, any][]) {
+        for (const [id, d] of domainEntries) {
           insertDomain.run(
             d.id || id,
             d.verified ? 1 : 0,
@@ -703,8 +730,8 @@ export function seedInitialDataIfNeeded() {
       // Seed mailboxes
       if (data.mailboxes && typeof data.mailboxes === "object") {
         const insertMb = sqlite.prepare(`
-          INSERT OR REPLACE INTO mailboxes (id, name, domain, avatar_color, created_at, owner_id)
-          VALUES (?, ?, ?, ?, ?, ?)
+          INSERT OR REPLACE INTO mailboxes (id, name, domain, avatar_color, created_at, owner_id, signature, auto_reply, filters, smtp_settings, imap_settings)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
         for (const [id, m] of Object.entries(data.mailboxes) as [string, any][]) {
           insertMb.run(
@@ -713,33 +740,117 @@ export function seedInitialDataIfNeeded() {
             m.domain || "tonygists.name.ng",
             m.avatarColor || "#007eff",
             m.createdAt || Date.now(),
-            m.ownerId || m.id
+            m.ownerId || m.id,
+            m.signature ?? null,
+            m.autoReply ? JSON.stringify(m.autoReply) : null,
+            m.filters ? JSON.stringify(m.filters) : null,
+            m.smtpSettings ? JSON.stringify(m.smtpSettings) : null,
+            m.imapSettings ? JSON.stringify(m.imapSettings) : null
           );
         }
       }
 
-      // Seed emails
+      // Seed emails preserving all rich metadata fields
+      const toStrOrNull = (val: any): string | null => {
+        if (val === undefined || val === null) return null;
+        if (Array.isArray(val)) return val.map((v) => String(v ?? "")).filter(Boolean).join(", ");
+        if (typeof val === "object") return JSON.stringify(val);
+        return String(val);
+      };
       if (data.emails && typeof data.emails === "object") {
         const insertEmail = sqlite.prepare(`
-          INSERT OR REPLACE INTO emails (id, from_addr, from_name, to_addr, subject, body, timestamp, read, starred, flagged, folder, labels, owner_id, mailbox_id)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT OR REPLACE INTO emails (
+            id, from_addr, from_name, to_addr, subject, body, timestamp,
+            read, starred, flagged, folder, previous_folder, labels,
+            owner_id, mailbox_id, attachments, raw_headers, message_id,
+            resend_message_id, deleted, trashed_at, updated_at, status,
+            in_reply_to, references_header, thread_id, cc_addrs, bcc_addrs,
+            reply_to, sent_via
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
-        for (const [id, em] of Object.entries(data.emails) as [string, any][]) {
-          insertEmail.run(
-            em.id || id,
-            em.from || "system@tonygistsmail.name.ng",
-            em.fromName || "System",
-            em.to || "",
-            em.subject || "",
-            em.body || "",
-            em.timestamp || Date.now(),
-            em.read ? 1 : 0,
-            em.starred ? 1 : 0,
-            em.flagged ? 1 : 0,
-            em.folder || "inbox",
-            JSON.stringify(em.labels || []),
-            em.ownerId || "",
-            em.mailboxId || em.ownerId || ""
+        sqlite.exec("BEGIN IMMEDIATE;");
+        try {
+          for (const [id, em] of Object.entries(data.emails) as [string, any][]) {
+            const emId = String(em?.id || id || "").trim();
+            if (!emId) continue;
+            insertEmail.run(
+              emId,
+              toStrOrNull(em?.from) || "system@tonygistsmail.name.ng",
+              toStrOrNull(em?.fromName) || "",
+              toStrOrNull(em?.to) || "",
+              toStrOrNull(em?.subject) || "",
+              toStrOrNull(em?.body) || "",
+              Number(em?.timestamp) || Date.now(),
+              em?.read || em?.isRead ? 1 : 0,
+              em?.starred ? 1 : 0,
+              em?.flagged ? 1 : 0,
+              String(em?.folder || "inbox").trim().toLowerCase(),
+              em?.previousFolder ? String(em.previousFolder) : null,
+              JSON.stringify(Array.isArray(em?.labels) ? em.labels : []),
+              toStrOrNull(em?.ownerId || em?.mailboxId) || "",
+              toStrOrNull(em?.mailboxId || em?.ownerId) || "",
+              JSON.stringify(Array.isArray(em?.attachments) ? em.attachments : []),
+              toStrOrNull(em?.rawHeaders),
+              toStrOrNull(em?.messageId),
+              toStrOrNull(em?.resendMessageId),
+              em?.deleted ? 1 : 0,
+              em?.trashedAt ? Number(em.trashedAt) : null,
+              em?.updatedAt ? Number(em.updatedAt) : Number(em?.timestamp) || Date.now(),
+              toStrOrNull(em?.status),
+              toStrOrNull(em?.inReplyTo),
+              Array.isArray(em?.references) ? JSON.stringify(em.references) : toStrOrNull(em?.references),
+              toStrOrNull(em?.threadId),
+              Array.isArray(em?.cc) ? JSON.stringify(em.cc) : toStrOrNull(em?.cc),
+              Array.isArray(em?.bcc) ? JSON.stringify(em.bcc) : toStrOrNull(em?.bcc),
+              toStrOrNull(em?.replyTo),
+              toStrOrNull(em?.sentVia)
+            );
+          }
+          sqlite.exec("COMMIT;");
+        } catch (emailSeedErr) {
+          try {
+            sqlite.exec("ROLLBACK;");
+          } catch {}
+          throw emailSeedErr;
+        }
+      }
+
+      // Seed delivery logs if present
+      if (data.delivery_logs && typeof data.delivery_logs === "object") {
+        const insertLog = sqlite.prepare(`
+          INSERT OR IGNORE INTO delivery_logs (
+            id, message_id, resend_message_id, direction, provider, sender,
+            recipient, subject, status, submission_time, last_event_time,
+            provider_response, failure_reason, error_code, retry_count,
+            next_retry_at, saved_to_inbox, r2_references, payload_json, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        const entries = Array.isArray(data.delivery_logs)
+          ? data.delivery_logs.map((item: any, idx: number) => [item?.id || `log_${idx}`, item])
+          : Object.entries(data.delivery_logs);
+        for (const [id, log] of entries as Array<[string, any]>) {
+          if (!log || typeof log !== "object") continue;
+          insertLog.run(
+            String(log.id || id),
+            toStrOrNull(log.messageId || log.message_id),
+            toStrOrNull(log.resendMessageId || log.resend_message_id),
+            toStrOrNull(log.direction) || "outbound",
+            toStrOrNull(log.provider),
+            toStrOrNull(log.sender || log.from),
+            toStrOrNull(log.recipient || log.to),
+            toStrOrNull(log.subject),
+            toStrOrNull(log.status) || "queued",
+            Number(log.submissionTime || log.submission_time || log.timestamp) || Date.now(),
+            Number(log.lastEventTime || log.last_event_time || log.updatedAt) || Date.now(),
+            toStrOrNull(log.providerResponse || log.provider_response),
+            toStrOrNull(log.failureReason || log.failure_reason),
+            toStrOrNull(log.errorCode || log.error_code),
+            Number(log.retryCount || log.retry_count) || 0,
+            log.nextRetryAt ? Number(log.nextRetryAt) : null,
+            log.savedToInbox ? 1 : 0,
+            toStrOrNull(log.r2References || log.r2_references),
+            typeof log.payload === "string" ? log.payload : log.payload ? JSON.stringify(log.payload) : null,
+            Number(log.updatedAt || log.updated_at || log.timestamp) || Date.now()
           );
         }
       }
